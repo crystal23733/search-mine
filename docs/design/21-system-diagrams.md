@@ -26,6 +26,10 @@ flowchart TD
 
 게임·DB 포트는 호스트에 공개하지 않는다. Cloudflare에 캐시된 정적 자산은 엣지에서 응답하고 인증·API·WebSocket은 원본을 거친다. [배포·네트워크](02-deployment-network.md) · [Compose](../../deploy/compose.yml)
 
+### 운영자 서비스와 목표 배포
+
+사용자 요청에 따라 운영자 웹/API는 사설 관리망에 독립 배포할 계획이다. 위 그림은 현재 Compose의 구조이며 [운영자 서비스의 목표 네트워크 및 통신 다이어그램](22-operator-service.md#배포와-통신-경계)은 Edge(DMZ 역할)·게임·데이터·운영망의 목표 배치와 차단 정책을 나타낸다. VLAN/물리 망 분리와 관리 웹/API는 구현 및 장비 검수를 진행해야 한다.
+
 ### 규칙과 의존성
 
 ```mermaid

@@ -18,6 +18,10 @@ flowchart LR
 
 live는 process alive, ready는 DB·schema version·입장 capacity·worker health. 공개에는 boolean/안정 code만, 내부에는 bounded queue length·active matches·solver timeout·input p95·WS disconnect·DB write 실패·disk 여유·backup age를 제공한다. Uptime Kuma는 선택이며 무료 한도나 외부 모니터링 계정을 전제로 하지 않는다.
 
+## 운영자 웹/API (목표)
+
+[설계22](22-operator-service.md)의 독립 운영자 서버로 기존 익명 집계·health·백업 결과와 향후 내부 상태 관측을 사설 운영 UI에서 제공한다. 승인된 운영자만 별도 인증 후 최소 범위로 조회하고, 계산시각·missing/stale·격리 상태를 표시한다. 운영 화면의 조회 실패·독립 재시작이 진행 중인 게임에 영향을 주지 않도록 자원과 권한을 분리한다. 계정 제재 등 변경 작업은 별도 후속 설계에 따른다. 현재 CLI와 호스트 운영 도구는 기존 절차로 이용한다.
+
 ## 업데이트·롤백
 
 1. 리뷰된 develop commit의 image digest·static manifest·rules version을 기록한다.

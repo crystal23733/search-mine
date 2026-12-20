@@ -34,6 +34,8 @@
 
 ## 요구사항 → 설계 → 시나리오 추적
 
+#258 FR16·NFR01/02/05/07/08·TS20/28/29/30/31/35 → [ADR0111](../adr/0111-operator-network-and-service.md)·[설계22](22-operator-service.md) → 목표 망 분리·운영자 전용 웹/API·별도 세션/DB 역할·감사·독립 배포. 제품 구현 및 실제 장비 검증은 후속이며 현재 Compose/CLI의 구현 상태와 구분한다.
+
 #165 NFR01/05/08 · TS30 → [ADR0078](../adr/0078-yarn-workspace.md) → Yarn workspaces·immutable 설치·기존 선언 패치/빌드 허용·CI 실행 경로 → [검증165](../verification/165-yarn-workspace.md). 과거 pnpm 실행 원자료와 #83·외부 계정/운영 검수는 별도로 유지한다.
 
 #159 FR10·NFR01/02/05/07/08 · TS18/20/26/30 → [ADR0075](../adr/0075-native-worker-restart-observation.md) → 앱 없는 native 재시작 대조·소유권 있는 bounded trace/CI 원자료 → [검증159](../verification/159-native-worker-restart-observation.md). 자연 요청자·제품 수정 #83은 미완료다.
@@ -82,7 +84,7 @@
 | FR13 동의/정책 | US13 | [11](11-ads-consent.md), [12](12-security.md) | TS24 ConsentPort·AutoAdsScriptPort |
 | FR14 재접속 | US14 | [04](04-game-rules-spec.md), [06](06-protocol.md) | TS15/TS16 MatchActor·Transport·Clock |
 | FR15 튜닝 | US15 | [04](04-game-rules-spec.md), [15 구조](15-repo-structure.md) | TS27/TS30 RulesLoader·TypeGenerator |
-| FR16 운영/이벤트 | US16 | [07](07-database.md), [16 운영](16-observability-ops.md), [metrics](../product/20-metrics.md) | TS28/TS29 BackupRunbook·EventRepository |
+| FR16 운영/이벤트 | US16 | [07](07-database.md), [16 운영](16-observability-ops.md), [metrics](../product/20-metrics.md), [22 운영자 서비스](22-operator-service.md) | TS20/TS28/TS29/TS30/TS31/TS35 BackupRunbook·EventRepository, 후속 운영자 인증/조회·망분리·감사 |
 | NFR01 SRP/DIP | US02/US15 | [01 구조](01-architecture.md), [03](03-domain-model.md), [08](08-client-architecture.md), [15](15-repo-structure.md) | TS02/TS30 의존성·타입 경계 |
 | NFR02 보안 | US01/US04 | [06](06-protocol.md), [12](12-security.md), [17](17-auth-privacy.md) | TS20/21/22/31~35 |
 | NFR03 초기bundle/FPS | US11/US15 | [13 성능](13-performance.md) | TS26/TS27 build·실기기 |

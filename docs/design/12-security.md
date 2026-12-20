@@ -38,6 +38,10 @@ flowchart LR
 | Denial of service | 메시지 폭주·생성 지수 탐색·코드 열거 | account/IP rate·frame cap·연결/queue 상한·bounded worker·용량 초과 입장 거절 | TS21/TS27 부하 |
 | Elevation of privilege | migration 권한 악용·광고 script XSS·컨테이너 root | DML 계정·별도 migration·CSP·escape·non-root·최소 mount | TS20/TS28 복구 |
 
+## 운영자 서비스 위협 경계 (예정)
+
+[설계22](22-operator-service.md)의 사설 운영망·별도 운영자 인증/세션·최소 DB view/역할·감사 계약을 적용한다. 공개 경로/일반 게임 세션의 권한 상승은 TS20/31, Edge/게임→운영 API 및 DB 직접 연결·운영 서비스 중단은 TS28, 관리 DTO/로그의 secret·탈퇴/보존 경계는 TS29/35에서 실제 검증한다. 운영자 조회에서 정답·seed·credential의 노출과 임의 판정 변경을 차단한다. 현재 Compose의 실제 방어 경계와 운영망 목표는 [배포 설계](02-deployment-network.md)에서 확인한다.
+
 ## 인증·입력 한도 제안
 
 HTTPS 동일 origin. WS handshake Origin exact match, 쿠키/epoch 검사; CORS는 다른 origin을 허용하지 않는다. 상태 변경 HTTP는 CSRF token+Origin 검사. 세션 토큰은 CSPRNG≥256bit, 쿠키 최대30일, 삭제 즉시 철회. account별1 active connection 제안, 재접속 시 이전 epoch 무효화.

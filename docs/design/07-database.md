@@ -132,6 +132,10 @@ erDiagram
 | 동의 기록 | 정책/목적 최소값180일 제안, 법적 검토 뒤 확정 |
 | 백업 | 일7개·주4개, 암호화와 제한 접근; 삭제 후 최대28일 잔존 고지 |
 
+## 운영자 데이터 접근 목표
+
+[설계22](22-operator-service.md)·[ADR0111](../adr/0111-operator-network-and-service.md)에 따라 별도 운영 서버의 게임 데이터 조회는 최소 view/역할로 제한하고 운영자 인증·감사 저장 영역을 게임 serving 권한에서 분리한다. owner·DDL·복구 경계와 기존 삭제/보존/동의는 관리 조회에도 적용한다. 실제 schema/migration·감사 보존·후속 변경 명령은 제품 설계/구현 시 구체화한다.
+
 ## Migration과 복구
 
 #66의 [ADR0031](../adr/0031-oauth-invitation-return.md)은 새 nullable auth_transactions.invite_code를 추가한다. 정확8byte/허용 문자·login/friends CHECK와 기존 NULL 거래 호환성을 적용하고 원자 consume에 함께 복원한다. 초대는5분 transaction 목적에만 보존하며 계정/세션/결과에 복사하지 않는다.

@@ -20,6 +20,12 @@ flowchart TD
 
 Tunnel은 origin에 공개 IP를 부여하지 않고 outbound 연결을 만든다. 집 IP와 origin DNS를 공개하지 않고 라우터 포트포워딩을 설정하지 않는다. [Cloudflare 공식 문서](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/)
 
+## 목표 망 분리 (2026-12-21)
+
+[ADR0111](../adr/0111-operator-network-and-service.md)에 따라 Edge(DMZ 역할)·게임 서비스망·데이터망·운영자 전용망을 구분한다. Edge에는 Tunnel connector와 게임 Nginx, 게임 서비스망에는 권위 Rust 서버, 데이터망에는 PostgreSQL/전용 유지보수 작업, 운영망에는 별도 운영자 웹/API를 배치한다. 운영자 접근은 VPN 등 사설 HTTPS 경로와 별도 운영자 인증을 거친다. 게임 서버에는 공개 inbound 포트를 열지 않으며 DB는 지정된 게임/관리 서비스 역할만 접근한다. 목표 통신 허용표·독립 배포·권한과 검증은 [설계22](22-operator-service.md)를 따른다.
+
+아래 네트워크 표는 현재 `deploy/compose.yml`의 구현 상태다. 기존 Edge/app/db/outbound의 Docker 논리 격리를 바탕으로 운영자 구역과 필요한 포트·방향별 통제를 후속 구현한다. 실제 VLAN/물리 DMZ는 미구성이고 단일 호스트 검수는 #24에서 수행한다.
+
 ## 네트워크와 포트
 
 | 네트워크 | 연결 컨테이너 | host 포트 |

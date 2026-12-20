@@ -608,3 +608,91 @@ TS15/16/18/19/20/21/26/28/31/35/36: 허용context source/locked빌드·secret제
 - 목적/전제: 상한의 방/4인 WS·proof 지연·DB writer loss/정상 drain.
 - 행동/결과: N석/권한을 전량 예약하거나 시작 거절; bounded 목록/송신/작업·late proof 폐기; 재시작의 N인 원래 시작시각/abort/자원 정리·정확히 한 번 저장.
 - 예외/경계: 기존1:1/local bot/공식daily/내정보·v1/과거 초대·migration checksum 회귀0. CPU/메모리/동접·RTT 실측은26. Rust/native/WASM·실PG/HTTP/WS·전체CI.
+
+## 운영자 콘솔 시나리오 (2026-12-21)
+
+> 적용: pm-execution:test-scenarios · 입력: [운영자 콘솔 PRD](22-operator-console-PRD.md), [US19~30](17-stories.md#운영자-콘솔-이야기-2026-12-21), [설계23](../design/23-operator-console.md)
+> 설계 단계 시나리오이며 실행 결과가 아니다. 우선도: Critical은 해당 단계 병합 차단, High는 운영 활성화 전 필수.
+
+## TS46: 운영자 접근 계층 (US19)
+
+- 목적/전제: 가짜 OIDC 제공자·가상 WebAuthn authenticator·실제 PostgreSQL·HTTPS. 운영자 owner 1명, 미등록 Google subject 1명, 일반 게임 계정·세션 1개. 우선도 Critical.
+- 행동/결과: ① 공개 게임 origin과 Edge nginx로 `/api` 운영 경로 요청 → 404, 운영 응답 없음. ② 미등록 subject 로그인 → 등록 운영자 거절과 같은 형태의 응답, 감사에 digest 없음. ③ 등록 subject지만 패스키 assertion 실패/다른 credential → 세션 없음. ④ 정상 로그인 → `__Host-` Secure·HttpOnly·SameSite Strict 쿠키. ⑤ 유휴 30분·절대 12시간·로그아웃·비활성화 뒤 → 401.
+- 예외/경계: 게임 세션 쿠키로 운영 API → 401. state/nonce 재사용·5분 지난 거래·다른 Origin·CSRF 헤더 누락 → 거절. 로그인 시작 10분 10회 초과 → 429. 실제 tailnet ACL 거부·Google callback 등록은 P6 실환경에서 따로 확인한다.
+- 테스트 경계: AuthService/OidcVerifier/PasskeyVerifier/OperatorStore · 실PG·HTTPS·Playwright.
+
+## TS47: 초대·역할·재인증 (US20)
+
+- 목적/전제: 활성 owner 없음/있음, viewer·moderator·owner 각 1명. 우선도 Critical.
+- 행동/결과: ① 활성 owner가 없을 때만 bootstrap CLI가 30분 owner 초대를 만들고 코드를 1회 출력. ② owner 초대 → 새 운영자가 Google+패스키로 한 transaction에 등록, 초대 소비. ③ 역할 매트릭스의 모든 API를 세 역할로 호출 → 허용/403이 표와 정확히 일치, 403도 감사. ④ 재인증 필요 동작을 6분 전 인증 세션으로 호출 → 재인증 요구, 새 assertion 뒤 성공.
+- 예외/경계: 사용/만료 초대 재사용 거절, 같은 Google subject의 두 번째 운영자 등록 거절. 마지막 owner 강등·자기 역할 변경 거절. 역할 변경 즉시 대상 세션 철회. 동시 역할 변경 revision 충돌 거절. 화면 버튼을 숨겨도 서버가 판정한다.
+- 테스트 경계: InvitationService/Permission/AuditService · 실PG·HTTP·CLI.
+
+## TS48: 운영 조회와 최소 정보 (US21/US22)
+
+- 목적/전제: 활성 1:1·4인 매치, 대기열, 공개/비공개 방, 90일 전후 결과, 삭제 계정, 익명 집계, 작업 결과, 복구 격리 on/off. 우선도 Critical.
+- 행동/결과: ① 대시보드 → ops listener snapshot과 view 값, 관측 시각. ② 게임 서버 중지 → 실시간 unavailable·마지막 관측 시각, 집계는 계속. ③ 이용자 검색(ID·접두·매치 ID) → 20개 cursor, 최소 필드. ④ 이용자/매치 상세 열람 → 감사 기록. ⑤ 격리 on → 이용자 조회 거절, 격리 상태만 표시.
+- 예외/경계: 응답 JSON·DOM·로그·감사 detail에 seed·지뢰·보드·lie·게이지·초대 코드·identity·digest·credential·세션·동의·IP가 0건. 90일 지난 결과·삭제 계정은 없음. 닉네임 접두 1자는 거절. `liar_admin_read`로 원본 테이블 SELECT 시도 → 권한 오류.
+- 테스트 경계: LookupService/ReadModel/ops listener · 실PG·HTTP·DTO 검사.
+
+## TS49: 제재 집행 (US23/US24)
+
+- 목적/전제: 대상 계정이 대기열 대기·대기 방 참가·다른 방 진행 중인 세 상태, moderator/owner. 우선도 Critical.
+- 행동/결과: ① 7일 정지 → 대기열·대기 방에서 즉시 제거, 진행 중 판은 정상 종료·결과 저장. ② 이후 빠른 대전·친구 방·다인 방 생성/참가/준비/시작·공식 데일리 ticket/제출·신고 제출 → 모두 403 `account_restricted`(종류·종료 시각·사유). ③ 내 정보·동의·로그아웃·계정 삭제 → 성공. ④ 닉네임 초기화 → 다음 요청이 온보딩 요구, 새 닉네임 후 정상. ⑤ `ends_at` 경과 → 자동 해제, 해제 명령도 즉시 반영.
+- 예외/경계: 같은 `command_key` 재시도 → 한 건, 다른 내용의 같은 키 → 거절. moderator의 영구 정지 → 403. 서명 없거나 30초 지난 envelope → 거절. 제재 중 계정 삭제 → 제재 행 cascade. 8언어·360px·키보드·화면 낭독기 안내. SanctionGate 없이 조립되는 입장 경로가 없다(조립 테스트).
+- 테스트 경계: SanctionGate/OperationsService/Lobby·Rooms·Daily HTTP · 실PG·HTTPS·WS·browser.
+
+## TS50: 순위 제외와 기록 무효화 (US25)
+
+- 목적/전제: 같은 데일리의 공식 완료 기록 3개, 순위 제외 대상 1명. 우선도 High.
+- 행동/결과: ① 기록 무효화 → 공개 순위에서 즉시 제외, 순위 재계산. ② 복원 → 원래 위치에 다시 나타남. ③ 순위 제외 7일 → 그 계정의 모든 기록이 기간 동안 비노출, 기간 후 복원.
+- 예외/경계: 원본 완료 기록·replay 보존 기한 불변. 무효화 중복 명령은 한 번만 적용. 본인 내 정보에는 기록이 남는다(표시 방식은 구현 이슈에서 확정). 매치 결과 재판정 없음.
+- 테스트 경계: DailyRankings/OperationsService · 실PG·HTTP.
+
+## TS51: 신고 접수와 처리 (US26/US27)
+
+- 목적/전제: 같은 1:1 매치 상대, 같은 4인 방 참가자, 무관한 계정, 25시간 전 매치. 우선도 High.
+- 행동/결과: ① 같은 매치 상대 닉네임 신고 → 202, 스냅샷 문자열 저장. ② 같은 방 참가자의 방 이름 신고 → 202. ③ moderator가 큐에서 닉네임 초기화와 함께 처리 → actioned·sanction_id 연결·감사. ④ 기각 → dismissed.
+- 예외/경계: 무관한 계정·25시간 전 매치·자기 자신 → 거절. 중복 → 기존 한 건. 하루 11번째 → 거절. 정지된 신고자 → 403. 자유 텍스트 필드 없음. `player_reports` 스위치 off → 버튼 비활성·API 거절. 신고 수만으로 제재 없음. 신고자/대상 삭제 → cascade. 플레이 중 UI 미표시, 8언어.
+- 테스트 경계: ReportService/reports HTTP/OperationsService · 실PG·HTTPS·browser.
+
+## TS52: 공지와 점검 (US28)
+
+- 목적/전제: 8언어 중 en·ko만 있는 공지, 30분 뒤 점검 창, 진행 중 매치와 대기열. 우선도 Critical.
+- 행동/결과: ① 공지 게시 → service-status에 ko는 ko, ja는 en 대체. ② 홈·방 목록·데일리·규칙·내 정보·대기/결과에 배너, 플레이·튜토리얼에는 없음. ③ starts_at → AdmissionGate Paused, 새 대기열·방 생성/시작·공식 데일리 시작 거절, 진행 판·재접속·결과 저장 계속. ④ ends_at → 자동 Open. ⑤ Paused 중 게임 서버 재시작 → Paused 복원.
+- 예외/경계: en 없는 공지·제목 41 grapheme·HTML/제어/방향 제어 문자 → 거절. 점검 취소·즉시 종료. Paused 중 SIGTERM → 기존 drain으로 정상 종료. 공지 응답 15초 캐시, 운영자 정보 없음. 광고 문서 격리와 무관하게 동작.
+- 테스트 경계: AdmissionGate/NoticeBoard/service-status HTTP · paused Clock·실PG·HTTPS·WS·browser.
+
+## TS53: 기능 스위치 (US29)
+
+- 목적/전제: 7개 스위치 기본 on, owner 2개 세션. 우선도 High.
+- 행동/결과: ① `quick_match` off → 빠른 대전 시작 `feature_disabled`, 진행 판 영향 없음, 8언어 안내. ② `bot_backfill` off → 10초 뒤 봇 대신 대기 지속·취소 안내. ③ `ads` off → 공개 문서 광고 태그 준비·요청 0. ④ 다시 on → 즉시 복귀.
+- 예외/경계: 같은 revision으로 동시 변경 → 한쪽 거절. service-status 실패 → 광고 요청 0(fail-closed), 다른 기능은 마지막 서버 판정 유지. 게임 서버 재시작 후 DB 상태 복원. moderator 변경 시도 → 403.
+- 테스트 경계: SwitchBoard/OperationsService/web AdPort · 실PG·HTTPS·browser.
+
+## TS54: 방·매치 운영 (US30)
+
+- 목적/전제: 대기 방(부적절한 이름), 진행 중 4인 방, 진행 중 1:1 매치. 우선도 High.
+- 행동/결과: ① 실시간 목록 → 방/매치 요약, 보드·게이지·lie·초대 코드 없음. ② 대기 방 종료 → 참가자 `room_closed_by_operator`, 목록에서 제거. ③ 진행 중 방 종료 → 현재 라운드 결과 저장 후 닫힘, 새 라운드 시작 불가. ④ 방 이름 초기화 → 기본 이름·준비 초기화. ⑤ owner 무효 종료 → 서버 abort와 같은 null 결과, 승패/순위 없음, 플레이어에게 운영 무효 표시.
+- 예외/경계: moderator 무효 종료 → 403. 대상 재입력 불일치 → 거절. 이미 끝난 매치 무효 → 거절. 같은 키 재시도 → 한 번. 결과를 특정 플레이어에게 유리하게 바꾸는 API 없음.
+- 테스트 경계: RoomService/MatchRegistry/OperationsService · 실WS·PG·browser.
+
+## TS55: 감사·독립성·배포 경계 (US19~30)
+
+- 목적/전제: 운영 compose와 게임 compose, 실제 PostgreSQL 역할. 우선도 Critical.
+- 행동/결과: ① 모든 명령·민감 조회·로그인·거절이 감사에 남음, 성공 receipt와 succeeded 감사 100% 대조. ② succeeded 감사 쓰기 실패 주입 → 재시작 시 receipt로 보정. ③ 운영 스택 중지·재시작·조회 폭주 중 실제 WS 대전·결과 저장 정상. ④ 공개 웹 빌드 산출물·라우트·SW 캐시에 운영 라우트·DTO 문자열 0.
+- 예외/경계: 게임 서버→admin-server 연결, Edge→ops listener, 운영 웹→DB 직접 연결 → 실패. `liar_app`의 `ops_admin` 접근, `liar_admin_auth`의 게임 테이블 쓰기, 감사 UPDATE/DELETE → 권한 오류. 호스트 공개 포트 0 유지. admin-server가 core/server crate에 의존하지 않음(cargo metadata 검사). 감사 detail에 개인정보 0.
+- 테스트 경계: AuditService/배포 테스트/빌드 검사 · 실컨테이너·PG·WS. 실제 tailnet·호스트 방화벽은 P6.
+
+### 운영자 콘솔 커버리지
+
+| 요구 | 정상 흐름 | 경계 | 오류·보안 |
+|---|---|---|---|
+| FR19 | TS46·TS47 | TS47 마지막 owner·재인증 | TS46 공개/게임 세션 거절, TS55 감사 |
+| FR20 | TS48 | TS48 90일·삭제·격리 | TS48 비밀 필드 0, 역할 SELECT 거절 |
+| FR21 | TS49·TS50 | TS49 진행 판 유지·자동 해제 | TS49 서명·멱등·역할 |
+| FR22 | TS51 | TS51 24시간·중복·상한 | TS51 무관 계정·정지 신고자 |
+| FR23 | TS52·TS53 | TS52 재시작 복원·TS53 CAS | TS53 광고 fail-closed |
+| FR24 | TS54 | TS54 진행 중 방 | TS54 권한·재입력 |
+
+시험 자료: 가짜 OIDC 발급자 키, 가상 authenticator credential, 역할별 운영자 3명, 일반 계정 6개(신고자·대상·방 참가자), 고정 Clock, 1:1/4인 매치 fixture, 8언어 공지 문구.

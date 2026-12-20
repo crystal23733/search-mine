@@ -41,6 +41,12 @@
       "title": "M6 · 베타와 현금 손익 검증",
       "description": "플레이테스트·수치튜닝·NSM·광고 정산/전력 실측. 28일 현금 손익을 평가하고 확장은 사용자 결정.",
       "number": 7
+    },
+    {
+      "key": "M8",
+      "title": "M8 · 운영자 콘솔",
+      "description": "사설 운영망(Tailscale)·Google OAuth+패스키·3단계 역할의 독립 운영자 웹/API. 조회·제재·신고·공지/점검·기능 스위치·방/매치 운영·감사. 설계 기록 → 인증/감사 기반 → 조회 → 제재 → 공지/점검/스위치 → 신고/방·매치 → 실제 tailnet/장비 검수.",
+      "number": 9
     }
   ],
   "tasks": [
@@ -1320,6 +1326,18 @@
         "isolated-container-deployment"
       ],
       "acceptance": "ADR0111·현재 Compose와 목표 망분리·독립 운영자 웹/API·통신 허용표·권한/감사/보존/독립 배포·요구/시나리오 추적·문서/Mermaid/diff 검증·병합. 제품 구현과 실제 장비 검수 후속"
+    },
+    {
+      "key": "operator-console-design",
+      "issue": 260,
+      "milestone": "M8",
+      "title": "docs(design): 운영자 콘솔 기능·데이터·흐름 상세 설계",
+      "requirements": "FR19~24, NFR01/02/05/06/07/08",
+      "scenarios": "TS46~55",
+      "deps": [
+        "operator-network-design"
+      ],
+      "acceptance": "pm-skills PRD·US19~30·TS46~55·pre-mortem, 설계23(IA·권한·파이프라인·시퀀스·상태도·ERD·DB 역할·내부 ops API·디렉터리)·ADR0112, 추적표·검사 범위 갱신, 문서/Mermaid/diff 검증·병합. 제품 구현과 실제 tailnet/Google 검수 후속"
     }
   ]
 }

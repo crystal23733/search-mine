@@ -1,5 +1,20 @@
 # 마일스톤·작업 백로그
 
+## M8 운영자 콘솔 (2026-12-21)
+
+[#260 설계 기록](https://github.com/crystal23733/search-mine/issues/260) · M8 · FR19~24/NFR01/02/05/06/07/08 · US19~30 · TS46~55. 사용자 선택(전체 운영 기능·Tailscale+패스키·3역할)을 [운영자 콘솔 PRD](../product/22-operator-console-PRD.md)·[설계23](../design/23-operator-console.md)·[ADR0112](../adr/0112-operator-console-scope-and-enforcement.md)에 반영한다. 문서/Mermaid 검사·리뷰/병합이 설계 출구다.
+
+| 단계 | 내용 | 선행 | 시나리오 |
+|---|---|---|---|
+| P1 | ops-protocol·`ops_admin` migration/역할·admin-server 인증(bootstrap/초대/Google/패스키/세션)·감사·admin-web 껍데기·운영 compose·Tailscale runbook | #260 | TS46/47/55 |
+| P2 | `ops_read` view·ops listener 조회·대시보드/이용자/매치/작업 화면 | P1 | TS48/55 |
+| P3 | 제재·데일리 무효화·SanctionGate·이용자 8언어 안내 | P2 | TS49/50 |
+| P4 | AdmissionGate·service-status·공지 배너·기능 스위치 | P2 | TS52/53 |
+| P5 | 플레이어 신고 UI/API·신고 큐·방/매치 명령 | P3 | TS51/54 |
+| P6 | 실제 tailnet·Google callback·패스키 기기·호스트 망 검수(#24 연계) | P1~P5 | TS46/55 |
+
+단계 이슈는 설계 기록 병합과 #260 종료 뒤 사용자 구현 지시에 따라 만든다. P3/P5는 8언어 개인정보 처리방침·약관에 제재·신고 처리를 반영하기 전 운영 환경에서 켜지 않는다. 이 기록의 병합은 기능 구현이나 실제 망 분리의 증거가 아니다.
+
 ## 운영자 서비스와 관리망 설계 (2026-12-21)
 
 [#258 설계 기록](https://github.com/crystal23733/search-mine/issues/258) · M5 · FR16/NFR01/02/05/07/08 · TS20/28/29/30/31/35. [ADR0111](../adr/0111-operator-network-and-service.md)·[설계22](../design/22-operator-service.md)에 현재 Compose와 Edge(DMZ 역할)·게임·데이터·운영망 목표 구조 및 별도 운영자 웹/API를 정의한다. 문서/다이어그램 검사·리뷰/병합이 설계 출구다.

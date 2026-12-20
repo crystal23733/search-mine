@@ -42,6 +42,17 @@ flowchart LR
 
 [설계22](22-operator-service.md)의 사설 운영망·별도 운영자 인증/세션·최소 DB view/역할·감사 계약을 적용한다. 공개 경로/일반 게임 세션의 권한 상승은 TS20/31, Edge/게임→운영 API 및 DB 직접 연결·운영 서비스 중단은 TS28, 관리 DTO/로그의 secret·탈퇴/보존 경계는 TS29/35에서 실제 검증한다. 운영자 조회에서 정답·seed·credential의 노출과 임의 판정 변경을 차단한다. 현재 Compose의 실제 방어 경계와 운영망 목표는 [배포 설계](02-deployment-network.md)에서 확인한다.
 
+#260 [설계23](23-operator-console.md)·[ADR0112](../adr/0112-operator-console-scope-and-enforcement.md)의 운영자 콘솔 STRIDE 요약이다. 검증은 TS46~55가 담당한다.
+
+| 위협 | 예 | 대응 |
+|---|---|---|
+| Spoofing | 탈취한 Google 계정, 위조된 운영 명령 | tailnet ACL + Google subject digest 허용 목록 + 패스키(UV), ops envelope HMAC 서명·±30초 |
+| Tampering | 감사 기록 수정, 결과 직접 변경 | 감사 INSERT/SELECT 전용 역할, 결과 수정 명령 없음(무효 종료만), `command_key` 멱등 |
+| Repudiation | "그런 제재를 한 적 없다" | requested/succeeded 감사와 게임 receipt 대조·시작 시 보정 |
+| Information disclosure | seed·보드·identity·IP 유출, 공개 origin 노출 | view·DTO에서 컬럼 제외, 공개 빌드 문자열 검사, 격리 중 이용자 조회 거절, `openid`만 |
+| Denial of service | 운영 조회 폭주로 게임 지연, 대량 허위 신고 | ops listener 동시/크기/시간 상한, 운영자별 상한, 신고 하루 10건·중복 합침 |
+| Elevation of privilege | 게임 세션으로 운영 API, moderator의 owner 동작 | 별도 세션·쿠키·키, 서버 `required_role`(ops-protocol 단일 원천), 민감 동작 5분 재인증, 마지막 owner 보호 |
+
 ## 인증·입력 한도 제안
 
 HTTPS 동일 origin. WS handshake Origin exact match, 쿠키/epoch 검사; CORS는 다른 origin을 허용하지 않는다. 상태 변경 HTTP는 CSRF token+Origin 검사. 세션 토큰은 CSPRNG≥256bit, 쿠키 최대30일, 삭제 즉시 철회. account별1 active connection 제안, 재접속 시 이전 epoch 무효화.

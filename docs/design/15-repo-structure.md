@@ -46,7 +46,7 @@ flowchart LR
 
 TS protocol generator는 schema 변경 PR에서 실행하고 generated diff를 검사한다. 내부 Board/seed 타입은 생성 대상에 넣지 않는다. 버전 불일치·누락은 build fail, Rust native/WASM golden fixtures를 공통으로 읽는다. 규칙은 core 하나이며 i18n·광고·렌더링은 web adapter에 둔다.
 
-운영자 서비스 목표 구조는 `apps/admin-web` 및 `crates/admin-server`의 독립 workspace member·빌드·이미지·composition root를 사용한다. 공통 타입/디자인 토큰/도메인 유스케이스를 재사용하며 관리 DTO는 공개 게임 타입 생성·정적 자산·PWA cache 경계에서 분리한다. 현재 디렉터리 목록에는 아직 추가하지 않았다. [설계22](22-operator-service.md)·[ADR0111](../adr/0111-operator-network-and-service.md).
+운영자 서비스 목표 구조는 `apps/admin-web` 및 `crates/admin-server`의 독립 workspace member·빌드·이미지·composition root를 사용한다. 공통 타입/디자인 토큰/도메인 유스케이스를 재사용하며 관리 DTO는 공개 게임 타입 생성·정적 자산·PWA cache 경계에서 분리한다. 현재 디렉터리 목록에는 아직 추가하지 않았다. [설계22](22-operator-service.md)·[ADR0111](../adr/0111-operator-network-and-service.md). 목표 디렉터리(`apps/admin-web`, `crates/{admin-server,admin-protocol,ops-protocol}`, `crates/server/src/{operations,reports}`, `packages/admin-protocol`, `deploy/admin/`, `tests/e2e/admin/`)와 crate 의존 규칙은 [설계23 저장소 디렉터리](23-operator-console.md#저장소-디렉터리)·[ADR0112](../adr/0112-operator-console-scope-and-enforcement.md)를 따른다. 구현 단계에서 실제로 만든 뒤 위 목록에 반영한다.
 
 문서 원문은 docs/planning에 보존한다. 최신 사용자 지시→승인 PRD/설계/ADR→AGENTS/워크플로→원문 순으로 판단하며 오래된 HANDOFF의 커밋/브랜치 규칙은 최신 workflow가 대체한다.
 

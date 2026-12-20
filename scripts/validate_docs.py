@@ -7,12 +7,14 @@ import sys
 from urllib.parse import unquote, urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
+SCENARIO_COUNT = 55
 PRODUCT = [
     "01-vision", "02-competitors", "03-segments-personas", "04-journey",
     "05-value-positioning", "06-lean-canvas", "07-monetization", "08-swot",
     "09-north-star", "10-assumptions", "11-experiments", "12-ost",
     "13-gtm-growth", "14-naming", "15-pre-mortem", "16-PRD", "17-stories",
     "18-prioritization", "19-test-scenarios", "20-metrics", "21-roadmap-sprints",
+    "22-operator-console-PRD",
 ]
 DESIGN = [
     "00-review-checklist", "01-architecture", "02-deployment-network",
@@ -21,6 +23,7 @@ DESIGN = [
     "11-ads-consent", "12-security", "13-performance", "14-testing-strategy",
     "15-repo-structure", "16-observability-ops", "17-auth-privacy", "18-design-layout",
     "19-design-evolution", "20-multiplayer-rooms", "21-system-diagrams",
+    "22-operator-service", "23-operator-console",
 ]
 
 
@@ -74,7 +77,7 @@ def validate():
             errors.append("Approval reviewed_commit must be a full commit SHA")
     scenarios = (ROOT / "docs/product/19-test-scenarios.md").read_text(encoding="utf-8")
     checklist = (ROOT / "docs/design/00-review-checklist.md").read_text(encoding="utf-8")
-    for number in range(1, 46):
+    for number in range(1, SCENARIO_COUNT + 1):
         scenario = f"TS{number:02d}"
         if f"## {scenario}:" not in scenarios or scenario not in checklist:
             errors.append(f"Scenario lacks definition or trace: {scenario}")
@@ -82,7 +85,7 @@ def validate():
         print(error, file=sys.stderr)
     if errors:
         return 1
-    print(f"Validated {len(files)} Markdown files, {len(PRODUCT)} product documents, {len(DESIGN) - 1} designs, 45 scenario traces.")
+    print(f"Validated {len(files)} Markdown files, {len(PRODUCT)} product documents, {len(DESIGN) - 1} designs, {SCENARIO_COUNT} scenario traces.")
     return 0
 
 

@@ -1,0 +1,840 @@
+# 23. 운영자 콘솔 기능·데이터·흐름
+
+> 2026-12-21 사용자 요청 · #260 · FR19~24, NFR01/02/05/06/07/08 · US19~30 · TS46~55 · [ADR0112](../adr/0112-operator-console-scope-and-enforcement.md) · [운영자 콘솔 PRD](../product/22-operator-console-PRD.md)
+> [설계22](22-operator-service.md)·[ADR0111](../adr/0111-operator-network-and-service.md)의 망 분리와 독립 운영자 서비스 방향을 구체화한다. 이 문서는 설계 기록이며 제품 코드·migration·실제 Tailscale/Google 등록은 후속 구현 이슈에서 만든다.
+
+사용자는 채팅에서 다음을 선택했다. ① 기능은 조회 4종·이용자 제재·공지/점검 모드·방/매치 관리와 일반적인 게임 운영 기능 전부 ② 운영자 접근은 Tailscale과 패스키 ③ 역할은 viewer/moderator/owner 3단계. 제품 불변 조건(결제 없음·최소 수집·서버 전용 seed/정답·게임 중 광고0·8언어)과 충돌하는 일반 운영 기능은 아래 [제외 범위](#범위와-제외)에 이유를 남긴다.
+
+## 목차
+
+[범위](#범위와-제외) · [전체 구성](#전체-구성) · [디렉터리](#저장소-디렉터리) · [화면](#화면-구성) · [역할](#역할과-권한) · [요청 처리](#요청-처리-파이프라인) · [인증](#운영자-인증) · [내부 ops API](#운영-명령과-내부-ops-api) · [기능별 설계](#기능별-설계) · [ERD](#데이터-모델) · [불변 조건](#보안개인정보공정성-불변-조건) · [배포](#배포-구성) · [구현 단계](#구현-단계와-검증)
+
+## 범위와 제외
+
+| 모듈 | 요구 | 내용 | 최소 역할 |
+|---|---|---|---|
+| 접근·계정 | FR19 | Tailscale 사설 접근, Google OAuth 허용 목록과 패스키, 초대·역할·비활성화, 세션 철회, 감사 조회 | 로그인 viewer · 관리 owner |
+| 운영 조회 | FR20 | 대시보드(실시간 상태), 제품 통계(NSM/D7), 이용자 검색·상세, 매치 결과 조회, 데일리 현황, 백업·복구·작업 현황 | viewer |
+| 제재·기록 | FR21 | 닉네임 초기화, 이용 정지(기간/영구), 순위 제외, 데일리 기록 무효화·복원, 해제. 게임 서버가 집행 | moderator (영구는 owner) |
+| 신고 | FR22 | 플레이어의 닉네임·방 이름·비매너 신고(사유 코드만), 운영자 신고 큐·처리 | 제출 player · 처리 moderator |
+| 공지·점검·스위치 | FR23 | 8언어 공지 게시/예약/철회, 점검 예약과 새 입장 일시 중지, 기능 스위치 | 공지 moderator · 점검/스위치 owner |
+| 방·매치 운영 | FR24 | 실시간 방·매치 목록, 대기 방 강제 종료·방 이름 초기화, 진행 매치 무효 종료 | moderator (무효 종료는 owner) |
+
+**제외하는 일반 운영 기능과 이유**
+
+| 기능 | 제외 이유 |
+|---|---|
+| 결제·환불·아이템/재화 지급·쿠폰·우편함 | 결제·코스메틱·재화가 없음(제품 불변 조건) |
+| 채팅 모니터링·욕설 필터 관리 | 게임에 채팅이 없음. 자유 입력은 닉네임·방 이름뿐이며 신고/제재로 다룸 |
+| 이메일·푸시 발송, CS 티켓 | 연락처를 수집하지 않음. 공지는 게임 내 배너로만 전달 |
+| 이용자 대리 로그인(impersonation) | 세션 탈취와 동일한 위험, 권리/감사 경계 훼손 |
+| 진행 중 판의 seed·지뢰·상대 보드·lie 원본 열람, 결과 직접 수정 | 서버 권위·공정성 위반. 결과 변경은 무효 종료와 기록 무효화로만 |
+| 임의 SQL·쉘·Docker 제어·백업 복원 실행 | 설계22의 금지 경계. 복구는 기존 호스트 절차 유지 |
+| 규칙/튜닝 값 실시간 편집 | FR15 재현성(버전·hash 고정). 변경은 저장소 PR과 배포로만. 콘솔은 현재 버전·hash만 표시 |
+| 계정 삭제 대행 | 본인 확인 수단이 OAuth뿐. 사용자가 내 정보에서 직접 삭제 |
+
+## 전체 구성
+
+```mermaid
+flowchart LR
+    subgraph Internet["인터넷"]
+        Player["게임 이용자 브라우저"]
+        OpDevice["운영자 기기 · tailnet 가입"]
+    end
+    subgraph Edge["Edge망 - DMZ 역할"]
+        CFD["cloudflared"] --> GameNginx["게임 nginx"]
+    end
+    subgraph Game["게임 서비스망"]
+        Server["Rust 게임 서버"]
+        OpsListener["내부 ops listener · 별도 포트"]
+        Server --- OpsListener
+    end
+    subgraph Mgmt["운영자망"]
+        TS["tailscale serve · HTTPS"] --> AdminWeb["admin-web nginx · 정적 SPA"]
+        AdminWeb --> AdminApi["admin-server · axum"]
+    end
+    subgraph Data["데이터망"]
+        PG[("PostgreSQL")]
+    end
+    Player -->|"HTTPS WSS"| Cloudflare["Cloudflare"] --> CFD
+    GameNginx -->|"게임 HTTP WS"| Server
+    OpDevice -->|"WireGuard 사설 연결"| TS
+    AdminApi -->|"서명된 ops 요청"| OpsListener
+    Server -->|"liar_app"| PG
+    AdminApi -->|"liar_admin_auth · ops_admin"| PG
+    AdminApi -->|"liar_admin_read · ops_read view"| PG
+    AdminApi -->|"OIDC 교환 JWKS"| Google["Google OAuth"]
+```
+
+- 게임 데이터의 **변경은 모두 게임 서버가 수행**한다. admin-server는 게임 테이블에 쓰기 권한이 없고, 운영 명령을 내부 ops listener로 보낸다. 같은 판정 규칙이 두 곳에 생기지 않고 메모리 상태(대기열·방·진행 판)와 DB가 함께 바뀐다.
+- admin-server는 운영자 계정·세션·감사(`ops_admin` schema)만 직접 쓰고, 게임 데이터는 `ops_read` schema의 제한 view로만 읽는다.
+- 게임 서버는 `ops_admin`을 읽거나 쓸 수 없고 admin-server로 연결을 시작하지 않는다.
+
+## 저장소 디렉터리
+
+같은 모노레포 안에서 운영자 코드를 별도 workspace member로 분리한다. 공개 게임 빌드와 운영자 빌드는 산출물·이미지·DTO 생성 경로를 공유하지 않는다.
+
+```text
+search-mine/
+  apps/
+    web/                            # 기존 게임 웹 (+ 신고 버튼·공지 배너·제재/스위치 안내)
+    admin-web/                      # 신규: 운영자 SPA (Preact+Vite, SW/PWA·광고·외부 분석 없음)
+      index.html
+      vite.config.ts
+      src/
+        main.tsx                    # composition root, 포트 구현 주입
+        App.tsx                     # 라우터와 세션·역할 가드
+        pages/                      # Login, Dashboard, Users, UserDetail, Matches, Live, Reports,
+                                    # Daily, Notices, Maintenance, Switches, Jobs, Audit, Operators, Me
+        ui/{atoms,molecules,organisms,templates}/
+        services/                   # AdminApiPort, SessionPort, PasskeyPort(WebAuthn), ClockPort
+        locales/{ko,en}.json        # 운영 UI는 ko 기본, en 보조
+      test/
+  crates/
+    core/ protocol/ wasm/           # 기존. admin-server는 core에 의존하지 않음
+    server/
+      src/operations/               # 신규: ops listener·명령 처리·SanctionGate·AdmissionGate·공지/스위치
+      src/reports/                  # 신규: 플레이어 신고 공개 API
+    ops-protocol/                   # 신규: 내부 ops API 계약, OpsCommand, Role, required_role, 사유 코드
+    admin-protocol/                 # 신규: 운영자 HTTP DTO → ts-rs → packages/admin-protocol
+    admin-server/                   # 신규: 운영자 API 바이너리
+      src/
+        main.rs                     # composition root
+        domain/                     # Operator, Role, Permission, OperatorSession, AuditEvent
+        application/                # AuthService, InvitationService, LookupService, CommandService, AuditService
+        ports/                      # OperatorStore, AuditStore, ReadModel, GameOpsPort, OidcVerifier,
+                                    # PasskeyVerifier, Clock, IdGenerator
+        infra/                      # pg_operator_store, pg_read_model, game_ops_http, google_oidc, webauthn
+        http/                       # axum router, Origin/CSRF, 세션 extractor, 역할 guard, rate limit
+        bin/bootstrap_owner.rs      # 최초 owner 초대 코드 발급 CLI (호스트 전용)
+      tests/
+  packages/
+    design-tokens/                  # 공유. 운영 테마 변수(경고색 accent·환경 배지) 추가
+    protocol/ core-bridge/          # 기존. admin-web은 사용하지 않음
+    admin-protocol/                 # 신규: 생성 TS, 직접 수정 금지
+  migrations/                       # 단일 forward 체인에 운영 migration 추가
+  deploy/
+    compose.yml                     # 기존 게임 스택 + ops 망·server 내부 listener
+    admin/                          # 신규
+      admin.compose.yml             # tailscale · admin-web · admin-server
+      admin-web.Dockerfile
+      admin-server.Dockerfile
+      admin-nginx.conf
+      admin-grants.sql              # liar_admin_auth · liar_admin_read 권한
+      tailscale-serve.json
+      tailscale-acl.example.hujson
+    tests/                          # 망·DB 역할 거부 검사 추가
+  tests/e2e/admin/                  # 운영자 Playwright (가짜 OIDC·가상 authenticator)
+  docs/workflow/operator-console.md # 구현 시 작성: tailnet·owner bootstrap·키 회전 runbook
+```
+
+```mermaid
+flowchart LR
+    OpsProto["crates/ops-protocol"] --> Server["crates/server"]
+    OpsProto --> AdminServer["crates/admin-server"]
+    OpsProto --> AdminProto["crates/admin-protocol"]
+    AdminProto --> AdminServer
+    AdminProto -->|"ts-rs 생성"| AdminTs["packages/admin-protocol"]
+    AdminTs --> AdminWeb["apps/admin-web"]
+    Tokens["packages/design-tokens"] --> AdminWeb
+    Tokens --> Web["apps/web"]
+    Core["crates/core"] --> Server
+    PublicProto["crates/protocol"] --> Server
+    PublicProto -->|"ts-rs 생성"| PublicTs["packages/protocol"] --> Web
+```
+
+의존 규칙(구현 시 CI 검사로 강제):
+
+- `admin-server`는 `core`·`server`·공개 `protocol`에 의존하지 않는다. seed 생성·판정 코드를 운영자 프로세스에 싣지 않는다.
+- 공개 `apps/web`은 `admin-protocol`을 import하지 않고, 공개 빌드 산출물에 운영자 라우트·DTO 문자열이 없어야 한다.
+- 권한 판단 `required_role(command)`과 사유 코드는 `ops-protocol` 한 곳에만 둔다. admin-server의 사전 검사와 게임 서버의 방어 검사가 같은 함수를 쓴다.
+- UI atom은 v1에서 디자인 토큰만 공유한다. 두 앱이 같은 atom을 필요로 할 때 `packages/ui-kit`으로 옮기는 것을 별도로 결정한다.
+
+## 화면 구성
+
+```mermaid
+flowchart TD
+    Login["로그인 · Google 후 패스키"] --> Dash["대시보드"]
+    Dash --> Users["이용자 검색"]
+    Users --> UserDetail["이용자 상세 · 제재 이력 · 최근 전적 · 신고"]
+    UserDetail --> SanctionDlg["제재 대화상자 · 사유 · 기간 · 재인증"]
+    Dash --> Live["실시간 방·매치"]
+    Live --> MatchDetail["매치 상세 · 결과 요약"]
+    Dash --> Reports["신고 큐"]
+    Reports --> UserDetail
+    Dash --> Daily["데일리·순위 관리"]
+    Dash --> Notices["공지"]
+    Dash --> Maint["점검"]
+    Dash --> Switches["기능 스위치"]
+    Dash --> Jobs["백업·복구·작업 현황"]
+    Dash --> Audit["감사 로그"]
+    Dash --> Operators["운영자 관리 · 초대 · 역할"]
+    Dash --> Me["내 계정 · 패스키 · 세션"]
+```
+
+| 화면 | 주요 내용 | 데이터 출처 |
+|---|---|---|
+| 대시보드 | readiness, 입장 상태(open/paused/draining), 활성 매치(1:1/다인)·연결 수·대기열·방(대기/진행), 보드 풀, 점검·스위치 요약, 24시간 완료/중단 매치·신규 계정, NSM/D7과 완결성, 최근 백업·원장·정리 작업, 격리 상태 | ops listener 실시간 snapshot(관측 시각 표시) + `ops_read` view |
+| 이용자 검색 | 내부 계정 ID 정확 일치, 닉네임 접두(2자 이상·NFC·대소문자 무시), 매치 ID. 20개씩 cursor | `ops_read.account_lookup` |
+| 이용자 상세 | 닉네임·계정 ID·가입일/최근 접속일(일 단위)·온보딩 완료, 활성 제재와 1년 이력, 90일 신고 받은/보낸 건수, 90일 최근 매치 20개, 공식 데일리 완료와 무효화 상태 | view |
+| 매치 상세 | 모드·규칙 버전/hash·시작/종료·종료 사유, 참가자(좌석·현재 닉네임 또는 삭제됨/봇·결과·열린 안전칸·순위) | view (seed 컬럼 없음) |
+| 실시간 방·매치 | 방: ID·공개 여부·이름·정원/인원·상태·방장 닉네임. 매치: ID·모드·경과·참가자 닉네임·진행률·연결 상태 | ops listener (보드·게이지·lie·초대 코드 없음) |
+| 신고 큐 | 미처리 우선, 사유 코드·신고 당시 표시 문자열·맥락(매치/방)·누적 건수, 처리(기각/제재 연결) | view + 명령 |
+| 데일리·순위 | 오늘의 데일리 ID·완료 수·검증 시간 순위, 기록 무효화/복원 | view + 명령 |
+| 공지 | 초안 작성(8언어, en 필수)·미리보기·예약·게시·철회 | view + 명령 |
+| 점검 | 예약(시작/종료·사전 공지 연결)·지금 종료·취소, 현재 입장 상태 | view + 명령 |
+| 기능 스위치 | 키별 상태·마지막 변경자/사유/시각, 변경(owner·재인증) | view + 명령 |
+| 작업 현황 | 백업/원장/보존 정리/집계 작업의 최근 성공·실패 시각과 결과 코드 | `ops_read.job_runs` |
+| 감사 로그 | 기간·운영자·동작·결과 필터. owner는 전체, moderator는 본인 것만 | `ops_admin.operator_audit_events` |
+| 운영자 관리 | 운영자 목록·역할 변경·비활성화·초대 코드 발급(1회 표시) | `ops_admin` |
+| 내 계정 | 패스키 추가/삭제(마지막 1개 삭제 금지), 내 세션 목록·철회 | `ops_admin` |
+
+UI 원칙: 모든 화면 상단에 환경 배지(production/staging)와 운영 테마 색을 표시해 게임 화면과 혼동하지 않는다. 위험 명령은 대상 닉네임과 ID를 요약한 확인 대화상자를 거친다. 영구 제재와 무효 종료는 대상 닉네임을 다시 입력해야 한다. 조회 결과는 "자료 없음"과 0을 구분하고 실시간 자료는 관측 시각과 30초 이상 지연을 표시한다. 키보드 조작과 화면 낭독기용 텍스트 상태를 제공한다(NFR06).
+
+## 역할과 권한
+
+| 동작 | viewer | moderator | owner |
+|---|---|---|---|
+| 대시보드·통계·작업 현황·실시간 방/매치·이용자/매치/데일리 조회 | O | O | O |
+| 신고 큐 조회 | O | O | O |
+| 신고 처리(기각/제재 연결) | - | O | O |
+| 닉네임 초기화, 정지 1/3/7/30일, 기간 순위 제외 | - | O | O |
+| 영구 정지·영구 순위 제외 | - | - | O (재인증) |
+| 기간 제재 해제 | - | O | O |
+| 영구 제재 해제 | - | - | O (재인증) |
+| 데일리 기록 무효화·복원 | - | O | O |
+| 대기 방 강제 종료·방 이름 초기화 | - | O | O |
+| 진행 매치 무효 종료 | - | - | O (재인증) |
+| 공지 작성·게시·철회 | - | O | O |
+| 점검 예약·취소·즉시 종료 | - | - | O (재인증) |
+| 기능 스위치 변경 | - | - | O (재인증) |
+| 감사 로그 | - | 본인 기록 | 전체 |
+| 운영자 초대·역할 변경·비활성화 | - | - | O (재인증) |
+| 내 패스키·세션 관리 | O | O | O |
+
+- 권한은 모든 요청에서 서버가 현재 DB의 운영자 역할로 판정한다. 화면에서 버튼을 숨기는 것은 편의일 뿐 보안 경계가 아니다.
+- "재인증"은 최근 5분 안의 패스키 assertion을 뜻한다. 세션 생성 시점의 인증으로 대신하지 않는다.
+- 활성 owner가 1명일 때 그 owner의 강등·비활성화를 거절한다. 운영자는 자기 역할을 바꿀 수 없다.
+- 운영자별 상한: 조회 초당 5회, 변경 명령 시간당 30회. 일괄(bulk) 명령은 v1에 두지 않는다.
+
+## 요청 처리 파이프라인
+
+```mermaid
+flowchart TD
+    Req["운영자 요청"] --> Net{"tailnet ACL 허용 기기인가"}
+    Net -->|"아니오"| DropNet["연결 불가 · 서비스 응답 없음"]
+    Net -->|"예"| Origin{"Origin이 운영 origin이고 CSRF 헤더가 있는가"}
+    Origin -->|"아니오"| R403a["403 · 감사 기록"]
+    Origin -->|"예"| Sess{"유효한 운영자 세션인가 · 만료 철회 비활성 확인"}
+    Sess -->|"아니오"| R401["401 · 로그인으로"]
+    Sess -->|"예"| Rate{"운영자별 상한 안인가"}
+    Rate -->|"아니오"| R429["429 · 감사 기록"]
+    Rate -->|"예"| Role{"required_role 충족하는가"}
+    Role -->|"아니오"| R403b["403 · 감사 기록"]
+    Role -->|"예"| Reauth{"재인증이 필요한 동작인가"}
+    Reauth -->|"필요하고 5분 초과"| R428["재인증 요구 · 패스키"]
+    Reauth -->|"불필요 또는 충족"| Quar{"이용자 데이터 조회이고 복구 격리 중인가"}
+    Quar -->|"예"| R503["거절 · 격리 상태만 표시"]
+    Quar -->|"아니오"| Kind{"조회인가 명령인가"}
+    Kind -->|"조회"| Read["ops_read view 또는 ops listener 조회 · 조회 감사"]
+    Kind -->|"명령"| Cmd["감사 requested 기록 후 서명된 ops 명령 전송"]
+    Cmd --> Out["결과 감사 기록 · 응답"]
+```
+
+- 감사 `requested` 기록이 실패하면 명령을 보내지 않는다(fail-closed).
+- 이용자 상세·검색처럼 개인과 연결된 조회는 감사한다. 대시보드 집계·작업 현황처럼 개인과 무관한 조회는 감사하지 않는다.
+
+## 운영자 인증
+
+### 최초 owner와 운영자 초대
+
+웹에는 최초 owner를 만드는 경로가 없다. 호스트 관리자가 CLI로 1회용 owner 초대 코드를 만든다. 이후 운영자는 owner가 콘솔에서 초대한다.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Host as 호스트 관리자
+    participant CLI as bootstrap_owner CLI
+    actor Op as 새 운영자
+    participant Web as admin-web
+    participant Api as admin-server
+    participant G as Google OIDC
+    participant DB as ops_admin
+    Host->>CLI: docker compose run bootstrap-owner
+    CLI->>DB: 활성 owner가 없을 때만 owner 초대 생성 · 30분 · code hash 저장
+    CLI-->>Host: 초대 코드 1회 출력
+    Note over Host,Op: 이후 운영자는 owner가 콘솔에서 역할을 지정해 초대 · 24시간
+    Op->>Web: 초대 코드 입력
+    Web->>Api: POST /auth/invitations/redeem
+    Api->>DB: code hash 조회 · 미사용 미만료 확인 · 인증 거래 생성
+    Api-->>Web: Google 인증 URL · state nonce PKCE
+    Web->>G: openid scope만 요청
+    G-->>Api: callback code
+    Api->>G: code 교환 · id_token 서명 iss aud nonce exp 검증
+    Api->>DB: subject digest 계산 · 다른 운영자와 중복 확인
+    Api-->>Web: 패스키 등록 challenge · userVerification required
+    Web->>Op: 기기 생체인증 또는 PIN
+    Web->>Api: 등록 응답
+    Api->>DB: 한 transaction으로 operator · identity · passkey 생성 · 초대 소비
+    Api->>DB: 감사 operator.enrolled
+    Api-->>Web: 세션 쿠키 발급
+```
+
+### 로그인과 세션
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Op as 운영자
+    participant Web as admin-web
+    participant Api as admin-server
+    participant G as Google OIDC
+    participant DB as ops_admin
+    Op->>Web: 운영 URL 접속 · tailnet 경유
+    Web->>Api: GET /session
+    Api-->>Web: 401
+    Web->>Api: POST /auth/login/start
+    Api->>DB: 인증 거래 저장 · 5분 · state nonce PKCE 암호화
+    Api-->>Web: Google 인증 URL
+    Web->>G: 인증
+    G-->>Api: callback
+    Api->>G: code 교환과 id_token 검증
+    Api->>DB: provider와 subject digest로 활성 운영자 조회
+    alt 운영자 아님 또는 비활성
+        Api->>DB: 감사 login.denied · digest 미기록
+        Api-->>Web: 같은 형태의 거절
+    else 활성 운영자
+        Api-->>Web: 패스키 assertion challenge
+        Web->>Op: 생체인증 또는 PIN
+        Web->>Api: assertion
+        Api->>DB: 서명 검증 · sign count 갱신 · 세션 생성 · 감사 login.succeeded
+        Api-->>Web: __Host- 쿠키 · Secure HttpOnly SameSite Strict
+    end
+```
+
+| 항목 | 값 |
+|---|---|
+| Google 요청 범위 | `openid`만. 이메일·프로필 미요청. 허용 판정은 subject digest |
+| subject digest | 운영 전용 HMAC 키(게임 계정 digest 키와 분리), 키 버전 저장 |
+| 패스키 | WebAuthn, userVerification required, 운영 origin을 RP ID로 사용. 운영자당 최대 5개 |
+| 세션 | 원문 토큰 미저장(hash만), 유휴 30분·절대 12시간, 로그아웃·비활성화·역할 변경 시 즉시 철회 |
+| 재인증 | 민감 동작 전 5분 이내 패스키 assertion |
+| CSRF | Origin 정확 일치 + 사용자 정의 헤더 + SameSite Strict |
+| 실패 상한 | 출발 주소별 10분 10회 로그인 시작 제한(메모리, 주소 미저장) |
+
+Google callback origin(운영 ts.net 도메인)이 Google에 등록되지 않는 경우의 대안은 [열린 질문](#열린-질문)에 둔다. 대안은 초대 코드로 등록한 패스키만으로 로그인하는 방식이다.
+
+## 운영 명령과 내부 ops API
+
+게임 서버는 공개 리스너와 별도로 **ops 망에만 bind하는 내부 listener**를 연다. 공개 nginx에는 이 경로가 없다.
+
+| 경로 | 용도 | 최소 역할 |
+|---|---|---|
+| `GET /ops/v1/live` | 실시간 snapshot: readiness·입장 상태·활성 매치/연결/대기열/방·보드 풀·관측 시각 | viewer |
+| `GET /ops/v1/rooms?cursor=` | 방 목록(비공개 포함, 초대 코드 제외) | viewer |
+| `GET /ops/v1/matches/live?cursor=` | 진행 매치 요약(보드·게이지·lie 제외) | viewer |
+| `POST /ops/v1/commands` | `OpsCommand` 1건 실행 | 명령별 `required_role` |
+| `GET /ops/v1/commands/{command_key}` | 명령 receipt 재조회(감사 보정용) | viewer |
+
+**요청 envelope**: `{command_key, request_id, actor: {operator_id, role}, issued_at, command}`. admin-server가 파일 secret 키로 HMAC-SHA256 서명해 `X-Ops-Signature`에 싣는다. 게임 서버는 서명, `issued_at` ±30초, `required_role(command) ≤ actor.role`, 크기 상한 8KiB, 동시 처리 상한을 확인한다. 망 격리와 서명을 둘 다 통과해야 한다. 키는 회전 기간 동안 두 버전을 허용한다.
+
+**멱등성**: `command_key`(UUID)를 `ops_command_receipts`에 명령 효과와 같은 transaction으로 기록한다. 같은 키의 재시도는 원래 결과를 반환하고, 같은 키에 다른 내용이 오면 거절한다. receipt는 7일 보관한다.
+
+| OpsCommand | 효과 | 최소 역할 |
+|---|---|---|
+| `AccountResetNickname` | 닉네임 NULL → 다음 요청에서 기존 온보딩으로 새 닉네임 설정 | moderator |
+| `AccountSuspend{days: 1/3/7/30}` / `{permanent}` | 온라인·공식 데일리·신고 제출 차단, 대기열/대기 방에서 즉시 제거 | moderator / owner |
+| `AccountExcludeRanking{days}` / `{permanent}` | 공개 데일리 순위에서 제외 | moderator / owner |
+| `SanctionLift{sanction_id}` | 제재 해제(영구는 owner) | moderator |
+| `DailyInvalidate{completion_id}` / `DailyRestore` | 공개 순위에서 기록 제외/복원 | moderator |
+| `ReportResolve{report_id, dismiss 또는 sanction_id}` | 신고 처리 | moderator |
+| `RoomClose{room_id}` / `RoomResetName{room_id}` | 대기 방 종료 / 기본 이름으로 교체 | moderator |
+| `MatchVoid{match_id}` | 기존 서버 장애 abort와 같은 무승부 없는 무효 종료 | owner |
+| `NoticePublish` / `NoticeWithdraw` | 공지 게시/철회 | moderator |
+| `MaintenanceSchedule` / `MaintenanceCancel` / `MaintenanceEndNow` | 점검 예약/취소/즉시 종료 | owner |
+| `SwitchSet{key, enabled}` | 기능 스위치 변경(revision CAS) | owner |
+
+모든 명령은 사유 코드가 필수다. 자유 텍스트 메모는 운영 감사에만 남기고(최대 200자, 이용자에게 비공개), 이용자에게는 사유 코드의 8언어 번역만 보인다.
+
+### 제재 명령 시퀀스
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Mod as moderator
+    participant Web as admin-web
+    participant Api as admin-server
+    participant Audit as ops_admin 감사
+    participant Ops as 게임 ops listener
+    participant Svc as OperationsService
+    participant PG as 게임 DB
+    participant Mem as 로비 방 레지스트리
+    Mod->>Web: 이용자 상세에서 7일 정지 · 사유 코드
+    Web->>Api: POST /commands · Idempotency-Key
+    Api->>Api: 세션 · 역할 · 상한 확인
+    Api->>Audit: requested 기록
+    Api->>Ops: 서명 envelope · AccountSuspend
+    Ops->>Ops: 서명 · 시각 · required_role 검증
+    Ops->>Svc: 명령 전달
+    Svc->>PG: BEGIN · receipt 확인 · 계정 잠금 · 제재 삽입 · receipt 기록 · COMMIT
+    alt 이미 처리된 command_key
+        PG-->>Svc: 기존 receipt
+    end
+    Svc->>Mem: 대기열과 대기 방에서 제거 · 진행 판은 유지
+    Svc-->>Ops: 결과 · sanction_id
+    Ops-->>Api: 200 receipt
+    Api->>Audit: succeeded 기록
+    Api-->>Web: 결과 표시
+    Note over Api,Audit: succeeded 기록 실패 시 시작 때 receipt를 재조회해 감사 보정
+```
+
+### 실시간 현황 조회
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Web as admin-web 대시보드
+    participant Api as admin-server
+    participant Ops as 게임 ops listener
+    participant View as ops_read view
+    loop 10초마다
+        Web->>Api: GET /dashboard
+        par 실시간
+            Api->>Ops: GET /ops/v1/live · 2초 제한
+        and 집계
+            Api->>View: 지표 · 작업 · 격리 상태
+        end
+        alt ops 응답 없음
+            Api-->>Web: 실시간 unavailable · 마지막 관측 시각
+        else 정상
+            Api-->>Web: snapshot · observed_at
+        end
+    end
+```
+
+게임 서버가 응답하지 않아도 admin-server는 집계 화면을 계속 제공한다. admin-server가 멈춰도 게임 서버는 ops 요청이 오지 않을 뿐 영향받지 않는다.
+
+## 기능별 설계
+
+### 운영 조회 (FR20)
+
+- 대시보드 실시간 값은 게임 서버 메모리에서 계산한 snapshot이며 관측 시각을 함께 보낸다. 자료가 없으면 0이 아니라 unavailable로 표시한다.
+- 제품 통계는 기존 익명 NSM/D7 집계(ADR0067/0068)를 그대로 읽는다. 표본·기간·완결성·stale을 함께 표시하고 원시 이벤트를 운영자에게 열지 않는다.
+- 이용자 조회는 [불변 조건](#보안개인정보공정성-불변-조건)의 최소 필드만 쓴다. 삭제된 계정은 행 자체가 없으므로 "없음"으로 보인다. 90일이 지난 결과는 기존 보존 정책대로 보이지 않는다.
+- 복구 격리(`service_recovery_control`) 중에는 이용자와 연결된 조회를 모두 거절하고 격리 상태만 보여 준다. view 조건과 admin-server 검사 두 곳에서 막는다.
+- 작업 현황은 백업·원장·보존 정리·집계 작업이 종료 때 `ops_job_runs`에 남긴 결과 코드만 읽는다. 파일 경로·키·용량 세부는 남기지 않는다.
+
+### 제재와 기록 관리 (FR21)
+
+```mermaid
+stateDiagram-v2
+    [*] --> Active: 제재 명령 커밋
+    Active --> Expired: ends_at 도달
+    Active --> Lifted: 해제 명령
+    Active --> Removed: 계정 삭제 cascade
+    Expired --> Removed: 계정 삭제 또는 보존 1년 경과
+    Lifted --> Removed: 계정 삭제 또는 보존 1년 경과
+    Removed --> [*]
+```
+
+| 게임 진입점 | 확인하는 제재 | 거절 응답 |
+|---|---|---|
+| 빠른 대전·친구 방(1:1) 생성/참가 | `play_suspension` | 403 `account_restricted`(종류·종료 시각·사유 코드) |
+| 다인 방 생성/참가/준비/시작 | `play_suspension` | 같음 |
+| 공식 데일리 시작 ticket·제출 | `play_suspension` | 같음. 로컬 연습은 계속 가능 |
+| 공개 데일리 순위 | `ranking_exclusion`, 기록 무효화 | 순위에서 제외(오류 아님) |
+| 신고 제출 | `play_suspension` | 같음(보복 신고 방지) |
+| 닉네임 설정 | 닉네임 초기화 후 | 기존 온보딩 강제. 이전 닉네임 재사용은 제한하지 않음 |
+| 내 정보·동의·로그아웃·계정 삭제 | 없음 | 항상 허용(권리 보존) |
+
+- 판정은 `SanctionGate` 포트 하나로 모은다. 기존 admission composition이 이 포트를 필수 의존성으로 받으므로 새 진입점이 검사를 빠뜨리면 컴파일·조립 단계에서 드러난다. 검사는 매 입장 시 인덱스 조회로 하고 캐시하지 않는다.
+- 진행 중인 판은 정지 후에도 끝까지 진행한다. 상대의 공정한 결과를 위해서다. 즉시 끝내야 하면 owner가 `MatchVoid`를 따로 실행한다.
+- 이용자는 8언어 안내에서 제재 종류·종료 시각·사유를 본다. 운영자 신원과 내부 메모는 보이지 않는다.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor P as 정지된 이용자
+    participant Web as 게임 웹
+    participant Lobby as 로비 HTTP
+    participant Gate as SanctionGate
+    participant PG as 게임 DB
+    P->>Web: 빠른 대전 시작
+    Web->>Lobby: POST 대기열 입장
+    Lobby->>Gate: 계정 활성 제재 확인
+    Gate->>PG: account_sanctions 활성 행 조회
+    PG-->>Gate: play_suspension · ends_at · reason_code
+    Gate-->>Lobby: 제한
+    Lobby-->>Web: 403 account_restricted
+    Web-->>P: 8언어 안내 · 종료 시각 · 내 정보와 로컬 연습 링크
+```
+
+### 신고 (FR22)
+
+- 신고는 같은 매치(최근 24시간 결과)나 현재 같은 방에 있던 상대만 대상으로 한다. 서버가 참여 관계를 확인한다.
+- 사유 코드: `offensive_nickname`, `offensive_room_name`, `abusive_play`, `cheating_suspected`. 자유 텍스트는 받지 않는다.
+- 신고 당시 화면에 보이던 닉네임 또는 방 이름(이미 공개된 문자열, 최대 32 grapheme)을 증거 스냅샷으로 저장한다.
+- 같은 신고자·대상·맥락 중복은 하나로 합친다. 신고자당 하루 10건 상한을 둔다. 신고 수만으로 자동 제재하지 않는다.
+- 신고자에게는 접수 여부만 알리고 처리 결과는 알리지 않는다.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor R as 신고자
+    participant Web as 게임 웹 결과 화면
+    participant Rep as reports HTTP
+    participant PG as 게임 DB
+    actor Mod as moderator
+    participant Api as admin-server
+    participant Ops as 게임 ops listener
+    R->>Web: 상대 닉네임 신고 · 사유 코드
+    Web->>Rep: POST /api/v2/reports
+    Rep->>PG: 참여 관계 · 중복 · 일일 상한 · 신고자 제재 확인
+    Rep->>PG: player_reports 삽입 · 표시 문자열 스냅샷
+    Rep-->>Web: 202 접수
+    Mod->>Api: 신고 큐 조회
+    Api->>PG: ops_read.reports
+    Mod->>Api: 닉네임 초기화와 함께 처리
+    Api->>Ops: AccountResetNickname
+    Api->>Ops: ReportResolve · sanction_id 연결
+    Ops->>PG: 신고 상태 actioned
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> Open: 접수
+    Open --> Actioned: 제재와 연결해 처리
+    Open --> Dismissed: 기각
+    Open --> Removed: 신고자 또는 대상 계정 삭제
+    Actioned --> Removed: 생성 후 90일 또는 계정 삭제
+    Dismissed --> Removed: 생성 후 90일 또는 계정 삭제
+    Removed --> [*]
+```
+
+### 공지·점검·기능 스위치 (FR23)
+
+**공지**: 제목 최대 40 grapheme, 본문 최대 280 grapheme의 평문이다. 링크와 HTML은 쓰지 않고 방 이름과 같은 NFC·제어문자·방향 제어 문자 정책을 적용한다. en은 필수이고 없는 언어는 en으로 대체한다. 공개 `GET /api/v1/service-status?locale=`가 활성 공지·점검 예고·공개 스위치 상태를 15초 캐시로 제공한다. 공지 배너는 홈·방 목록·데일리·규칙·내 정보·대기/결과 화면에만 표시하고 **플레이·튜토리얼 진행 중에는 표시하지 않는다**.
+
+**점검**: 기존 정상 종료 drain(ADR0096)은 프로세스 종료용이라 되돌릴 수 없다. 운영 점검을 위해 같은 lock·취소 경로를 쓰는 되돌릴 수 있는 `AdmissionGate` 상태를 추가한다.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Open
+    Open --> Scheduled: MaintenanceSchedule · 공지 예고
+    Scheduled --> Open: MaintenanceCancel
+    Scheduled --> Paused: starts_at 도달 · 새 입장 중지 · 대기열과 대기 방 정리
+    Paused --> Open: ends_at 도달 또는 MaintenanceEndNow
+    Open --> Draining: SIGTERM 정상 종료
+    Paused --> Draining: SIGTERM 정상 종료
+    Draining --> [*]: 기존 drain 완료 후 종료
+```
+
+- Paused에서는 새 대기열·방 생성·방 시작·공식 데일리 시작을 거절한다. 진행 중인 판, 재접속, 결과 저장, 내 정보는 계속 동작한다.
+- 배포를 위해 재시작해야 하면 Paused에서 진행 판이 0이 된 것을 대시보드로 확인한 뒤 기존 호스트 절차(SIGTERM drain)를 쓴다. 콘솔이 컨테이너를 재시작하지 않는다.
+- 점검 종료를 잊지 않도록 `ends_at`에 자동으로 Open으로 돌아간다. 게임 서버가 재시작되면 DB의 점검 창을 읽어 상태를 복원한다.
+
+**기능 스위치**(기본값 모두 켜짐):
+
+| 키 | 끄면 |
+|---|---|
+| `quick_match` | 빠른 대전 시작 거절(`feature_disabled`). 진행 판 영향 없음 |
+| `friend_rooms` | 1:1 친구 방 생성/참가 거절 |
+| `multiplayer_rooms` | 다인 방 생성/참가/시작 거절. 공개 방 목록은 빈 상태와 안내 |
+| `bot_backfill` | 10초 후 봇 대신 대기 지속과 취소 안내 |
+| `daily_official` | 공식 데일리 시작/제출 거절. 로컬 연습은 유지 |
+| `player_reports` | 신고 버튼 비활성 |
+| `ads` | 광고 태그 준비와 요청 0. service-status를 확인할 수 없으면 광고를 요청하지 않음(fail-closed) |
+
+게임 데이터 변경은 모두 게임 서버를 거치므로 게임 서버는 명령 커밋 직후 메모리 상태를 바로 바꾼다. 폴링이 없고 재시작 때 DB에서 읽는다. 변경은 `revision` CAS로 동시 수정을 막는다.
+
+### 방·매치 운영 (FR24)
+
+- `RoomClose`: 대기 방은 즉시 닫고 참가자에게 `room_closed_by_operator`를 보낸다. 진행 중인 방은 현재 라운드를 끝낸 뒤 닫는다(새 라운드 시작 금지).
+- `RoomResetName`: 방 이름을 기본 이름(방장 닉네임 기반)으로 바꾸고 준비 상태를 기존 규칙대로 초기화한다. 신고 처리와 함께 쓴다.
+- `MatchVoid`: 기존 서버 장애 abort와 같은 결과(승패·순위 없음, null 결과)로 끝낸다. 플레이어에게는 "운영 조치로 무효"를 표시한다. owner 전용이고 재인증과 사유가 필요하다. 결과를 특정 플레이어에게 유리하게 바꾸는 명령은 없다.
+
+## 데이터 모델
+
+`ops_admin` schema는 admin-server만, 게임 운영 테이블은 게임 서버만 쓴다. `ops_read` schema의 view는 admin-server 조회 역할만 읽는다. 모든 migration은 기존 단일 forward 체인에 추가하고 기존 checksum을 바꾸지 않는다.
+
+### 운영자 계정·세션·감사 (`ops_admin`)
+
+```mermaid
+erDiagram
+    operators ||--|| operator_identities : "Google 신원"
+    operators ||--o{ operator_passkeys : "패스키"
+    operators ||--o{ operator_sessions : "세션"
+    operators o|..o{ operator_invitations : "발급"
+    operator_invitations o|..o| operators : "소비해 생성"
+    operator_invitations o|..o{ operator_auth_transactions : "초대 등록 거래"
+    operators o|..o{ operator_auth_transactions : "로그인 거래"
+    operators ||..o{ operator_audit_events : "수행"
+
+    operators {
+        uuid id PK
+        text display_name "2~32 grapheme"
+        text role "viewer moderator owner"
+        text status "active disabled"
+        uuid created_by FK "null은 bootstrap"
+        timestamptz created_at
+        timestamptz disabled_at
+        bigint revision
+    }
+    operator_identities {
+        uuid id PK
+        uuid operator_id FK,UK
+        text provider "google"
+        bytea subject_digest
+        int digest_key_version
+        timestamptz linked_at
+    }
+    operator_passkeys {
+        uuid id PK
+        uuid operator_id FK
+        bytea credential_id UK
+        bytea public_key_cose
+        bigint sign_count
+        text label
+        timestamptz created_at
+        timestamptz last_used_at
+    }
+    operator_sessions {
+        uuid id PK
+        uuid operator_id FK
+        bytea token_hash UK
+        timestamptz created_at
+        timestamptz last_seen_at
+        timestamptz idle_expires_at
+        timestamptz absolute_expires_at
+        timestamptz last_reauth_at
+        timestamptz revoked_at
+    }
+    operator_invitations {
+        uuid id PK
+        bytea code_hash UK
+        text role
+        uuid created_by FK
+        timestamptz expires_at
+        timestamptz consumed_at
+        uuid consumed_operator_id FK
+    }
+    operator_auth_transactions {
+        uuid id PK
+        bytea state_hash UK
+        bytea nonce_hash
+        bytea pkce_verifier_enc
+        text stage "oauth passkey_register passkey_assert"
+        uuid invitation_id FK
+        uuid operator_id FK
+        bytea webauthn_challenge
+        timestamptz expires_at
+    }
+    operator_audit_events {
+        uuid id PK "UUIDv7"
+        timestamptz occurred_at
+        uuid operator_id FK "null은 미인증 거절"
+        uuid request_id
+        text action
+        text target_kind
+        text target_ref "내부 ID만"
+        text outcome "requested succeeded failed denied"
+        text reason_code
+        uuid command_key
+        jsonb detail "스키마 고정 · 개인정보 제외"
+    }
+```
+
+- 운영자는 물리 삭제하지 않고 `disabled`로 바꾼다. 감사의 `operator_id`가 계속 의미를 가진다.
+- `operator_audit_events`는 append-only다. 쓰기 역할은 INSERT/SELECT만 가지고 UPDATE/DELETE 권한이 없다. 보존 기간이 지난 행은 owner 권한 정리 작업만 지운다.
+- 거절된 로그인은 subject digest를 감사에 남기지 않는다. 허용 목록 밖 사람의 식별자를 쌓지 않기 위해서다.
+
+### 게임 운영 테이블 (게임 서버 소유)
+
+```mermaid
+erDiagram
+    auth_accounts ||--o{ account_sanctions : "제재 대상"
+    auth_accounts ||--o{ player_reports : "신고자"
+    auth_accounts ||--o{ player_reports : "신고 대상"
+    account_sanctions o|..o{ player_reports : "처리 근거"
+    daily_completions ||--o| daily_completion_invalidations : "순위 무효화"
+    service_notices ||--|{ service_notice_texts : "언어별 문구"
+    service_notices o|..o| maintenance_windows : "점검 예고"
+
+    account_sanctions {
+        uuid id PK
+        uuid account_id FK "계정 삭제 시 cascade"
+        text kind "nickname_reset play_suspension ranking_exclusion"
+        text reason_code
+        timestamptz starts_at
+        timestamptz ends_at "null은 영구"
+        uuid issued_by_operator "FK 아님 · 내부 ID"
+        timestamptz issued_at
+        timestamptz lifted_at
+        uuid lifted_by_operator
+        text lift_reason_code
+        uuid command_key UK
+    }
+    player_reports {
+        uuid id PK
+        uuid reporter_account_id FK
+        uuid target_account_id FK
+        text context_kind "match room"
+        uuid context_id
+        text reason_code
+        text reported_text "공개 표시 문자열 스냅샷"
+        text status "open actioned dismissed"
+        timestamptz created_at
+        timestamptz resolved_at
+        uuid resolved_by_operator
+        uuid sanction_id FK
+    }
+    daily_completion_invalidations {
+        uuid completion_id PK,FK
+        text reason_code
+        timestamptz invalidated_at
+        uuid invalidated_by_operator
+        timestamptz restored_at
+        uuid command_key UK
+    }
+    service_notices {
+        uuid id PK
+        text kind "info maintenance incident"
+        text status "scheduled published withdrawn"
+        timestamptz starts_at
+        timestamptz ends_at
+        bigint revision
+        uuid created_by_operator
+        uuid command_key UK
+    }
+    service_notice_texts {
+        uuid notice_id PK,FK
+        text locale PK "8언어 allowlist"
+        text title
+        text body
+    }
+    maintenance_windows {
+        uuid id PK
+        uuid notice_id FK
+        timestamptz starts_at
+        timestamptz ends_at
+        text status "scheduled paused ended cancelled"
+        bigint revision
+        uuid created_by_operator
+    }
+    service_switches {
+        text key PK
+        boolean enabled
+        bigint revision
+        text reason_code
+        uuid updated_by_operator
+        timestamptz updated_at
+    }
+    ops_command_receipts {
+        uuid command_key PK
+        text command_kind
+        bytea request_digest
+        uuid operator_id
+        text result_code
+        text result_ref
+        timestamptz accepted_at
+    }
+    ops_job_runs {
+        uuid id PK
+        text job "backup ledger retention metrics"
+        timestamptz started_at
+        timestamptz finished_at
+        text outcome "succeeded failed"
+        text result_code
+    }
+```
+
+- `unique(reporter_account_id, target_account_id, context_id)`로 중복 신고를 막는다. 활성 제재 조회용 부분 인덱스는 `(account_id, kind) WHERE lifted_at IS NULL`이다.
+- 운영자 ID는 게임 테이블에서 FK 없이 UUID로만 남긴다. 게임 역할이 `ops_admin`을 참조하지 못하게 하기 위해서다.
+- `ops_job_runs`는 각 작업의 전용 역할이 INSERT만 한다.
+
+### 조회 view와 DB 역할
+
+```mermaid
+flowchart LR
+    App["liar_app · 게임 서버"] -->|"DML"| GameT["게임 테이블과 게임 운영 테이블"]
+    Jobs["백업 원장 정리 작업 역할"] -->|"INSERT"| JobT["ops_job_runs"]
+    Auth["liar_admin_auth · admin-server 풀1"] -->|"DML · 감사는 INSERT SELECT"| AdminS["ops_admin schema"]
+    Read["liar_admin_read · admin-server 풀2"] -->|"SELECT"| Views["ops_read view · security_barrier"]
+    Views -->|"view 소유자 권한으로"| GameT
+    Views --> JobT
+    App -.->|"권한 없음"| AdminS
+    Auth -.->|"권한 없음"| GameT
+    Read -.->|"권한 없음"| GameT
+    Owner["liar_owner · migration 전용"] -->|"DDL"| GameT
+    Owner -->|"DDL"| AdminS
+```
+
+| view | 노출 컬럼 | 제외 |
+|---|---|---|
+| `ops_read.account_lookup` | id, nickname, created_at(일), last_seen_at(일), onboarding 완료, 활성 제재 요약 | identity·subject digest·credential·세션·동의·locale |
+| `ops_read.account_matches` | match_id, mode, ended_at, outcome, opened_safe, rank (90일) | seed, rules 외 판 정보 |
+| `ops_read.match_summary` | match_id, mode, rules version/hash, 시작/종료, 종료 사유, 참가자 좌석·닉네임·결과 | `server_seed`·보드·입력 로그 |
+| `ops_read.daily_status` | 데일리 ID, 완료 수, 검증 시간 순위, 무효화 상태 | replay 원문·digest |
+| `ops_read.reports` / `sanctions` / `notices` / `switches` / `maintenance` | 운영 테이블의 표시 컬럼 | - |
+| `ops_read.metrics` / `job_runs` / `recovery_state` | 익명 집계, 작업 결과 코드, 격리 여부 | 원시 이벤트 |
+
+이용자와 연결된 view는 복구 격리 중 빈 결과를 낸다. 기존 보존 기간 조건(90일 등)을 view에도 반영해 원본에서 논리 만료된 행을 보이지 않는다.
+
+### 보존
+
+| 데이터 | 보존 (제안) |
+|---|---|
+| 운영자·identity·패스키 | 운영자 비활성화 후 1년, 이후 identity·패스키 삭제 |
+| 운영자 세션·인증 거래 | 세션은 만료 후 7일, 거래 5분 |
+| 운영 감사 | 1년 (법률 검토 전 제안) |
+| 제재 | 활성 기간 + 종료/해제 후 1년, 계정 삭제 시 즉시 cascade |
+| 신고 | 생성 후 90일, 계정 삭제 시 cascade |
+| 데일리 무효화 | 원본 완료 기록과 같은 수명(cascade) |
+| 공지·점검 창 | 종료 후 1년 |
+| 명령 receipt | 7일 |
+| 작업 결과 | 90일 |
+
+## 보안·개인정보·공정성 불변 조건
+
+- **공정성**: 운영자 DTO·화면·로그·감사에 seed, 지뢰 위치, 상대 숨은 셀, lie 원본/대상, 게이지, 초대 코드가 없다. 진행 매치는 진행률과 연결 상태만 보인다. 결과 직접 수정 명령은 없다.
+- **최소 수집**: 운영자도 Google `openid`만 쓴다. 신고·제재는 사유 코드와 이미 공개된 표시 문자열만 저장한다. IP·User-Agent를 DB에 저장하지 않는다.
+- **권리 보존**: 제재 중에도 내 정보·동의 변경·로그아웃·계정 삭제를 막지 않는다. 계정 삭제는 제재·신고 행도 함께 지운다.
+- **광고·8언어**: 운영 콘솔에는 광고·외부 분석·service worker가 없다. 이용자에게 보이는 제재 안내·공지·스위치 안내·신고 UI는 8언어로 제공한다. 운영 UI 자체는 ko/en이다.
+- **독립성**: 운영 컨테이너의 장애·재시작·조회 폭주가 게임 판정·연결·저장을 멈추지 않는다. ops listener는 동시 처리·크기·시간 상한을 가진다.
+- **고지**: 제재와 신고 처리는 개인정보 처리방침과 약관(8언어)에 처리 목적·보존 기간·이의 제기 방법을 반영한 뒤 활성화한다.
+
+STRIDE 요약은 [보안 설계](12-security.md#운영자-서비스-위협-경계-예정)에 둔다.
+
+## 배포 구성
+
+| 서비스 | 망 | 비고 |
+|---|---|---|
+| `server` | edge 비접속, app, db, outbound, **ops** | ops listener는 ops 망 주소에만 bind |
+| `tailscale` | mgmt, ts_outbound | `tailscale serve`로 HTTPS 종료 후 admin-web 프록시. **Funnel 비활성**. ACL `group:liar-operators` → `tag:liar-admin:443`, 기기 승인·키 만료 사용 |
+| `admin-web` | mgmt | 정적 SPA, `/api`만 admin-server로 프록시, 엄격 CSP |
+| `admin-server` | mgmt, db, ops, admin_outbound | API는 mgmt 주소에만 bind. 외부 연결은 Google OIDC/JWKS만 필요 |
+| `postgres` | db | 기존과 같이 host 공개 포트 0 |
+
+새 호스트 공개 포트는 없다. Tailscale은 바깥으로 나가는 연결만 쓰므로 공유기 포트포워딩 금지 원칙(NFR07)을 유지한다. 운영 스택은 별도 compose 파일로 게임 스택과 독립적으로 올리고 내린다. 비밀값(ops HMAC 키, 운영 digest 키, 세션 키, Google client secret, Tailscale auth key)은 파일 secret으로 두고 저장소·이슈에 넣지 않는다.
+
+## 구현 단계와 검증
+
+| 단계 | 내용 | 시나리오 |
+|---|---|---|
+| P1 기반 | ops-protocol, `ops_admin` migration·역할, admin-server 인증(bootstrap·초대·Google·패스키·세션)·감사, admin-web 껍데기, 운영 compose·Tailscale runbook | TS46, TS47, TS55 |
+| P2 조회 | `ops_read` view, ops listener 조회, 대시보드·이용자·매치·작업 화면 | TS48, TS55 |
+| P3 제재 | 게임 운영 테이블(제재·무효화)·SanctionGate·명령·이용자 8언어 안내 | TS49, TS50 |
+| P4 공지·점검·스위치 | AdmissionGate, service-status API, 공지 배너, 스위치 | TS52, TS53 |
+| P5 신고·방/매치 | 플레이어 신고 UI/API, 신고 큐, RoomClose/RoomResetName/MatchVoid | TS51, TS54 |
+| P6 실제 검수 | 실제 tailnet·Google callback 등록·패스키 기기·호스트 망 거부 확인(#24 연계) | TS46, TS55 |
+
+각 단계는 별도 이슈와 PR로 진행한다. 시나리오→Red→Green→Refactor, 코어/도메인 95%·전체 80% 커버리지, 실DB·HTTPS·WS 검증을 적용한다. 설계 기록 병합만으로 기능이나 망 분리가 완료됐다고 보고하지 않는다.
+
+## 열린 질문
+
+1. 운영 ts.net callback을 Google OAuth에 등록할 수 없으면 초대로 등록한 패스키만으로 로그인할지(P1 구현 전 확인).
+2. 제재 회피(계정 삭제 후 재가입) 대응으로 제재 기간 동안 provider subject digest를 보관할지. 현재는 최소 수집을 우선해 보관하지 않는다.
+3. 연락처 없이 이의 제기를 받는 방법. 후보는 제재당 1회 사유 코드 기반 이의 제기 버튼이다.
+4. 감사 1년·제재 종료 후 1년 보존의 법률 검토.
+
+근거: [Tailscale serve](https://tailscale.com/kb/1312/serve), [Tailscale ACL](https://tailscale.com/kb/1018/acls), [WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/), [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html), [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [PostgreSQL security_barrier view](https://www.postgresql.org/docs/current/rules-privileges.html).

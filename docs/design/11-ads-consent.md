@@ -4,6 +4,8 @@
 
 > 대응: FR12/13 · 실제 광고 account ID·CMP·도메인 설정은 사용자 담당.
 
+> 2026-12-21 #260 [설계23](23-operator-console.md#공지점검기능-스위치-fr23)·[ADR0112](../adr/0112-operator-console-scope-and-enforcement.md): 운영자 `ads` 기능 스위치(FR23)를 계획한다. 구현(P4) 시 공개 문서는 Google 태그 준비 전에 service-status를 확인하고, 스위치 off 또는 확인 실패면 태그 준비·광고 요청을 하지 않는다(fail-closed). 기존 동의·문서 격리·게임 중 광고0 계약은 바뀌지 않으며 TS53으로 검증한다.
+
 Google은 해당 지역의 맞춤형 광고 제공 시 Google 인증 CMP와 IAB TCF 통합을 요구한다. [Google 공식 요구사항](https://support.google.com/adsense/answer/13554116?hl=en)
 본 제품은 EEA·영국·스위스뿐 아니라 지역 불명일 때도 비필수 광고/분석을 기본 차단하고 유효 선택 후 허용하는 보수적 구현을 제안한다. 인증이 모든 법적 의무 충족을 뜻하지는 않으며 공개 전에 실제 정책을 검토한다.
 

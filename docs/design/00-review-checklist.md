@@ -1,5 +1,16 @@
 # 설계 리뷰·승인 체크리스트
 
+> 2026-12-21 운영자 콘솔: [설계23](23-operator-console.md)·[ADR0112](../adr/0112-operator-console-scope-and-enforcement.md)·[운영자 콘솔 PRD](../product/22-operator-console-PRD.md). FR19~24·US19~30·TS46~55를 추가한다. 설계 기록이며 구현은 P1~P6 단계 이슈로 검증한다.
+
+| 요구 / 이야기 | 설계 | 시나리오 / 실제 검증 경계 |
+|---|---|---|
+| FR19 · US19/20/30 운영자 접근·역할·감사 | 23·22·ADR0111/0112·12/17 | TS46 접근 계층·TS47 초대/역할/재인증·TS55 감사/독립성/배포 경계 · AuthService/PasskeyVerifier/AuditService/실PG·HTTPS·Playwright |
+| FR20 · US21/22 운영 조회 | 23·07/16 | TS48 최소 정보/격리/역할 SELECT 거절 · ReadModel/ops listener/실PG·DTO 검사 |
+| FR21 · US23/24/25 제재·기록 | 23·06/07/20 | TS49 SanctionGate 전 진입점/진행 판 유지/8언어·TS50 순위 무효화 · 실PG·HTTPS·WS·browser |
+| FR22 · US26/27 신고 | 23·07/09 | TS51 참여 관계/중복/상한/cascade · ReportService/실PG·browser |
+| FR23 · US28/29 공지·점검·스위치 | 23·ADR0096·11/16 | TS52 AdmissionGate/8언어/플레이 중 비표시·TS53 스위치 CAS/광고 fail-closed · paused Clock·실WS |
+| FR24 · US30 방·매치 운영 | 23·20 | TS54 방 종료/이름 초기화/무효 종료·비밀 미노출 · RoomService/실WS·PG |
+
 > 2026-11-21 새 사용자 범위: [2~4인 방 설계20](20-multiplayer-rooms.md)·[ADR0110](../adr/0110-multiplayer-rooms-and-rankings.md). FR17/18·TS37~45를 추가한다. 기존1:1 구현과 새로운 다인전 구현 예정/검증을 구분한다.
 
 | 요구 / 이야기 | 설계 | 시나리오 / 실제 검증 경계 |
@@ -33,6 +44,8 @@
 - 링크·Mermaid·스킬 검사는 초기 PR의 검증 결과를 아래에 기록한다. 제품 테스트는 아직 작성/실행하지 않았다.
 
 ## 요구사항 → 설계 → 시나리오 추적
+
+#260 FR19~24·NFR01/02/05/06/07/08·US19~30·TS46/47/48/49/50/51/52/53/54/55 → [ADR0112](../adr/0112-operator-console-scope-and-enforcement.md)·[설계23](23-operator-console.md)·[운영자 콘솔 PRD](../product/22-operator-console-PRD.md) → 사용자 선택(전체 운영 기능·Tailscale+패스키·3역할), 게임 상태 변경은 게임 서버 ops listener만, `ops_admin`/`ops_read` 역할 분리, 디렉터리 경계. 설계 기록이며 P1~P6 구현·실제 tailnet/Google 검수는 후속이다.
 
 #258 FR16·NFR01/02/05/07/08·TS20/28/29/30/31/35 → [ADR0111](../adr/0111-operator-network-and-service.md)·[설계22](22-operator-service.md) → 목표 망 분리·운영자 전용 웹/API·별도 세션/DB 역할·감사·독립 배포. 제품 구현 및 실제 장비 검증은 후속이며 현재 Compose/CLI의 구현 상태와 구분한다.
 

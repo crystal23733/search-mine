@@ -49,6 +49,8 @@ docker compose --env-file /secure/liar/runtime.env -f deploy/compose.yml stop se
 
 설정에 host `ports`가 없으며 DB와 app은 internal이다. server 전용 outbound는 OAuth/JWKS/Apple 요청용이며 public inbound를 추가하지 않는다. nginx와 connector만 edge를 공유하고 고정 `web:8080`으로 Tunnel origin을 지정한다. Host/전달IP로 upstream을 만들지 않고 공개 admin은 없다. 유지보수는 호스트의 제한 SSH/VPN에서 별도 DB CLI로 수행한다.
 
+향후 목표 구조는 [운영자 서비스와 관리망 설계](../design/22-operator-service.md)를 따른다. 현재 배포 파일에는 운영자 웹/API 또는 관리망이 없으며, 후속 구현에서 독립 서비스, 사설 접근, 최소 DB 역할 및 허용 연결 검사를 추가한다. 이 배포 절차는 기존 게임 서비스의 Compose 실행 방법이다.
+
 서버 PID1은 Rust이며 `stop_grace_period=320s`로300초 drain·5초HTTP·2초CPU 정리보다 여유를 둔다. `stop -t 10` 등으로 이를 줄이면 저장 완료 전에 강제 종료될 수 있다. drain 중 ready503/live200이며 기존 WS/HTTP 재접속 경로는 유지한다. ready 실패를 이유로 기존 origin을 즉시 제거하는 외부 라우팅 규칙을 쓰지 않는다. 정상 종료 status·저장·journal 정리를 실제로 확인하고 이전 인스턴스가 완전히 종료된 후 새 인스턴스를 시작한다. DB owner를 공유한 동시 두 인스턴스를 기동하지 않는다.
 
 nginx는56locale HTML(미게시 정책/동의 문서 검색 제외)·동일원천 문서 route·개인 noindex/no-store·실제403/404·API/WS를 제공한다. hash asset만 immutable, worker/HTML은 재검증하고 API/cookie는 캐시하지 않는다. access log는 끄고 구조화 앱/DB 로그는 용량 회전한다. rotation 설정은 크기 제한이며7일 보존 실측을 주장하지 않는다. nginx의3MiB transport 상한은 기존2MiB replay+envelope를 통과시키며 실제 허용 입력은 서버가 판정한다. 요청 대기·임시 공간/용량은 실장비26에서 측정한다.

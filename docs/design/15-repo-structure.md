@@ -46,6 +46,8 @@ flowchart LR
 
 TS protocol generator는 schema 변경 PR에서 실행하고 generated diff를 검사한다. 내부 Board/seed 타입은 생성 대상에 넣지 않는다. 버전 불일치·누락은 build fail, Rust native/WASM golden fixtures를 공통으로 읽는다. 규칙은 core 하나이며 i18n·광고·렌더링은 web adapter에 둔다.
 
+운영자 서비스 목표 구조는 `apps/admin-web` 및 `crates/admin-server`의 독립 workspace member·빌드·이미지·composition root를 사용한다. 공통 타입/디자인 토큰/도메인 유스케이스를 재사용하며 관리 DTO는 공개 게임 타입 생성·정적 자산·PWA cache 경계에서 분리한다. 현재 디렉터리 목록에는 아직 추가하지 않았다. [설계22](22-operator-service.md)·[ADR0111](../adr/0111-operator-network-and-service.md).
+
 문서 원문은 docs/planning에 보존한다. 최신 사용자 지시→승인 PRD/설계/ADR→AGENTS/워크플로→원문 순으로 판단하며 오래된 HANDOFF의 커밋/브랜치 규칙은 최신 workflow가 대체한다.
 
 #101 FR14/16·NFR01/02/05/07/08·TS15/16/20/21/31/35/36 → [ADR0046](../adr/0046-active-match-journal.md) → typed active journal/register/discard/strict final·same-owner startup unknown abort·최소 schema/FK삭제·admitted anchor/seed 상한·실제 PG/관련 gates → [검증101](../verification/101-active-match-journal.md). 공개 admission/main 전환·OS kill-restart 통합은 후속이며 storage foundation을 사용자 복구 완료로 보고하지 않는다.

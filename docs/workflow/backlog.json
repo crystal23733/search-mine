@@ -1308,6 +1308,18 @@
       "scenarios": "TS01~36",
       "deps": [],
       "acceptance": "#239/PR240과 #235/PR236 완료 확인; 기존 승인 범위의 초기대비 변경/현행설계/시나리오/테스트포트/미완료출구 정합성; Google pause태그와 요청분리/복구quarantine·최신권리·원본차단; 원문·승인상태·제품코드 유지; 문서/Mermaid/diff리뷰/CI/develop병합·CLOSED"
+    },
+    {
+      "key": "operator-network-design",
+      "issue": 258,
+      "milestone": "M5",
+      "title": "docs(design): 운영자 서비스 분리와 배포 네트워크 설계",
+      "requirements": "FR16, NFR01/02/05/07/08",
+      "scenarios": "TS20/28/29/30/31/35",
+      "deps": [
+        "isolated-container-deployment"
+      ],
+      "acceptance": "ADR0111·현재 Compose와 목표 망분리·독립 운영자 웹/API·통신 허용표·권한/감사/보존/독립 배포·요구/시나리오 추적·문서/Mermaid/diff 검증·병합. 제품 구현과 실제 장비 검수 후속"
     }
   ]
 }

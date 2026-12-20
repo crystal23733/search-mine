@@ -7,7 +7,7 @@
 ```mermaid
 flowchart LR
   Player[PC와 모바일 사용자] --> Game[Liar Minesweeper 자체 사이트]
-  Owner[운영자] --> Game
+  Owner[운영자] --> Ops[제한된 SSH VPN과 운영 CLI]
   Game --> Google[Google 광고와 인증 CMP]
   Game --> CF[Cloudflare Tunnel과 DNS]
   Game --> OAuth[Google Apple 카카오 네이버 OAuth]
@@ -30,6 +30,10 @@ flowchart TD
 ```
 
 HTTP/WS는 동일 origin에서 제공한다. 온라인 정답은 서버만 보유한다. WASM은 공개 데일리·로컬 봇 규칙을 실행하며 온라인 숨은 판을 재생성할 자료를 받지 않는다. 오프라인과 온라인 데이터를 타입 수준에서 구분한다.
+
+## 운영자 서비스 경계 (목표 설계)
+
+[설계22](22-operator-service.md)·[ADR0111](../adr/0111-operator-network-and-service.md)에 따라 운영자 전용 웹/API를 독립 빌드·배포하고 사설 운영망에서 관리한다. 플레이어는 기존 공개 게임 웹/API를 이용하며, 운영자는 사설 접근 게이트웨이와 별도 인증을 거쳐 제한된 운영 조회를 수행한다. 현재 게임 프로세스와 DB·운영 도구 구현은 위 컨테이너 그림을 따른다. 운영자 서비스 구현·통합 검증은 후속이다.
 
 ## 브라우저의 공개·보호 문서 경계
 

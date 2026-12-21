@@ -4,7 +4,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./tokens.css": "./src/tokens.css"
+    "./tokens.css": "./src/tokens.css",
+    "./operator.css": "./src/operator.css",
+    "./tokens.json": "./tokens.json"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json"

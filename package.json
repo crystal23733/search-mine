@@ -8,12 +8,14 @@
   "scripts": {
     "dev": "yarn workspace @liar/web dev",
     "build": "yarn tokens:check && yarn wasm:build && yarn workspace @liar/web build",
+    "build:admin": "yarn tokens:check && yarn workspace @liar/admin-web build && node scripts/check-operator-separation.mjs",
     "lint": "oxlint apps packages scripts tests --deny-warnings",
     "typecheck": "yarn workspaces foreach -A --exclude liar-sweeper --topological run typecheck && tsc --noEmit -p tsconfig.tools.json",
-    "test": "yarn workspace @liar/web test",
+    "test": "yarn workspace @liar/web test && yarn workspace @liar/admin-web test",
     "test:worker-probe": "node tests/fixtures/worker-update-producer.test.mjs",
     "test:native-worker-trace": "node tests/fixtures/native-worker-trace.test.mjs",
     "test:e2e": "playwright test",
+    "test:e2e:admin": "playwright test --config playwright.admin.config.ts",
     "docs:check": "python scripts/validate_docs.py && node scripts/check_mermaid.mjs .",
     "types:generate": "cargo run --locked -p liar-protocol --bin export-types && cargo run --locked -p liar-admin-protocol --bin export-admin-types",
     "types:check": "cargo run --locked -p liar-protocol --bin export-types -- --check && cargo run --locked -p liar-admin-protocol --bin export-admin-types -- --check",
@@ -23,7 +25,7 @@
     "fixtures:check": "cargo run --locked --release -p liar-wasm --bin native-fixture -- --check",
     "tokens:generate": "node scripts/generate-tokens.mjs",
     "tokens:check": "node scripts/generate-tokens.mjs --check",
-    "format:check": "prettier --check apps/web/src apps/web/build apps/web/test apps/web/worker apps/web/vite.config.ts apps/web/vitest.config.ts apps/web/tsconfig*.json playwright.config.ts tests/e2e tests/fixtures/worker-update-producer.js tests/fixtures/worker-update-producer.test.mjs packages/design-tokens/tokens.json",
+    "format:check": "prettier --check apps/web/src apps/web/build apps/web/test apps/web/worker apps/web/vite.config.ts apps/web/vitest.config.ts apps/web/tsconfig*.json playwright.config.ts tests/e2e tests/fixtures/worker-update-producer.js tests/fixtures/worker-update-producer.test.mjs packages/design-tokens/tokens.json apps/admin-web/src apps/admin-web/test apps/admin-web/*.ts apps/admin-web/tsconfig.json playwright.admin.config.ts scripts/start-admin-fixture.mjs scripts/check-operator-separation.mjs",
     "test:worker-server": "node --test tests/fixtures/worker-update-server.test.mjs"
   },
   "devDependencies": {

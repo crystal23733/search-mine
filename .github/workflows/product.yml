@@ -128,11 +128,14 @@ jobs:
       - run: yarn test:worker-probe
       - run: yarn test:native-worker-trace
       - run: yarn build
+      - run: yarn build:admin
+      - run: node scripts/check-operator-separation.mjs --require-builds
       - run: yarn test:worker-server
       - run: yarn playwright install --with-deps chromium
       - run: MIGRATION_DATABASE_URL="$DATABASE_URL" cargo run --locked -p liar-server --bin migrate
       - run: yarn test:e2e
         id: browser
+      - run: yarn test:e2e:admin
       - name: Compare offline worker network inspection after a failure
         if: failure() && steps.browser.outcome == 'failure'
         env:

@@ -157,6 +157,35 @@ pub struct DisableOperator {
     pub revision: i64,
 }
 
+macro_rules! actions {
+    ($($variant:ident = $name:literal),* $(,)?) => {
+        /// Every action the operator service records. The web app labels each of them.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+        pub enum AuditAction { $(#[serde(rename = $name)] $variant),* }
+        impl AuditAction {
+            pub const ALL: &[Self] = &[$(Self::$variant),*];
+            pub const fn as_str(self) -> &'static str {
+                match self { $(Self::$variant => $name),* }
+            }
+        }
+    };
+}
+actions! {
+    LoginSucceeded = "login.succeeded",
+    LoginDenied = "login.denied",
+    LoggedOut = "login.ended",
+    ReauthSucceeded = "reauth.succeeded",
+    ReauthDenied = "reauth.denied",
+    RequestDenied = "request.denied",
+    OperatorEnrolled = "operator.enrolled",
+    OperatorInvited = "operator.invited",
+    OperatorRoleChanged = "operator.role_changed",
+    OperatorDisabled = "operator.disabled",
+    PasskeyAdded = "passkey.added",
+    PasskeyRemoved = "passkey.removed",
+    SessionRevoked = "session.revoked",
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum AuditOutcome {
@@ -240,12 +269,17 @@ pub fn public_types() -> String {
         InvitationView,
         ChangeRole,
         DisableOperator,
+        AuditAction,
         AuditOutcome,
         AuditEventView,
         AuditPage,
         AdminErrorCode,
         AdminErrorView,
     );
+    let actions: Vec<_> = AuditAction::ALL.iter().map(|a| a.as_str()).collect();
+    source.push_str(&format!(
+        "export const AUDIT_ACTIONS: readonly AuditAction[] = {actions:?};\n"
+    ));
     source.push_str(&format!(
         "export const REQUEST_HEADER = {REQUEST_HEADER:?};\nexport const BACKGROUND_HEADER = {BACKGROUND_HEADER:?};\n"
     ));
@@ -269,6 +303,10 @@ mod tests {
             assert!(source.contains(&format!("export type {name} ")), "{name}");
         }
         assert!(!source.contains("bigint"));
+        for action in AuditAction::ALL {
+            // The name in the database, in JSON and in TypeScript is the same one.
+            assert_eq!(serde_json::to_value(action).unwrap(), action.as_str());
+        }
         assert!(source.contains("export const REQUEST_HEADER = \"x-liar-admin\";"));
     }
 

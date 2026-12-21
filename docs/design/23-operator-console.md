@@ -1,7 +1,7 @@
 # 23. 운영자 콘솔 기능·데이터·흐름
 
 > 2026-12-21 사용자 요청 · #260 · FR19~24, NFR01/02/05/06/07/08 · US19~30 · TS46~55 · [ADR0112](../adr/0112-operator-console-scope-and-enforcement.md) · [운영자 콘솔 PRD](../product/22-operator-console-PRD.md)
-> [설계22](22-operator-service.md)·[ADR0111](../adr/0111-operator-network-and-service.md)의 망 분리와 독립 운영자 서비스 방향을 구체화한다. 이 문서는 설계 기록이며 제품 코드·migration·실제 Tailscale/Google 등록은 후속 구현 이슈에서 만든다.
+> [설계22](22-operator-service.md)·[ADR0111](../adr/0111-operator-network-and-service.md)의 망 분리와 독립 운영자 서비스 방향을 구체화한다. 구현은 [단계](#구현-단계와-검증)별 이슈로 진행하며, 끝난 부분은 [#264 인증 서버 검증](../verification/264-operator-access-server.md)처럼 검증 기록에서 확인한다. 실제 Tailscale/Google 등록은 P6에 남는다.
 
 사용자는 채팅에서 다음을 선택했다. ① 기능은 조회 4종·이용자 제재·공지/점검 모드·방/매치 관리와 일반적인 게임 운영 기능 전부 ② 운영자 접근은 Tailscale과 패스키 ③ 역할은 viewer/moderator/owner 3단계. 제품 불변 조건(결제 없음·최소 수집·서버 전용 seed/정답·게임 중 광고0·8언어)과 충돌하는 일반 운영 기능은 아래 [제외 범위](#범위와-제외)에 이유를 남긴다.
 
@@ -210,7 +210,8 @@ UI 원칙: 모든 화면 상단에 환경 배지(production/staging)와 운영 �
 | 기능 스위치 변경 | - | - | O (재인증) |
 | 감사 로그 | - | 본인 기록 | 전체 |
 | 운영자 초대·역할 변경·비활성화 | - | - | O (재인증) |
-| 내 패스키·세션 관리 | O | O | O |
+| 내 세션 조회·철회, 내 패스키 조회 | O | O | O |
+| 내 패스키 추가·삭제 | O (재인증) | O (재인증) | O (재인증) |
 
 - 권한은 모든 요청에서 서버가 현재 DB의 운영자 역할로 판정한다. 화면에서 버튼을 숨기는 것은 편의일 뿐 보안 경계가 아니다.
 - "재인증"은 최근 5분 안의 패스키 assertion을 뜻한다. 세션 생성 시점의 인증으로 대신하지 않는다.
@@ -294,8 +295,8 @@ sequenceDiagram
     Web->>Api: GET /session
     Api-->>Web: 401
     Web->>Api: POST /auth/login/start
-    Api->>DB: 인증 거래 저장 · 5분 · state nonce PKCE 암호화
-    Api-->>Web: Google 인증 URL
+    Api->>DB: 인증 거래 저장 · 5분 · state와 흐름 쿠키의 hash만
+    Api-->>Web: Google 인증 URL · 흐름 쿠키
     Web->>G: 인증
     G-->>Api: callback
     Api->>G: code 교환과 id_token 검증
@@ -314,11 +315,14 @@ sequenceDiagram
 
 | 항목 | 값 |
 |---|---|
+| 로그인 흐름 묶음 | 시작할 때 만든 256-bit 난수를 `__Host-` 흐름 쿠키(Secure·HttpOnly·SameSite Lax, 5분)로만 준다. DB에는 hash만 저장하고 nonce와 PKCE verifier는 이 난수에서 용도를 나눠 유도한다. DB나 백업이 유출돼도 진행 중인 로그인을 이어받을 수 없고, 다른 브라우저의 callback은 거절된다 |
 | Google 요청 범위 | `openid`만. 이메일·프로필 미요청. 허용 판정은 subject digest |
 | subject digest | 운영 전용 HMAC 키(게임 계정 digest 키와 분리), 키 버전 저장 |
 | 패스키 | WebAuthn, userVerification required, 운영 origin을 RP ID로 사용. 운영자당 최대 5개 |
 | 세션 | 원문 토큰 미저장(hash만), 유휴 30분·절대 12시간, 로그아웃·비활성화·역할 변경 시 즉시 철회 |
-| 재인증 | 민감 동작 전 5분 이내 패스키 assertion |
+| 유휴 판정 | 운영자가 직접 한 요청만 유휴 시간을 늘린다. 화면의 자동 새로고침은 `X-Liar-Admin-Background`를 보내고 연장하지 않는다 |
+| 재인증 | 민감 동작 전 5분 이내 패스키 assertion. 로그인 때의 패스키 확인은 재인증으로 치지 않는다 |
+| 초대 유효 조건 | 미사용·미만료이고, 발급한 owner가 아직 활성 owner일 것. bootstrap 초대는 활성 owner가 없을 때만 소비할 수 있고 새로 발급하면 이전 것은 무효 |
 | CSRF | Origin 정확 일치 + 사용자 정의 헤더 + SameSite Strict |
 | 실패 상한 | 출발 주소별 10분 10회 로그인 시작 제한(메모리, 주소 미저장) |
 
@@ -570,7 +574,7 @@ stateDiagram-v2
 
 ## 데이터 모델
 
-`ops_admin` schema는 admin-server만, 게임 운영 테이블은 게임 서버만 쓴다. `ops_read` schema의 view는 admin-server 조회 역할만 읽는다. 모든 migration은 기존 단일 forward 체인에 추가하고 기존 checksum을 바꾸지 않는다.
+`ops_admin` schema는 admin-server만, 게임 운영 테이블은 게임 서버만 쓴다. `ops_read` schema의 view는 admin-server 조회 역할만 읽는다. 모든 migration은 기존 단일 forward 체인에 추가하고 기존 checksum을 바꾸지 않는다. schema 이름이 고정돼 있어 `ops_admin` DDL은 다시 실행해도 안전하게(`IF NOT EXISTS`) 쓴다. 게임 서버 시험이 한 DB의 여러 임시 schema에 같은 체인을 적용하기 때문이다.
 
 ### 운영자 계정·세션·감사 (`ops_admin`)
 
@@ -591,8 +595,8 @@ erDiagram
         text role "viewer moderator owner"
         text status "active disabled"
         uuid created_by FK "null은 bootstrap"
-        timestamptz created_at
-        timestamptz disabled_at
+        bigint created_at
+        bigint disabled_at
         bigint revision
     }
     operator_identities {
@@ -601,52 +605,55 @@ erDiagram
         text provider "google"
         bytea subject_digest
         int digest_key_version
-        timestamptz linked_at
+        bigint linked_at
     }
     operator_passkeys {
         uuid id PK
         uuid operator_id FK
         bytea credential_id UK
-        bytea public_key_cose
-        bigint sign_count
+        jsonb credential "공개키 · sign count · 백업 상태"
         text label
-        timestamptz created_at
-        timestamptz last_used_at
+        bigint created_at
+        bigint last_used_at
     }
     operator_sessions {
         uuid id PK
         uuid operator_id FK
         bytea token_hash UK
-        timestamptz created_at
-        timestamptz last_seen_at
-        timestamptz idle_expires_at
-        timestamptz absolute_expires_at
-        timestamptz last_reauth_at
-        timestamptz revoked_at
+        bigint created_at
+        bigint last_seen_at
+        bigint idle_expires_at
+        bigint absolute_expires_at
+        bigint last_reauth_at
+        bigint revoked_at
+        text ceremony_kind "reauth passkey_add"
+        jsonb ceremony_state "진행 중 패스키 확인 1건"
+        bigint ceremony_expires_at
     }
     operator_invitations {
         uuid id PK
         bytea code_hash UK
         text role
         uuid created_by FK
-        timestamptz expires_at
-        timestamptz consumed_at
+        bigint expires_at
+        bigint consumed_at
         uuid consumed_operator_id FK
     }
     operator_auth_transactions {
         uuid id PK
-        bytea state_hash UK
-        bytea nonce_hash
-        bytea pkce_verifier_enc
-        text stage "oauth passkey_register passkey_assert"
+        bytea browser_hash UK "흐름 쿠키의 hash"
+        bytea state_hash UK "한 번 쓰면 비움"
+        text stage "oauth verifying passkey_register passkey_assert"
         uuid invitation_id FK
         uuid operator_id FK
-        bytea webauthn_challenge
-        timestamptz expires_at
+        bytea subject_digest
+        int digest_key_version
+        jsonb webauthn_state
+        bigint expires_at
     }
     operator_audit_events {
         uuid id PK "UUIDv7"
-        timestamptz occurred_at
+        bigint occurred_at
         uuid operator_id FK "null은 미인증 거절"
         uuid request_id
         text action
@@ -659,6 +666,8 @@ erDiagram
     }
 ```
 
+- `ops_admin`의 시각은 기존 게임 인증 테이블과 같은 UTC epoch 초(`bigint`)다.
+- 패스키 확인 상태는 서버만 읽는다. 상태는 한 번 꺼내면 비워지므로 같은 challenge를 두 번 쓸 수 없다.
 - 운영자는 물리 삭제하지 않고 `disabled`로 바꾼다. 감사의 `operator_id`가 계속 의미를 가진다.
 - `operator_audit_events`는 append-only다. 쓰기 역할은 INSERT/SELECT만 가지고 UPDATE/DELETE 권한이 없다. 보존 기간이 지난 행은 owner 권한 정리 작업만 지운다.
 - 거절된 로그인은 subject digest를 감사에 남기지 않는다. 허용 목록 밖 사람의 식별자를 쌓지 않기 위해서다.

@@ -13,6 +13,14 @@
 | P5 | 플레이어 신고 UI/API·신고 큐·방/매치 명령 | P3 | TS51/54 |
 | P6 | 실제 tailnet·Google callback·패스키 기기·호스트 망 검수(#24 연계) | P1~P5 | TS46/55 |
 
+**P1 진행:** 2026-12-21 사용자가 `admin_design/`(저장소에 올리지 않는 디자인 원본)을 기준으로 구현 시작과 PR 병합 판단을 맡겼다.
+
+| 이슈 | 내용 | 상태 |
+|---|---|---|
+| [#264](https://github.com/crystal23733/search-mine/issues/264) | 인증·역할·감사 서버, `ops_admin` DB, 권한·DTO 계약 | [검증](../verification/264-operator-access-server.md) |
+| [#265](https://github.com/crystal23733/search-mine/issues/265) | 로그인·운영자 관리·내 계정·감사 화면 | #264 다음 |
+| [#266](https://github.com/crystal23733/search-mine/issues/266) | 독립 배포·Tailscale·DB 역할·runbook | #265 다음 |
+
 단계 이슈는 설계 기록 병합과 #260 종료 뒤 사용자 구현 지시에 따라 만든다. P3/P5는 8언어 개인정보 처리방침·약관에 제재·신고 처리를 반영하기 전 운영 환경에서 켜지 않는다. 이 기록의 병합은 기능 구현이나 실제 망 분리의 증거가 아니다.
 
 ## 운영자 서비스와 관리망 설계 (2026-12-21)

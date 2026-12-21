@@ -1691,6 +1691,12 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@liar/admin-protocol@workspace:packages/admin-protocol":
+  version: 0.0.0-use.local
+  resolution: "@liar/admin-protocol@workspace:packages/admin-protocol"
+  languageName: unknown
+  linkType: soft
+
 "@liar/core-bridge@workspace:*, @liar/core-bridge@workspace:packages/core-bridge":
   version: 0.0.0-use.local
   resolution: "@liar/core-bridge@workspace:packages/core-bridge"

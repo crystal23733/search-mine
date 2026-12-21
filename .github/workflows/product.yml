@@ -71,6 +71,22 @@ jobs:
       - run: python scripts/check_auth_coverage.py target/auth-coverage.json
       - run: cargo llvm-cov --locked -p liar-admin-server -p liar-admin-protocol -p liar-ops-protocol --tests --ignore-filename-regex '[/\\](tests|examples)[/\\]' --json --output-path target/admin-coverage.json -- --include-ignored
       - run: python scripts/check_admin_coverage.py target/admin-coverage.json
+      # The operator console in a browser, against its real API and this database.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: corepack enable
+      - run: yarn install --immutable
+      - run: yarn build:admin
+      - run: yarn playwright install --with-deps chromium
+      - run: yarn test:e2e:admin
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: operator-browser-failures
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -135,7 +151,6 @@ jobs:
       - run: MIGRATION_DATABASE_URL="$DATABASE_URL" cargo run --locked -p liar-server --bin migrate
       - run: yarn test:e2e
         id: browser
-      - run: yarn test:e2e:admin
       - name: Compare offline worker network inspection after a failure
         if: failure() && steps.browser.outcome == 'failure'
         env:
@@ -184,6 +199,23 @@ jobs:
         if: always()
         with:
           name: deployment-summary
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            .tmp/liar-smoke-*/summary.json
+            .tmp/liar-smoke-*/build-*.log
+            .tmp/liar-smoke-*/failure.log
+          retention-days: 7
+  operator-deployment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 deploy/tests/admin_smoke.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: operator-deployment-summary
           include-hidden-files: true
           if-no-files-found: error
           path: |

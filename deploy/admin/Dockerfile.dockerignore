@@ -1,0 +1,37 @@
+# Deny by default. Only what the operator images are built from enters the builder.
+# Name files, never folders: `!folder/` would let everything inside it through.
+**
+!Cargo.toml
+!Cargo.lock
+!crates/*/Cargo.toml
+!crates/*/src/**/*.rs
+!package.json
+!yarn.lock
+!.yarnrc.yml
+!tsconfig*.json
+!patches/*.patch
+!packages/*/package.json
+!packages/*/tsconfig.json
+!packages/*/tokens.json
+!packages/*/src/**/*.ts
+!packages/*/src/**/*.css
+# The lockfile covers every workspace, so installing needs the game's manifest but not its source.
+!apps/web/package.json
+!apps/admin-web/package.json
+!apps/admin-web/index.html
+!apps/admin-web/vite.config.ts
+!apps/admin-web/tsconfig.json
+!apps/admin-web/public/icon.svg
+!apps/admin-web/src/**/*.ts
+!apps/admin-web/src/**/*.tsx
+!apps/admin-web/src/**/*.css
+!apps/admin-web/src/**/*.json
+!scripts/generate-tokens.mjs
+!deploy/admin/admin-nginx.conf
+# Never override these exclusions with a broader source allowlist.
+**/.env*
+**/secrets/**
+**/*.pem
+**/*.key
+**/.git/**
+**/node_modules/**

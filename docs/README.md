@@ -1,6 +1,6 @@
 # 문서 안내
 
-2026-12-21 #260: 운영자 콘솔의 [PRD](product/22-operator-console-PRD.md)·[상세 설계23](design/23-operator-console.md)·[ADR0112](adr/0112-operator-console-scope-and-enforcement.md)을 추가한다. 조회·제재·신고·공지/점검·기능 스위치·방/매치 운영, Tailscale+Google+패스키 접근, viewer/moderator/owner 역할, ERD·시퀀스·디렉터리를 정의한다. 구현은 M8 단계 이슈로 진행한다.
+2026-12-21 #260: 운영자 콘솔의 [PRD](product/22-operator-console-PRD.md)·[상세 설계23](design/23-operator-console.md)·[ADR0112](adr/0112-operator-console-scope-and-enforcement.md)을 추가한다. 조회·제재·신고·공지/점검·기능 스위치·방/매치 운영, Tailscale+Google+패스키 접근, viewer/moderator/owner 역할, ERD·시퀀스·디렉터리를 정의한다. 구현은 M8 단계 이슈로 진행한다. 설치와 운영은 [운영자 콘솔 절차](workflow/operator-console.md)에 있다.
 
 2026-12-21 사용자 요청으로 [운영자 서비스와 관리망 목표 설계](design/22-operator-service.md)·[ADR0111](adr/0111-operator-network-and-service.md)을 추가한다. Edge(DMZ 역할)·게임·데이터·운영 구역을 구분하고 별도 사설 웹/API를 계획한다. 현재 Compose와 운영 CLI는 기존 구현이며 운영자 서비스는 후속 구현 대상이다.
 

@@ -34,7 +34,7 @@
 - [설계 검토·승인 항목·요구 추적표](docs/design/00-review-checklist.md)
 - [시스템 흐름·시퀀스·ERD](docs/design/21-system-diagrams.md)
 - [운영자 전용 서비스·목표 망 분리 설계](docs/design/22-operator-service.md) (후속 구현)
-- [운영자 콘솔 상세 설계](docs/design/23-operator-console.md)와 [인증 서버](docs/verification/264-operator-access-server.md)·[로그인/계정/감사 화면](docs/verification/265-operator-access-web.md) 검증 (배포는 진행 중)
+- [운영자 콘솔 상세 설계](docs/design/23-operator-console.md)와 [인증 서버](docs/verification/264-operator-access-server.md)·[로그인/계정/감사 화면](docs/verification/265-operator-access-web.md)·[독립 배포](docs/verification/266-operator-deployment.md) 검증, [설치와 운영 절차](docs/workflow/operator-console.md)
 - [초기 대비 설계 변경·현행 계약·남은 출시 출구](docs/design/19-design-evolution.md)
 - [전체 문서 안내](docs/README.md)
 - [마일스톤·작업 이슈](docs/workflow/backlog.md)

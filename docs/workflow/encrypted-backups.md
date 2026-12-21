@@ -6,7 +6,7 @@
 
 [컨테이너 배포](container-deployment.md)의 PostgreSQL migration 완료 후 사용한다. `deploy/.env.example`의 공개 경로 설정을 운영 env 파일에 복사한다. `LIAR_BACKUP_DIR`는 별도 매체에 실제 마운트한 디렉터리여야 하며 UID10001만 쓰도록 권한을 맞춘다. 같은 디스크의 다른 폴더는 장애 복구 매체로 인정하지 않는다. 마운트가 해제된 상태에서 기본 디스크 폴더에 쓰지 않게 호스트 스케줄러에서 `mountpoint`/파일시스템 ID를 확인한다. 확인 실패 시 실행하지 않는다.
 
-백업 전용 age identity는 신뢰하는 오프라인 환경에서 생성하고 복구 가능한 별도 보관소에 저장한다. `age-keygen -o /offline/restricted/backup_identity`로 파일을 만들고 `age-keygen -y /offline/restricted/backup_identity`의 **공개 recipient**만 운영 `LIAR_SECRETS_DIR/backup_recipient`로 전달한다. 개인키가 유실되면 백업은 복호화할 수 없다. 복호화 identity는 상시 백업 서버에 두지 않는다. Apple vault/digest/CSRF/OAuth 키와 DB 비밀번호도 dump에 포함되지 않으므로 별도 비밀 복구 절차를 유지한다.
+백업 전용 age identity는 신뢰하는 오프라인 환경에서 생성하고 복구 가능한 별도 보관소에 저장한다. `age-keygen -o /offline/restricted/backup_identity`로 파일을 만들고 `age-keygen -y /offline/restricted/backup_identity`의 **공개 recipient**만 운영 `LIAR_SECRETS_DIR/backup_recipient`로 전달한다. 개인키가 유실되면 백업은 복호화할 수 없다. 복호화 identity는 상시 백업 서버에 두지 않는다. Apple vault/digest/CSRF/OAuth 키와 DB 비밀번호도 dump에 포함되지 않으므로 별도 비밀 복구 절차를 유지한다. 운영자 콘솔의 계정·패스키·감사는 dump에 들어가고 운영자 세션·진행 중 로그인·초대는 넣지 않는다. 복구 뒤 할 일은 [운영자 콘솔 절차](operator-console.md#7-백업과-복구)에 있다.
 
 secret 파일은 실제 컨테이너 UID10001에 읽기 권한을 부여한다. 배포 문서의0400/0440와 UID 매핑 검사를 따른다. 암호화 파일은0600, 관리 디렉터리는0700이다. 저장소 자체도 접근을 제한한다. 사용자 identity/계정/키로 자동 테스트하지 않는다.
 

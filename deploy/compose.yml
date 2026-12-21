@@ -33,7 +33,7 @@ services:
       POSTGRES_DB: liar
       POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password
     secrets: [db_admin_password, db_owner_password, db_serving_password]
-    networks: [db]
+    networks: [db, admin_db]
     healthcheck:
       test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, liar]
       interval: 2s
@@ -150,6 +150,8 @@ networks:
   edge: {}
   app: {internal: true}
   db: {internal: true}
+  # The operator stack meets PostgreSQL here, and never the game server.
+  admin_db: {internal: true}
   outbound: {}
 volumes:
   pgdata: {}

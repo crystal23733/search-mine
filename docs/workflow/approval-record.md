@@ -91,3 +91,5 @@
 - 운영자 역할: **3단계 역할**(viewer/moderator/owner)
 
 이 선택으로 FR19~24·US19~30·TS46~55와 [운영자 콘솔 PRD](../product/22-operator-console-PRD.md)·[설계23](../design/23-operator-console.md)·[ADR0112](../adr/0112-operator-console-scope-and-enforcement.md)을 작성한다. 결제·재화·채팅·이메일/푸시·대리 로그인·seed/정답 열람·결과 직접 수정·임의 SQL·규칙 실시간 편집·계정 삭제 대행은 기존 제품 불변 조건에 따라 일반 운영 기능에서 제외했다. #260의 범위는 설계 기록이다. 단계별 제품 구현은 설계 기록 병합 뒤 사용자 구현 지시에 따라 진행한다. Tailscale·Google 운영 OAuth 등록과 정책 문서 확정은 사용자가 한다. 기존 설계 승인과 검토/병합 위임을 유지한다.
+
+같은 날 확인창의 재입력 대상을 묻는 질문에 에이전트가 영구 제재는 닉네임, 무효 종료는 매치 ID 끝 6자리를 추천했고 사용자가 **“수정 진행”**이라고 지시했다. #262에서 [설계23](../design/23-operator-console.md#위험-명령의-재입력-확인)에 반영한다.

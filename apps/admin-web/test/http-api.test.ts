@@ -1,0 +1,162 @@
+import { describe, expect, it, vi } from "vitest";
+import { AdminFailure } from "../src/services/api";
+import { createHttpApi } from "../src/services/http-api";
+
+const reply = (status: number, body?: unknown) =>
+  new Response(body === undefined ? null : JSON.stringify(body), { status });
+
+function connect(...replies: (Response | Error)[]) {
+  const fetch = vi.fn(async (_url: string, _request: RequestInit) => {
+    const next = replies.shift();
+    if (!next) throw new Error("Unexpected request");
+    if (next instanceof Error) throw next;
+    return next;
+  });
+  const pause = vi.fn(async () => undefined);
+  const onSignedOut = vi.fn();
+  const api = createHttpApi({
+    fetch: fetch as unknown as typeof globalThis.fetch,
+    pause,
+    onSignedOut,
+  });
+  const sent = (index = 0) => {
+    const [url, request] = fetch.mock.calls[index]!;
+    return {
+      url,
+      method: request.method,
+      headers: request.headers,
+      body: request.body,
+    };
+  };
+  return { api, fetch, pause, onSignedOut, sent };
+}
+
+describe("operator API requests", () => {
+  it("marks every request as coming from this page and keeps it on this origin", async () => {
+    const { api, fetch, sent } = connect(reply(204));
+    await api.changeRole("a/b", { role: "viewer", revision: 3 });
+    expect(sent()).toEqual({
+      url: "/api/operators/a%2Fb/role",
+      method: "POST",
+      headers: { "x-liar-admin": "1", "content-type": "application/json" },
+      body: '{"role":"viewer","revision":3}',
+    });
+    expect(fetch.mock.calls[0]![1]).toMatchObject({
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+    });
+  });
+
+  it("marks only automatic checks as background work", async () => {
+    const { api, sent } = connect(reply(200, {}), reply(200, {}));
+    await api.session(true);
+    await api.session();
+    expect(sent(0).headers).toHaveProperty("x-liar-admin-background", "1");
+    expect(sent(1).headers).not.toHaveProperty("x-liar-admin-background");
+  });
+
+  it("sends only the filters that were chosen", async () => {
+    const page = { events: [], next_before: null };
+    const { api, sent } = connect(reply(200, page), reply(200, page));
+    await api.audit({ operator: undefined, action: "login.denied", from: 0 });
+    await api.audit({});
+    expect(sent(0).url).toBe("/api/audit?action=login.denied&from=0");
+    expect(sent(1).url).toBe("/api/audit");
+  });
+
+  it("asks again once after a burst, and never repeats a change", async () => {
+    const limited = () => reply(429, { error: "rate_limited" });
+    const read = connect(limited(), reply(200, []));
+    await expect(read.api.operators()).resolves.toEqual([]);
+    expect(read.pause).toHaveBeenCalledTimes(1);
+
+    const passkey = connect(limited(), reply(204));
+    await passkey.api.reauthenticate("answer");
+    expect(passkey.sent(1)).toEqual(passkey.sent(0));
+
+    const twice = connect(limited(), limited());
+    await expect(twice.api.sessions()).rejects.toMatchObject({
+      code: "rate_limited",
+    });
+
+    const change = connect(limited());
+    await expect(change.api.disable("x", 1)).rejects.toMatchObject({
+      code: "rate_limited",
+    });
+    expect(change.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a refused session once, with the failure", async () => {
+    const { api, onSignedOut } = connect(
+      reply(401, { error: "unauthenticated" }),
+    );
+    await expect(api.operators()).rejects.toMatchObject({
+      code: "unauthenticated",
+    });
+    expect(onSignedOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats anything it cannot understand as an outage", async () => {
+    for (const answer of [
+      new TypeError("offline"),
+      reply(502),
+      reply(400, { error: "toString" }),
+      new Response("<html>", { status: 200 }),
+    ]) {
+      const { api, onSignedOut } = connect(answer);
+      const error = await api.operators().catch((reason: unknown) => reason);
+      expect(error).toBeInstanceOf(AdminFailure);
+      expect(error).toMatchObject({ code: "unavailable" });
+      expect(onSignedOut).not.toHaveBeenCalled();
+    }
+  });
+
+  it("reaches each address with the method the server expects", async () => {
+    const json = () => reply(200, { options: "question", events: [] });
+    const calls: [
+      string,
+      (api: ReturnType<typeof createHttpApi>) => Promise<unknown>,
+    ][] = [
+      ["GET /api/entry", (api) => api.entry()],
+      ["POST /api/auth/login/start", (api) => api.startSignIn()],
+      ["POST /api/auth/invitations/redeem", (api) => api.redeemInvitation("c")],
+      [
+        "POST /api/auth/passkey/assert/options",
+        (api) => api.assertionOptions(),
+      ],
+      ["POST /api/auth/passkey/assert", (api) => api.signIn("c")],
+      [
+        "POST /api/auth/passkey/register/options",
+        (api) => api.enrollmentOptions("n"),
+      ],
+      [
+        "POST /api/auth/passkey/register",
+        (api) =>
+          api.enroll({
+            display_name: "n",
+            passkey_label: "l",
+            credential: "c",
+          }),
+      ],
+      ["POST /api/auth/logout", (api) => api.signOut()],
+      ["POST /api/auth/reauth/options", (api) => api.reauthOptions()],
+      ["GET /api/me/passkeys", (api) => api.passkeys()],
+      ["POST /api/me/passkeys/options", (api) => api.passkeyOptions()],
+      [
+        "POST /api/me/passkeys",
+        (api) => api.addPasskey({ label: "l", credential: "c" }),
+      ],
+      ["DELETE /api/me/passkeys/p", (api) => api.removePasskey("p")],
+      ["GET /api/me/sessions", (api) => api.sessions()],
+      ["DELETE /api/me/sessions/s", (api) => api.revokeSession("s")],
+      ["POST /api/operators/invitations", (api) => api.invite("viewer")],
+      ["POST /api/operators/o/disable", (api) => api.disable("o", 1)],
+    ];
+    for (const [expected, call] of calls) {
+      const { api, sent } = connect(json());
+      await call(api);
+      expect(`${sent().method} ${sent().url}`).toBe(expected);
+    }
+  });
+});

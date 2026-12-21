@@ -15,6 +15,8 @@ const fixturePin = authFixture
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  // The operator console has its own server and playwright.admin.config.ts.
+  testIgnore: "**/admin/**",
   fullyParallel: true,
   workers: process.env.CI ? 2 : 4,
   forbidOnly: Boolean(process.env.CI),
@@ -56,6 +58,7 @@ export default defineConfig({
         "**/board-metrics.spec.ts",
         "**/offline.spec.ts",
         "**/auth.spec.ts",
+        "**/admin/**",
       ],
       use: { ...devices["Desktop Chrome"] },
     },
@@ -65,6 +68,7 @@ export default defineConfig({
         "**/board-metrics.spec.ts",
         "**/offline.spec.ts",
         "**/auth.spec.ts",
+        "**/admin/**",
       ],
       use: { ...devices["Pixel 7"] },
     },

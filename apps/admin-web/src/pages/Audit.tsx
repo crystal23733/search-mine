@@ -1,0 +1,276 @@
+import {
+  AUDIT_ACTIONS,
+  type AuditAction,
+  type AuditEventView,
+  type AuditOutcome,
+} from "@liar/admin-protocol";
+import { useEffect, useRef, useState } from "preact/hooks";
+import type { AuditFilter } from "../services/api";
+import { dateTime, dayStart, zoneName } from "../services/time";
+import { OutcomeText } from "../ui/atoms/Badge";
+import { Button } from "../ui/atoms/Button";
+import { Field } from "../ui/atoms/Field";
+import { useAdmin, useSession } from "../ui/context";
+import { ResourceState } from "../ui/molecules/ResourceState";
+import { TableScroll } from "../ui/molecules/TableScroll";
+import { PageLayout } from "../ui/templates/PageLayout";
+import { useResource } from "../ui/useResource";
+import { useTask } from "../ui/useTask";
+import { Notice } from "../ui/atoms/Notice";
+
+const OUTCOMES: readonly AuditOutcome[] = [
+  "succeeded",
+  "denied",
+  "failed",
+  "requested",
+];
+const NO_FILTER = {
+  operator: "",
+  action: "",
+  outcome: "",
+  from: "",
+  until: "",
+};
+type Choices = typeof NO_FILTER;
+
+function query(choices: Choices): AuditFilter {
+  return {
+    operator: choices.operator || undefined,
+    action: (choices.action as AuditAction) || undefined,
+    outcome: (choices.outcome as AuditOutcome) || undefined,
+    from: dayStart(choices.from),
+    // The chosen last day is included.
+    until: dayStart(choices.until, 1),
+  };
+}
+
+function Detail({ event }: { event: AuditEventView }) {
+  const { t, label } = useAdmin();
+  const { from, to, role } = event.detail;
+  const change = from && to ? t("audit.role_change", { from, to }) : role;
+  const parts = [
+    event.reason_code && label("reason", event.reason_code),
+    change,
+  ].filter(Boolean);
+  return parts.length > 0 ? (
+    <span class="caption"> · {parts.join(" · ")}</span>
+  ) : null;
+}
+
+function OperatorFilter({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange(id: string): void;
+}) {
+  const { services, t } = useAdmin();
+  const [operators] = useResource(services.api.operators);
+  return (
+    <Field label={t("audit.operator")}>
+      {(control) => (
+        <select
+          {...control}
+          value={value}
+          onChange={(event) => onChange(event.currentTarget.value)}
+        >
+          <option value="">{t("audit.any")}</option>
+          {operators.value?.map((operator) => (
+            <option key={operator.id} value={operator.id}>
+              {operator.display_name}
+            </option>
+          ))}
+        </select>
+      )}
+    </Field>
+  );
+}
+
+export function Audit() {
+  const { services, t, label, locale } = useAdmin();
+  const { permissions } = useSession();
+  const everyone = permissions.includes("read_all_audit");
+  const [choices, setChoices] = useState<Choices>(NO_FILTER);
+  const [page, reload] = useResource(() => services.api.audit(query(choices)));
+  const [older, setOlder] = useState<{
+    events: AuditEventView[];
+    next: string | null;
+  }>();
+  const more = useTask();
+  const applied = useRef(choices);
+
+  useEffect(() => {
+    if (applied.current === choices) return;
+    applied.current = choices;
+    setOlder(undefined);
+    void reload();
+  }, [choices]);
+
+  const choose = (name: keyof Choices) => (value: string) =>
+    setChoices({ ...choices, [name]: value });
+  const events = [...(page.value?.events ?? []), ...(older?.events ?? [])];
+  const next = older ? older.next : (page.value?.next_before ?? null);
+
+  async function loadOlder() {
+    if (!next) return;
+    const requested = choices;
+    const result = await services.api.audit({
+      ...query(requested),
+      before: next,
+    });
+    // A filter changed while this was on its way; its rows no longer belong here.
+    if (applied.current !== requested) return;
+    setOlder({
+      events: [...(older?.events ?? []), ...result.events],
+      next: result.next_before,
+    });
+  }
+
+  return (
+    <PageLayout
+      title={t("audit.title")}
+      caption={t(everyone ? "audit.caption_all" : "audit.caption_own", {
+        zone: zoneName(),
+      })}
+    >
+      <form
+        class="filters"
+        aria-label={t("audit.filters")}
+        onSubmit={(event) => event.preventDefault()}
+      >
+        {everyone && (
+          <OperatorFilter
+            value={choices.operator}
+            onChange={choose("operator")}
+          />
+        )}
+        <Field label={t("audit.action")}>
+          {(control) => (
+            <select
+              {...control}
+              value={choices.action}
+              onChange={(event) => choose("action")(event.currentTarget.value)}
+            >
+              <option value="">{t("audit.any")}</option>
+              {AUDIT_ACTIONS.map((action) => (
+                <option key={action} value={action}>
+                  {t(`action.${action}`)}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <Field label={t("audit.outcome")}>
+          {(control) => (
+            <select
+              {...control}
+              value={choices.outcome}
+              onChange={(event) => choose("outcome")(event.currentTarget.value)}
+            >
+              <option value="">{t("audit.any")}</option>
+              {OUTCOMES.map((outcome) => (
+                <option key={outcome} value={outcome}>
+                  {t(`outcome.${outcome}`)}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <Field label={t("audit.from")}>
+          {(control) => (
+            <input
+              {...control}
+              type="date"
+              value={choices.from}
+              max={choices.until || undefined}
+              onChange={(event) => choose("from")(event.currentTarget.value)}
+            />
+          )}
+        </Field>
+        <Field label={t("audit.until")}>
+          {(control) => (
+            <input
+              {...control}
+              type="date"
+              value={choices.until}
+              min={choices.from || undefined}
+              onChange={(event) => choose("until")(event.currentTarget.value)}
+            />
+          )}
+        </Field>
+        <Button variant="text" onClick={() => setChoices({ ...NO_FILTER })}>
+          {t("audit.reset")}
+        </Button>
+      </form>
+      <section class="card" aria-label={t("audit.title")}>
+        <ResourceState resource={page} reload={() => void reload()} />
+        {page.kind === "ready" && events.length === 0 && (
+          <output class="resource-state caption">{t("audit.empty")}</output>
+        )}
+        {events.length > 0 && page.kind !== "failed" && (
+          <TableScroll label={t("audit.title")} busy={page.kind === "loading"}>
+            <thead>
+              <tr>
+                <th scope="col">{t("audit.time")}</th>
+                <th scope="col">{t("audit.operator")}</th>
+                <th scope="col">{t("audit.action")}</th>
+                <th scope="col">{t("audit.target")}</th>
+                <th scope="col">{t("audit.outcome")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {events.map((event) => (
+                <tr key={event.id}>
+                  <td class="mono">{dateTime(event.occurred_at, locale)}</td>
+                  <td>
+                    {event.operator_name ?? (
+                      <span class="caption">{t("audit.anonymous")}</span>
+                    )}
+                  </td>
+                  <td>
+                    {label("action", event.action)}
+                    <span class="mono caption table__id">{event.action}</span>
+                  </td>
+                  <td>
+                    {event.target_kind && event.target_ref ? (
+                      <>
+                        {label("target", event.target_kind)}{" "}
+                        <span class="mono caption" title={event.target_ref}>
+                          {event.target_kind === "permission"
+                            ? event.target_ref
+                            : event.target_ref.slice(0, 8)}
+                        </span>
+                      </>
+                    ) : (
+                      <span class="caption">—</span>
+                    )}
+                  </td>
+                  <td>
+                    <OutcomeText outcome={event.outcome} />
+                    <Detail event={event} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </TableScroll>
+        )}
+        {events.length > 0 && page.kind !== "failed" && (
+          <div class="card__foot">
+            <output class="caption">
+              {t("audit.shown", { count: events.length })}
+            </output>
+            {more.problem && <Notice tone="danger">{more.problem}</Notice>}
+            {next && (
+              <Button
+                disabled={more.busy || page.kind === "loading"}
+                onClick={() => void more.run(loadOlder)}
+              >
+                {t("audit.more")}
+              </Button>
+            )}
+          </div>
+        )}
+      </section>
+    </PageLayout>
+  );
+}

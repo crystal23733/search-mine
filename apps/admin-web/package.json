@@ -1,0 +1,27 @@
+{
+  "name": "@liar/admin-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-sans-kr": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@liar/admin-protocol": "workspace:*",
+    "@liar/design-tokens": "workspace:*",
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@babel/core": "npm:^7.22.1",
+    "@preact/preset-vite": "^2.10.6",
+    "@testing-library/preact": "^3.2.6",
+    "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

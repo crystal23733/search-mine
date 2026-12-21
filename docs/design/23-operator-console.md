@@ -83,11 +83,11 @@ search-mine/
       vite.config.ts
       src/
         main.tsx                    # composition root, 포트 구현 주입
-        App.tsx                     # 라우터와 세션·역할 가드
-        pages/                      # Login, Dashboard, Users, UserDetail, Matches, Live, Reports,
-                                    # Daily, Notices, Maintenance, Switches, Jobs, Audit, Operators, Me
+        App.tsx                     # 세션 상태와 화면·역할 연결
+        routes.ts                   # 메뉴·주소·필요한 권한. 만든 화면만 넣는다
+        pages/                      # Login, Me, Operators, Audit (이후 단계에서 Dashboard, Users …)
         ui/{atoms,molecules,organisms,templates}/
-        services/                   # AdminApiPort, SessionPort, PasskeyPort(WebAuthn), ClockPort
+        services/                   # AdminApi(HTTP), SessionStore, Passkeys(WebAuthn), Navigation, Clock
         locales/{ko,en}.json        # 운영 UI는 ko 기본, en 보조
       test/
   crates/
@@ -190,6 +190,16 @@ flowchart TD
 | 내 계정 | 패스키 추가/삭제(마지막 1개 삭제 금지), 내 세션 목록·철회 | `ops_admin` |
 
 UI 원칙: 모든 화면 상단에 환경 배지(production/staging)와 운영 테마 색을 표시해 게임 화면과 혼동하지 않는다. 위험 명령은 대상 닉네임과 ID를 요약한 확인 대화상자를 거친다. 영구 제재는 대상 닉네임을, 무효 종료는 매치 ID 끝 6자리를 다시 입력해야 한다([위험 명령의 재입력 확인](#위험-명령의-재입력-확인)). 조회 결과는 "자료 없음"과 0을 구분하고 실시간 자료는 관측 시각과 30초 이상 지연을 표시한다. 키보드 조작과 화면 낭독기용 텍스트 상태를 제공한다(NFR06).
+
+### 화면 공통 규칙
+
+- 디자인 원본은 저장소에 올리지 않는 `admin_design/`이다. 색과 모서리 값은 `packages/design-tokens`의 `operator` 구역으로 옮겨 `operator.css`를 생성하고, 공개 게임은 이 파일을 불러오지 않는다. 원본의 채움 빨강(#E5484D)은 흰 글자 대비가 4.5:1에 못 미쳐 #C93A40을 쓴다.
+- 메뉴에는 만든 화면만, 그 역할이 열 수 있는 것만 표시한다. 대시보드(P2) 전까지 첫 화면은 "내 계정"이다. 권한이 없는 주소를 직접 열면 데이터를 요청하지 않고 권한 안내를 보여 준다.
+- 화면은 60초마다, 그리고 탭으로 돌아올 때 세션을 백그라운드로 확인한다. 이 확인은 유휴 시간을 늘리지 않는다. 서버에 닿지 않으면 마지막 상태임을 표시하고, 401이면 로그인 화면으로 돌아가 세션이 끝났음을 알린다. 남은 시간은 서버 시각을 기준으로 계산한다.
+- 재인증이 필요한 변경은 한 대화상자 안에서 대상 요약 → 패스키 재인증 → 실행 순서로 한다. 화면이 유효하다고 보더라도 서버가 428을 주면 다시 재인증을 요구한다. 변경이 거절되면 목록을 새로 읽어 최신 revision으로 다시 시도하게 한다.
+- 초당 조회 상한(429)에 걸린 조회와 패스키 단계만 1.1초 뒤 한 번 다시 보낸다. 상한은 요청을 처리하기 전에 판정하므로 안전하다. 변경 명령은 다시 보내지 않는다.
+- 초대 코드는 만든 직후 한 번만 보여 주고 브라우저 저장소·주소에 남기지 않는다. 브라우저 저장소에는 언어 선택만 둔다.
+- `yarn test:e2e:admin`은 빌드한 화면을 HTTPS와 엄격 CSP로 제공하고 실제 운영자 API·PostgreSQL·가상 패스키로 확인한다. Google만 로컬 대역을 쓴다. `scripts/check-operator-separation.mjs`가 공개 게임과 운영자 산출물에 서로의 코드가 없는지 검사한다.
 
 ## 역할과 권한
 

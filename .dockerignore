@@ -41,6 +41,9 @@
 !apps/web/build/*.ts
 !apps/web/worker/
 !apps/web/worker/*.ts
+# The lockfile covers every workspace, so installing needs this manifest but not its source.
+!apps/admin-web/
+!apps/admin-web/package.json
 !scripts/
 !scripts/build-wasm.mjs
 !scripts/generate-tokens.mjs

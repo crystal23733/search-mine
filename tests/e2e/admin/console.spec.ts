@@ -1,0 +1,337 @@
+import { expect, test, type Page } from "@playwright/test";
+import { mkdir } from "node:fs/promises";
+import {
+  allowGoogle,
+  person,
+  reauthenticate,
+  register,
+  signIn,
+  skip,
+  type Person,
+} from "./person";
+
+const SHOTS = "test-results/admin-screens";
+const shot = async (page: Page, name: string) => {
+  await expect(page.getByText("불러오는 중")).toHaveCount(0);
+  await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
+};
+const open = (page: Page, name: string) =>
+  page.getByRole("navigation").getByRole("link", { name }).click();
+const row = (page: Page, name: string) =>
+  page.getByRole("row").filter({ has: page.getByRole("rowheader", { name }) });
+
+test.describe.configure({ mode: "serial" });
+let owner: Person;
+let moderator: Person;
+
+test.beforeAll(async ({ browser }) => {
+  await mkdir(SHOTS, { recursive: true });
+  owner = await person(browser, "google-owner");
+  moderator = await person(browser, "google-moderator");
+});
+test.afterAll(async () => {
+  // Nothing on any page may leave the private site or break its content policy.
+  expect([...owner.strayed, ...moderator.strayed]).toEqual([]);
+  await owner.close();
+  await moderator.close();
+});
+
+test("an account that nobody invited learns nothing", async ({ browser }) => {
+  const stranger = await person(browser, "google-stranger");
+  const { page } = stranger;
+  await page.goto("/audit");
+  await expect(
+    page.getByRole("heading", { name: "운영자 로그인" }),
+  ).toBeFocused();
+  await expect(page.getByText("STAGING")).toBeVisible();
+  await shot(page, "01-login");
+
+  await page.getByRole("button", { name: "Google로 계속" }).click();
+  await allowGoogle(stranger);
+  await expect(page.getByRole("alert")).toHaveText(
+    /로그인할 수 없는 계정입니다/,
+  );
+  expect(await stranger.context.cookies()).toEqual([]);
+
+  await page.getByRole("button", { name: "Google로 계속" }).click();
+  await page.getByRole("link", { name: "Cancel" }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "Google 로그인이 취소되었습니다.",
+  );
+
+  await page.getByRole("button", { name: "초대 코드로 등록" }).click();
+  await page.getByLabel("초대 코드").fill("AAAAA-AAAAA-AAAAA-AAAAA");
+  await page.getByRole("button", { name: "Google로 계속" }).click();
+  await expect(page.getByRole("alert")).toHaveText(/사용할 수 없는 초대 코드/);
+  await stranger.close();
+});
+
+test("the first owner registers with the host's code and signs in again", async () => {
+  const { page, context } = owner;
+  const code = await (await page.request.post("/__fixture/bootstrap")).text();
+  await register(owner, code.toLowerCase(), "첫 관리자", "업무용 노트북");
+  await expect(page).toHaveURL(/\/me$/);
+  const [session, ...others] = await context.cookies();
+  expect(others).toEqual([]);
+  expect(session).toMatchObject({
+    name: "__Host-liar_admin",
+    httpOnly: true,
+    secure: true,
+    sameSite: "Strict",
+    path: "/",
+  });
+  expect(
+    await page.evaluate(() =>
+      JSON.stringify({ ...localStorage, ...sessionStorage }),
+    ),
+  ).toBe("{}");
+  expect((await page.request.post("/__fixture/bootstrap")).status()).toBe(409);
+  await expect(row(page, "업무용 노트북")).toContainText(
+    "마지막 패스키는 삭제할 수 없습니다",
+  );
+  await shot(page, "02-me");
+
+  await page.getByRole("button", { name: "로그아웃" }).click();
+  await expect(
+    page.getByRole("heading", { name: "운영자 로그인" }),
+  ).toBeVisible();
+  await expect(page.getByText("세션이 끝났습니다")).toBeHidden();
+
+  await owner.authenticator.verify(false);
+  await signIn(owner);
+  await expect(page.getByRole("alert")).toHaveText(
+    /패스키 확인이 취소되었거나/,
+  );
+  await owner.authenticator.verify(true);
+  await page.getByRole("button", { name: "패스키로 로그인" }).click();
+  await expect(page.getByRole("heading", { name: "내 계정" })).toBeVisible();
+});
+
+test("the owner invites a moderator, who sees only their own part", async () => {
+  const { page } = owner;
+  await open(page, "운영자");
+  await page.getByRole("button", { name: "운영자 초대" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("역할").selectOption("moderator");
+  const create = dialog.getByRole("button", { name: "초대 코드 만들기" });
+  await expect(create).toBeDisabled();
+  await shot(page, "03-invite-reauth");
+  await reauthenticate(page);
+  await create.click();
+  const code = await dialog.locator(".invitation-code").innerText();
+  expect(code).toMatch(/^([A-Z2-9]{5}-){3}[A-Z2-9]{5}$/);
+  await shot(page, "04-invitation-code");
+  await dialog.getByRole("button", { name: "닫기" }).click();
+  await expect(page.getByText(code)).toBeHidden();
+
+  await register(moderator, code, "둘째 운영자", "집 데스크톱");
+  const { page: theirs } = moderator;
+  await expect(theirs.getByRole("navigation").getByRole("link")).toHaveText([
+    "감사 로그",
+    "내 계정",
+  ]);
+  await theirs.goto("/operators");
+  await expect(theirs.getByRole("heading", { level: 1 })).toHaveText(
+    "이 화면을 볼 권한이 없습니다.",
+  );
+  await open(theirs, "감사 로그");
+  await expect(theirs.getByText("내 기록만 표시됩니다")).toBeVisible();
+  await expect(
+    theirs.getByRole("cell", { name: "둘째 운영자" }).first(),
+  ).toBeVisible();
+  await expect(theirs.getByText("첫 관리자")).toBeHidden();
+});
+
+test("changing a role ends that operator's session at once", async () => {
+  const { page } = owner;
+  await page.reload();
+  await skip(page, 301);
+  await row(page, "둘째 운영자")
+    .getByRole("button", { name: "역할 변경" })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("새 역할").selectOption("viewer");
+  // Only the server's clock moved, so the page still believes the last check is valid.
+  await dialog.getByRole("button", { name: "역할 변경" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "패스키 확인이 만료되었습니다. 다시 확인하세요.",
+  );
+  await reauthenticate(page);
+  await expect(dialog.getByRole("alert")).toBeHidden();
+  await dialog.getByRole("button", { name: "역할 변경" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "viewer" }),
+  ).toHaveText("둘째 운영자 계정의 역할을 viewer(으)로 바꿨습니다.");
+  await expect(row(page, "둘째 운영자")).toContainText("viewer");
+  await expect(row(page, "첫 관리자").getByRole("button")).toHaveCount(0);
+  await shot(page, "05-operators");
+
+  const { page: theirs } = moderator;
+  await open(theirs, "내 계정");
+  await expect(
+    theirs.getByText("세션이 끝났습니다. 다시 로그인하세요."),
+  ).toBeVisible();
+  await signIn(moderator);
+  await expect(theirs.getByRole("navigation").getByRole("link")).toHaveText([
+    "내 계정",
+  ]);
+});
+
+test("a second passkey can be added and removed, and another session ended", async ({
+  browser,
+}) => {
+  const { page } = owner;
+  await open(page, "내 계정");
+  await page.getByRole("button", { name: "패스키 추가" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("이 기기의 이름").fill("예비 보안 키");
+  await dialog.getByRole("button", { name: "패스키 추가" }).click();
+  // The same device is refused, because one lost device must not take both passkeys with it.
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "이 기기의 패스키는 이미 등록되어 있습니다.",
+  );
+  await owner.authenticator.replace();
+  await dialog.getByRole("button", { name: "패스키 추가" }).click();
+  await expect(row(page, "예비 보안 키")).toBeVisible();
+
+  const second = await person(browser, owner.subject);
+  await second.page.goto("/");
+  await second.page.getByRole("button", { name: "Google로 계속" }).click();
+  await allowGoogle(second);
+  // Google alone is not enough: this browser has no registered passkey.
+  await second.page.getByRole("button", { name: "패스키로 로그인" }).click();
+  await expect(second.page.getByRole("alert")).toHaveText(
+    /패스키 확인이 취소되었거나/,
+    {
+      timeout: 15_000,
+    },
+  );
+  expect((await second.context.cookies()).map((cookie) => cookie.name)).toEqual(
+    ["__Host-liar_admin_flow"],
+  );
+  await second.close();
+
+  await row(page, "업무용 노트북").getByRole("button").click();
+  await shot(page, "06-remove-passkey");
+  await dialog.getByRole("button", { name: "삭제" }).click();
+  await expect(row(page, "업무용 노트북")).toHaveCount(0);
+
+  // The same person signs in from another tab's cookie jar, then this one ends it.
+  await page.getByRole("button", { name: "로그아웃" }).click();
+  await signIn(owner);
+  await expect(page.getByRole("heading", { name: "내 계정" })).toBeVisible();
+  const kept = await owner.context.cookies();
+  await owner.context.clearCookies();
+  await signIn(owner);
+  await expect(
+    page.getByRole("rowheader", { name: /다른 기기/ }),
+  ).toBeVisible();
+  await row(page, "다른 기기").getByRole("button", { name: "종료" }).click();
+  await expect(page.getByText("세션을 종료했습니다.")).toBeVisible();
+  const ended = await browser.newContext({ ignoreHTTPSErrors: true });
+  await ended.addCookies(kept);
+  const reply = await ended.request.get("/api/session", {
+    headers: { "x-liar-admin": "1" },
+  });
+  expect(reply.status()).toBe(401);
+  await ended.close();
+});
+
+test("the audit log filters, and shows refusals without identities", async () => {
+  const { page } = owner;
+  await open(page, "감사 로그");
+  await expect(
+    page.getByRole("cell", { name: /로그인 거절/ }).first(),
+  ).toBeVisible();
+  await shot(page, "07-audit");
+  await page.getByLabel("결과").selectOption("denied");
+  await expect(page.locator("tbody .outcome--succeeded")).toHaveCount(0);
+  await expect(page.locator("tbody")).toContainText("등록되지 않은 계정");
+  await page.getByLabel("동작").selectOption("operator.role_changed");
+  await expect(page.getByText("조건에 맞는 기록이 없습니다.")).toBeVisible();
+  await page.getByRole("button", { name: "필터 지우기" }).click();
+  await page.getByLabel("동작").selectOption("operator.role_changed");
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await expect(page.locator("tbody")).toContainText("moderator → viewer");
+  await page
+    .getByLabel("운영자", { exact: true })
+    .selectOption({ label: "둘째 운영자" });
+  await expect(page.getByText("조건에 맞는 기록이 없습니다.")).toBeVisible();
+  const text = await page.locator("body").innerText();
+  expect(text).not.toMatch(/google-(owner|moderator|stranger)/);
+});
+
+test("English, small screens and the keyboard work", async () => {
+  const { page } = owner;
+  await page.getByRole("button", { name: "English" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Audit log");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Audit log");
+  await page.getByRole("button", { name: "한국어" }).click();
+
+  for (const width of [360, 390, 1024]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const path of ["/me", "/operators", "/audit"]) {
+      await page.goto(path);
+      await expect(page.locator("table").first()).toBeVisible();
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      );
+      expect(overflow, `${path} at ${width}px`).toBeLessThanOrEqual(0);
+      if (width === 360) await shot(page, `08-mobile${path.replace("/", "-")}`);
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 800 });
+  const menu = page.getByRole("button", { name: "메뉴" });
+  await expect(page.getByRole("navigation")).toBeHidden();
+  await menu.click();
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  await open(page, "운영자");
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await page.setViewportSize({ width: 1440, height: 1000 });
+
+  const invite = page.getByRole("button", { name: "운영자 초대" });
+  await invite.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(invite).toBeFocused();
+});
+
+test("a disabled operator is refused exactly like a stranger", async () => {
+  const { page } = owner;
+  await row(page, "둘째 운영자")
+    .getByRole("button", { name: "비활성화" })
+    .click();
+  await reauthenticate(page);
+  await shot(page, "09-disable");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "비활성화" })
+    .click();
+  await expect(row(page, "둘째 운영자")).toContainText("비활성 ·");
+  await expect(row(page, "둘째 운영자").getByRole("button")).toHaveCount(0);
+
+  const { page: theirs } = moderator;
+  await theirs.reload();
+  await expect(
+    theirs.getByRole("heading", { name: "운영자 로그인" }),
+  ).toBeVisible();
+  await theirs.getByRole("button", { name: "Google로 계속" }).click();
+  await allowGoogle(moderator);
+  await expect(theirs.getByRole("alert")).toHaveText(
+    /로그인할 수 없는 계정입니다/,
+  );
+});
+
+test("an unattended session ends after thirty minutes", async () => {
+  const { page } = owner;
+  await skip(page, 1_801);
+  await open(page, "감사 로그");
+  await expect(
+    page.getByText("세션이 끝났습니다. 다시 로그인하세요."),
+  ).toBeVisible();
+  await expect(page.locator("table")).toHaveCount(0);
+});

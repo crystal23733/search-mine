@@ -1,35 +1,8 @@
+pub use liar_admin_protocol::AuditAction;
 use liar_admin_protocol::AuditOutcome;
 use liar_ops_protocol::Role;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
-
-macro_rules! actions {
-    ($($variant:ident = $name:literal),* $(,)?) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum AuditAction { $($variant),* }
-        impl AuditAction {
-            pub const ALL: &[Self] = &[$(Self::$variant),*];
-            pub const fn as_str(self) -> &'static str {
-                match self { $(Self::$variant => $name),* }
-            }
-        }
-    };
-}
-actions! {
-    LoginSucceeded = "login.succeeded",
-    LoginDenied = "login.denied",
-    LoggedOut = "login.ended",
-    ReauthSucceeded = "reauth.succeeded",
-    ReauthDenied = "reauth.denied",
-    RequestDenied = "request.denied",
-    OperatorEnrolled = "operator.enrolled",
-    OperatorInvited = "operator.invited",
-    OperatorRoleChanged = "operator.role_changed",
-    OperatorDisabled = "operator.disabled",
-    PasskeyAdded = "passkey.added",
-    PasskeyRemoved = "passkey.removed",
-    SessionRevoked = "session.revoked",
-}
 
 /// References are internal identifiers only; free text and personal data have no field here.
 #[derive(Clone, Debug, PartialEq, Eq)]

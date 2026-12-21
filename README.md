@@ -34,7 +34,7 @@
 - [설계 검토·승인 항목·요구 추적표](docs/design/00-review-checklist.md)
 - [시스템 흐름·시퀀스·ERD](docs/design/21-system-diagrams.md)
 - [운영자 전용 서비스·목표 망 분리 설계](docs/design/22-operator-service.md) (후속 구현)
-- [운영자 콘솔 상세 설계](docs/design/23-operator-console.md)와 [인증 서버 검증](docs/verification/264-operator-access-server.md) (화면·배포는 진행 중)
+- [운영자 콘솔 상세 설계](docs/design/23-operator-console.md)와 [인증 서버](docs/verification/264-operator-access-server.md)·[로그인/계정/감사 화면](docs/verification/265-operator-access-web.md) 검증 (배포는 진행 중)
 - [초기 대비 설계 변경·현행 계약·남은 출시 출구](docs/design/19-design-evolution.md)
 - [전체 문서 안내](docs/README.md)
 - [마일스톤·작업 이슈](docs/workflow/backlog.md)
@@ -330,6 +330,15 @@ cargo llvm-cov --locked -p liar-server --tests --ignore-filename-regex '[/\\](te
 python scripts/check_auth_coverage.py .tmp/auth-coverage.json
 docker compose -f tests/compose.postgres.yml stop
 Remove-Item Env:DATABASE_URL
+```
+
+운영자 콘솔은 공개 게임과 따로 빌드합니다. 아래 명령은 시험용 PostgreSQL에 임시 데이터베이스를 만들고 끝나면 지웁니다.
+
+```bash
+yarn build:admin
+yarn test:e2e:admin                      # 실제 운영자 API + 가상 패스키 브라우저 시험
+node scripts/start-admin-fixture.mjs     # 직접 써 보기: https://localhost:8444
+curl -k -X POST https://localhost:8444/__fixture/bootstrap   # 최초 owner 초대 코드
 ```
 
 `yarn docs:check`, `yarn lint/typecheck/test/build/test:e2e`는 각 script를 개별 실행합니다. `yarn build`는 공개 WASM도 생성하며 `wasm:generate`/`fixtures:generate`는 Rust 계약 변경 시 생성 선언/재생 fixture를 갱신합니다. CI는 freshness와 실제 Chromium 재생을 검사합니다. GitHub Actions의 docs/contribution-gate/rust/web/database/coverage를 모두 확인한 뒤 develop에 병합합니다. DB 없는 기본 cargo test에서 무시되는 PostgreSQL 테스트를 통과로 계산하지 않습니다.

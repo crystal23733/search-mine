@@ -1,10 +1,13 @@
 //! Drives the real router and a real, isolated PostgreSQL database through a small browser.
 #![allow(dead_code)]
+mod database;
+
 use axum::{
     Router,
     body::{Body, to_bytes},
     http::{HeaderMap, Request, StatusCode, header},
 };
+use database::Database;
 use liar_admin_protocol::{BACKGROUND_HEADER, Environment, REQUEST_HEADER};
 use liar_admin_server::{
     domain::{AdminError, DigestKeys, InvitationCode, pkce_challenge},
@@ -13,10 +16,9 @@ use liar_admin_server::{
     ports::{Clock, OidcVerifier, OperatorStore, PortFuture},
 };
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool, postgres::PgPoolOptions};
+use sqlx::{AssertSqlSafe, PgPool};
 use std::{
     collections::HashMap,
-    path::Path,
     str::FromStr,
     sync::{
         Arc,
@@ -85,53 +87,13 @@ pub struct Harness {
 }
 impl Harness {
     pub async fn new() -> Self {
-        let server = std::env::var("DATABASE_URL").expect("DATABASE_URL is required");
-        let database = format!("admin_test_{}", Uuid::new_v4().simple());
-        let mut connection = PgConnection::connect(&server).await.unwrap();
-        for statement in [
-            "DO $$BEGIN CREATE ROLE liar_admin_auth NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END$$".to_string(),
-            "DO $$BEGIN CREATE ROLE liar_app NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END$$".to_string(),
-            format!("CREATE DATABASE {database}"),
-        ] {
-            sqlx::raw_sql(AssertSqlSafe(statement)).execute(&mut connection).await.unwrap();
-        }
-        let mut url = Url::parse(&server).unwrap();
-        url.set_path(&database);
-        let root = PgPoolOptions::new()
-            .max_connections(2)
-            .connect(url.as_str())
-            .await
-            .unwrap();
-        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        sqlx::migrate::Migrator::new(repository.join("migrations"))
-            .await
-            .unwrap()
-            .run(&root)
-            .await
-            .unwrap();
-        for file in ["deploy/serving-grants.sql", "deploy/admin/admin-grants.sql"] {
-            let grants = std::fs::read_to_string(repository.join(file)).unwrap();
-            sqlx::raw_sql(AssertSqlSafe(grants))
-                .execute(&root)
-                .await
-                .unwrap();
-        }
-        // Every request in these tests runs with the restricted role that production uses.
-        let pool = PgPoolOptions::new()
-            .max_connections(4)
-            .after_connect(|connection, _| {
-                Box::pin(async move {
-                    sqlx::query("SET ROLE liar_admin_auth")
-                        .execute(connection)
-                        .await?;
-                    Ok(())
-                })
-            })
-            .connect(url.as_str())
-            .await
-            .unwrap();
+        let Database {
+            name,
+            root,
+            serving,
+        } = Database::create("admin_test").await;
         let clock = Arc::new(TestClock(AtomicI64::new(START)));
-        let store = Arc::new(PgStore::new(pool));
+        let store = Arc::new(PgStore::new(serving));
         let app = http::router(
             store.clone(),
             Arc::new(FakeOidc),
@@ -148,7 +110,7 @@ impl Harness {
             clock,
             store,
             root,
-            database,
+            database: name,
         }
     }
     pub fn database(&self) -> &str {
@@ -158,14 +120,7 @@ impl Harness {
         drop(self.app);
         self.store.close().await;
         self.root.close().await;
-        let mut connection = PgConnection::connect(&std::env::var("DATABASE_URL").unwrap())
-            .await
-            .unwrap();
-        let statement = format!("DROP DATABASE {} WITH (FORCE)", self.database);
-        sqlx::raw_sql(AssertSqlSafe(statement))
-            .execute(&mut connection)
-            .await
-            .unwrap();
+        database::drop(&self.database).await;
     }
     pub fn browser(&self) -> Browser {
         Browser {

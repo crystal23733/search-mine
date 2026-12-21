@@ -1350,6 +1350,42 @@
         "operator-console-design"
       ],
       "acceptance": "영구 제재=닉네임, 무효 종료=매치 ID 끝 6자리, 전체 ID 실행·서버 재검증·종료 경합, US23/30·TS49/54 반영, 문서/Mermaid 검증·병합"
+    },
+    {
+      "key": "operator-access-server",
+      "issue": 264,
+      "milestone": "M8",
+      "title": "feat(admin): 운영자 인증·역할·감사 서버 기반",
+      "requirements": "FR19, NFR01/02/05",
+      "scenarios": "TS46/47/55",
+      "deps": [
+        "operator-confirm-target"
+      ],
+      "acceptance": "ops_admin migration·권한, ops-protocol/admin-protocol, bootstrap·초대·Google openid·패스키·세션·재인증·역할·감사, 제한 DB 역할 실DB 검증, core/server 비의존, admin_design gitignore"
+    },
+    {
+      "key": "operator-access-web",
+      "issue": 265,
+      "milestone": "M8",
+      "title": "feat(admin-web): 운영자 로그인·계정·감사 화면",
+      "requirements": "FR19, NFR06/08",
+      "scenarios": "TS46/47",
+      "deps": [
+        "operator-access-server"
+      ],
+      "acceptance": "로그인·초대 등록·운영자 관리·내 계정·감사 화면, ko/en, 가짜 OIDC·가상 authenticator 실브라우저 E2E, 공개 빌드에 운영자 코드 0"
+    },
+    {
+      "key": "operator-deployment",
+      "issue": 266,
+      "milestone": "M8",
+      "title": "feat(deploy): 운영자 스택 독립 배포와 Tailscale 사설 접근",
+      "requirements": "FR19, NFR05/07",
+      "scenarios": "TS46/55",
+      "deps": [
+        "operator-access-web"
+      ],
+      "acceptance": "admin compose/이미지/nginx·DB 역할·Tailscale serve/ACL 예시·runbook, 공개 포트 0, 망·역할 교차 거부, 운영 스택 중지 중 게임 지속, 백업/복구 호환과 복구 뒤 운영자 세션 철회"
     }
   ]
 }

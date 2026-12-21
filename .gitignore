@@ -25,3 +25,4 @@ apps/web/public/core/
 /review/
 /.yarn/
 /deploy/routes.generated.conf
+/admin_design/

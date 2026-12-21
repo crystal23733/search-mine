@@ -1,0 +1,27 @@
+// Generated from Rust; do not edit.
+export type Role = "viewer" | "moderator" | "owner";
+export type Permission = "read_own_access" | "manage_own_sessions" | "manage_own_passkeys" | "read_own_audit" | "read_all_audit" | "read_operators" | "manage_operators";
+export type Environment = "production" | "staging" | "development";
+export type OperatorStatus = "active" | "disabled";
+export type OperatorView = { id: string, display_name: string, role: Role, status: OperatorStatus, created_at: number, disabled_at: number | null, revision: number, };
+export type SessionView = { environment: Environment, operator_id: string, session_id: string, display_name: string, role: Role, permissions: Array<Permission>, now: number, idle_expires_at: number, absolute_expires_at: number, reauth_until: number | null, };
+export type EntryView = { environment: Environment, };
+export type AuthorizationView = { authorization_url: string, };
+export type RedeemInvitation = { code: string, };
+export type PasskeyOptions = { options: unknown, };
+export type PasskeyAssertion = { credential: unknown, };
+export type EnrollOperator = { display_name: string, passkey_label: string, credential: unknown, };
+export type AddPasskey = { label: string, credential: unknown, };
+export type PasskeyView = { id: string, label: string, created_at: number, last_used_at: number | null, };
+export type OwnSessionView = { id: string, current: boolean, created_at: number, last_seen_at: number, absolute_expires_at: number, };
+export type CreateInvitation = { role: Role, };
+export type InvitationView = { code: string, role: Role, expires_at: number, };
+export type ChangeRole = { role: Role, revision: number, };
+export type DisableOperator = { revision: number, };
+export type AuditOutcome = "requested" | "succeeded" | "failed" | "denied";
+export type AuditEventView = { id: string, occurred_at: number, operator_id: string | null, operator_name: string | null, action: string, target_kind: string | null, target_ref: string | null, outcome: AuditOutcome, reason_code: string | null, detail: Record<string, string>, };
+export type AuditPage = { events: Array<AuditEventView>, next_before: string | null, };
+export type AdminErrorCode = "invalid" | "unauthenticated" | "forbidden" | "reauth_required" | "not_found" | "conflict" | "last_owner" | "limit_reached" | "invitation_invalid" | "passkey_rejected" | "rate_limited" | "unavailable";
+export type AdminErrorView = { error: AdminErrorCode, };
+export const REQUEST_HEADER = "x-liar-admin";
+export const BACKGROUND_HEADER = "x-liar-admin-background";

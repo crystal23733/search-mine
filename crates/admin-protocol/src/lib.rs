@@ -1,0 +1,282 @@
+//! HTTP contract between the operator web app and the operator API. TypeScript is generated
+//! from these types; the public game client never imports them.
+pub use liar_ops_protocol::{Permission, Role};
+use serde::{Deserialize, Serialize};
+use ts_rs::{Config, TS};
+use uuid::Uuid;
+
+/// Sent with every state-changing request. A cross-site form cannot add it.
+pub const REQUEST_HEADER: &str = "x-liar-admin";
+/// Marks automatic refreshes, which must not keep an unattended session alive.
+pub const BACKGROUND_HEADER: &str = "x-liar-admin-background";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Environment {
+    Production,
+    Staging,
+    Development,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum OperatorStatus {
+    Active,
+    Disabled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct OperatorView {
+    pub id: Uuid,
+    pub display_name: String,
+    pub role: Role,
+    pub status: OperatorStatus,
+    #[ts(type = "number")]
+    pub created_at: i64,
+    #[ts(type = "number | null")]
+    pub disabled_at: Option<i64>,
+    #[ts(type = "number")]
+    pub revision: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SessionView {
+    pub environment: Environment,
+    pub operator_id: Uuid,
+    pub session_id: Uuid,
+    pub display_name: String,
+    pub role: Role,
+    pub permissions: Vec<Permission>,
+    #[ts(type = "number")]
+    pub now: i64,
+    #[ts(type = "number")]
+    pub idle_expires_at: i64,
+    #[ts(type = "number")]
+    pub absolute_expires_at: i64,
+    #[ts(type = "number | null")]
+    pub reauth_until: Option<i64>,
+}
+
+/// Readable before signing in: only what the sign-in screen has to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct EntryView {
+    pub environment: Environment,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AuthorizationView {
+    pub authorization_url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct RedeemInvitation {
+    pub code: String,
+}
+
+/// `options` is the WebAuthn JSON for `navigator.credentials`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct PasskeyOptions {
+    #[ts(type = "unknown")]
+    pub options: serde_json::Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct PasskeyAssertion {
+    #[ts(type = "unknown")]
+    pub credential: serde_json::Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct EnrollOperator {
+    pub display_name: String,
+    pub passkey_label: String,
+    #[ts(type = "unknown")]
+    pub credential: serde_json::Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct AddPasskey {
+    pub label: String,
+    #[ts(type = "unknown")]
+    pub credential: serde_json::Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PasskeyView {
+    pub id: Uuid,
+    pub label: String,
+    #[ts(type = "number")]
+    pub created_at: i64,
+    #[ts(type = "number | null")]
+    pub last_used_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct OwnSessionView {
+    pub id: Uuid,
+    pub current: bool,
+    #[ts(type = "number")]
+    pub created_at: i64,
+    #[ts(type = "number")]
+    pub last_seen_at: i64,
+    #[ts(type = "number")]
+    pub absolute_expires_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct CreateInvitation {
+    pub role: Role,
+}
+
+/// The code is shown once; only its hash is stored.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct InvitationView {
+    pub code: String,
+    pub role: Role,
+    #[ts(type = "number")]
+    pub expires_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeRole {
+    pub role: Role,
+    #[ts(type = "number")]
+    pub revision: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct DisableOperator {
+    #[ts(type = "number")]
+    pub revision: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AuditOutcome {
+    Requested,
+    Succeeded,
+    Failed,
+    Denied,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AuditEventView {
+    pub id: Uuid,
+    #[ts(type = "number")]
+    pub occurred_at: i64,
+    pub operator_id: Option<Uuid>,
+    pub operator_name: Option<String>,
+    pub action: String,
+    pub target_kind: Option<String>,
+    pub target_ref: Option<String>,
+    pub outcome: AuditOutcome,
+    pub reason_code: Option<String>,
+    #[ts(type = "Record<string, string>")]
+    pub detail: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AuditPage {
+    pub events: Vec<AuditEventView>,
+    pub next_before: Option<Uuid>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AdminErrorCode {
+    Invalid,
+    Unauthenticated,
+    Forbidden,
+    ReauthRequired,
+    NotFound,
+    Conflict,
+    LastOwner,
+    LimitReached,
+    InvitationInvalid,
+    PasskeyRejected,
+    RateLimited,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AdminErrorView {
+    pub error: AdminErrorCode,
+}
+
+pub fn public_types() -> String {
+    let config = Config::default();
+    let mut source = String::from("// Generated from Rust; do not edit.\n");
+    macro_rules! export {
+        ($($name:ty),* $(,)?) => {$(
+            source.push_str("export ");
+            source.push_str(&<$name>::decl(&config));
+            source.push('\n');
+        )*};
+    }
+    export!(
+        Role,
+        Permission,
+        Environment,
+        OperatorStatus,
+        OperatorView,
+        SessionView,
+        EntryView,
+        AuthorizationView,
+        RedeemInvitation,
+        PasskeyOptions,
+        PasskeyAssertion,
+        EnrollOperator,
+        AddPasskey,
+        PasskeyView,
+        OwnSessionView,
+        CreateInvitation,
+        InvitationView,
+        ChangeRole,
+        DisableOperator,
+        AuditOutcome,
+        AuditEventView,
+        AuditPage,
+        AdminErrorCode,
+        AdminErrorView,
+    );
+    source.push_str(&format!(
+        "export const REQUEST_HEADER = {REQUEST_HEADER:?};\nexport const BACKGROUND_HEADER = {BACKGROUND_HEADER:?};\n"
+    ));
+    source
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typescript_covers_every_type_without_opaque_numbers() {
+        let source = public_types();
+        for name in [
+            "Role",
+            "Permission",
+            "SessionView",
+            "AuditPage",
+            "AdminErrorCode",
+        ] {
+            assert!(source.contains(&format!("export type {name} ")), "{name}");
+        }
+        assert!(!source.contains("bigint"));
+        assert!(source.contains("export const REQUEST_HEADER = \"x-liar-admin\";"));
+    }
+
+    #[test]
+    fn requests_reject_unknown_fields() {
+        assert!(
+            serde_json::from_str::<ChangeRole>(r#"{"role":"owner","revision":1,"force":true}"#)
+                .is_err()
+        );
+    }
+}

@@ -11,8 +11,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 ENV CARGO_BUILD_JOBS=2
 WORKDIR /work
 COPY . .
-# Its own target cache: sharing the game's would make parallel builds wait on one lock.
-RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,id=liar-admin-target,target=/work/target \
+# Its own caches: Cargo's lock is not visible to the game's build, so a shared registry breaks
+# when both run at once.
+RUN --mount=type=cache,id=liar-admin-registry,target=/usr/local/cargo/registry --mount=type=cache,id=liar-admin-target,target=/work/target \
     cargo build --release --locked -p liar-admin-server --bins && \
     mkdir /binaries && cp target/release/liar-admin-server target/release/bootstrap_owner /binaries/
 

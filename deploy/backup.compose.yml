@@ -36,6 +36,26 @@ services:
     profiles: [backup-prune]
     command: [prune]
     network_mode: none
+  # Host-run by deploy/maintenance.py after each step; the serving role may only add the row.
+  job-record:
+    image: ${LIAR_POSTGRES_IMAGE:-postgres:18-alpine}
+    profiles: [job-record]
+    user: postgres
+    entrypoint: [sh, /scripts/record-job.sh]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ['/tmp:size=8m,mode=1777']
+    volumes:
+      - ./record-job.sh:/scripts/record-job.sh:ro
+    secrets: [db_serving_password]
+    networks: [db]
+    logging:
+      driver: json-file
+      options: {max-size: 1m, max-file: '2'}
+    restart: 'no'
+    mem_limit: 64m
+    cpus: 0.5
 secrets:
   backup_recipient: {file: '${LIAR_SECRETS_DIR:?Set restricted host secret directory}/backup_recipient'}
   backup_identity: {file: '${LIAR_SECRETS_DIR:?Set restricted host secret directory}/backup_identity'}

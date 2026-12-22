@@ -28,7 +28,7 @@ python3 deploy/preflight.py --env-file /etc/liar/runtime.env \
 
 ## 백업과 권리 checkpoint 주기
 
-`deploy/maintenance.py`는 명시 job만 실행하고, 생성 실패 뒤에도 같은 저장소 prune을 시도한다. 비밀/개인 UUID/명령 stderr를 출력하지 않고 job별 성공/실패와 시각을0700 state 디렉터리에 원자 저장한다. 실패는 exit1이므로 systemd 실패를 무시하지 않는다. 동시 job은 state lock을 최대60초 기다리고 이후 실패한다. Docker 운영 권한이 있는 전용 사용자와 정상화된 host secret/별도 매체를 먼저 준비한다.
+`deploy/maintenance.py`는 명시 job만 실행하고, 생성 실패 뒤에도 같은 저장소 prune을 시도한다. 비밀/개인 UUID/명령 stderr를 출력하지 않고 job별 성공/실패와 시각을0700 state 디렉터리에 원자 저장한다. 실패는 exit1이므로 systemd 실패를 무시하지 않는다. 각 단계가 끝나면 `backup.compose.yml`의 `job-record`(게임 역할 `liar_app`, 비밀은 `db_serving_password`만)로 단계·성공/실패·결과 코드·시각을 `ops_job_runs`에 한 줄 남겨 운영자 콘솔에 보인다(#271). 이 기록이 실패해도 영수증의 결과와 종료 코드는 바뀌지 않으며 영수증의 `recorded`에만 표시된다. 동시 job은 state lock을 최대60초 기다리고 이후 실패한다. Docker 운영 권한이 있는 전용 사용자와 정상화된 host secret/별도 매체를 먼저 준비한다.
 
 ```sh
 python3 deploy/maintenance.py backup --env-file /etc/liar/runtime.env --state-dir /var/lib/liar-maintenance

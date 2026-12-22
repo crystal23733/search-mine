@@ -1,11 +1,13 @@
 use crate::{
     domain::{
         AdminError, AuditAction, AuditRecord, AuditTarget, SearchCursor, SearchTerm, fill_seats,
+        summarize_jobs,
     },
     ports::{At, CurrentSession, ReadModel, Store},
 };
 use liar_admin_protocol::{
-    AccountDetail, DailyDay, DailyRecord, DashboardView, MatchDetail, RecoveryState, SearchResults,
+    AccountDetail, DailyDay, DailyRecord, DashboardView, JobsView, MatchDetail, RecoveryState,
+    SearchResults,
 };
 use std::sync::Arc;
 use uuid::Uuid;
@@ -131,6 +133,14 @@ impl LookupService {
     pub async fn daily_records(&self, daily: String) -> Result<Vec<DailyRecord>, AdminError> {
         self.require_active().await?;
         self.reads.daily_records(daily).await
+    }
+
+    /// About the service, not about anyone, so it stays open during a recovery.
+    pub async fn jobs(&self, now: i64) -> Result<JobsView, AdminError> {
+        Ok(JobsView {
+            now,
+            jobs: summarize_jobs(self.reads.job_runs().await?),
+        })
     }
 
     /// Works during a recovery too: it is where operators learn about it.

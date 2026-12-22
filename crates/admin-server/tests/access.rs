@@ -605,6 +605,7 @@ async fn every_endpoint_follows_the_role_matrix() {
             [404, 404, 404],
         ),
         ("GET", "/api/dashboard".into(), None, [200, 200, 200]),
+        ("GET", "/api/jobs".into(), None, [200, 200, 200]),
         // This database never finished a recovery, so player data is closed to every role alike.
         ("GET", "/api/search?q=player".into(), None, [423, 423, 423]),
         (

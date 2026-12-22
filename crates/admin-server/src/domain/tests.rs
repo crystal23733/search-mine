@@ -375,3 +375,55 @@ fn deleted_accounts_keep_their_seats_in_order() {
         2
     );
 }
+
+#[test]
+fn every_job_is_listed_and_never_run_differs_from_failed() {
+    use liar_admin_protocol::{JobName, JobRunView, RunOutcome};
+    let run = |job, outcome, at| JobRunView {
+        job,
+        step: "step".into(),
+        outcome,
+        result_code: "complete".into(),
+        started_at: at - 1,
+        finished_at: at,
+    };
+    let mut runs: Vec<_> = (0..25)
+        .map(|at| run(JobName::Metrics, RunOutcome::Succeeded, 100 + at))
+        .collect();
+    runs.push(run(JobName::Metrics, RunOutcome::Failed, 50));
+    runs.push(run(JobName::Backup, RunOutcome::Failed, 300));
+    let jobs = summarize_jobs(runs);
+    assert_eq!(
+        jobs.iter().map(|status| status.job).collect::<Vec<_>>(),
+        JobName::ALL
+    );
+    let metrics = &jobs[3];
+    assert_eq!(metrics.recent.len(), RECENT_RUNS);
+    assert_eq!(metrics.recent[0].finished_at, 124, "newest first");
+    assert_eq!(
+        metrics.last_succeeded.as_ref().map(|r| r.finished_at),
+        Some(124)
+    );
+    assert_eq!(
+        metrics.last_failed.as_ref().map(|r| r.finished_at),
+        Some(50),
+        "an old failure stays visible after newer successes"
+    );
+    assert_eq!(
+        (
+            jobs[0].last_succeeded.is_none(),
+            jobs[0].last_failed.is_some()
+        ),
+        (true, true)
+    );
+    for never in [&jobs[1], &jobs[2]] {
+        assert_eq!(
+            (
+                &never.last_succeeded,
+                &never.last_failed,
+                never.recent.len()
+            ),
+            (&None, &None, 0)
+        );
+    }
+}

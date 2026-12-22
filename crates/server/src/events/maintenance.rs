@@ -1,4 +1,5 @@
 use super::{EventRetentionStore, EventStoreError, RETENTION_BATCH_SIZE};
+use crate::operations::{JobOutcome, JobReporter};
 use std::{sync::Arc, time::Duration};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,31 +11,45 @@ pub struct RetentionCycle {
 pub struct EventRetentionMaintenance {
     store: Arc<dyn EventRetentionStore>,
     component: &'static str,
+    reporter: Option<JobReporter>,
 }
 impl EventRetentionMaintenance {
     pub fn new(store: Arc<dyn EventRetentionStore>) -> Self {
         Self {
             store,
             component: "event_retention",
+            reporter: None,
         }
     }
     pub fn optional(store: Arc<dyn EventRetentionStore>) -> Self {
         Self {
             store,
             component: "optional_event_retention",
+            reporter: None,
         }
     }
     pub fn anonymous(store: Arc<dyn EventRetentionStore>) -> Self {
         Self {
             store,
             component: "metric_retention",
+            reporter: None,
         }
     }
     pub fn source(store: Arc<dyn EventRetentionStore>) -> Self {
         Self {
             store,
             component: "source_retention",
+            reporter: None,
         }
+    }
+    /// The step name operators see is the component name of the log line.
+    pub fn component(&self) -> &'static str {
+        self.component
+    }
+    /// Also tells operators how each cycle ended.
+    pub fn with_reporter(mut self, reporter: JobReporter) -> Self {
+        self.reporter = Some(reporter);
+        self
     }
     pub async fn run_cycle(&self) -> Result<RetentionCycle, EventStoreError> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
@@ -70,7 +85,13 @@ impl EventRetentionMaintenance {
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticks.tick().await;
-            match self.run_cycle().await {
+            let started = self.reporter.as_ref().map(JobReporter::now);
+            let result = self.run_cycle().await;
+            if let (Some(reporter), Some(started)) = (&self.reporter, started) {
+                let (outcome, code) = retention_outcome(&result);
+                reporter.report(started, outcome, code).await;
+            }
+            match result {
                 Ok(cycle) => eprintln!(
                     "{}",
                     serde_json::json!({"component":self.component,"code":"complete","deleted":cycle.deleted,"has_more":cycle.has_more,"batches":cycle.batches})
@@ -81,6 +102,17 @@ impl EventRetentionMaintenance {
                 ),
             }
         }
+    }
+}
+
+/// The same words the log line uses.
+pub fn retention_outcome(
+    result: &Result<RetentionCycle, EventStoreError>,
+) -> (JobOutcome, &'static str) {
+    match result {
+        Ok(_) => (JobOutcome::Succeeded, "complete"),
+        Err(EventStoreError::Invalid) => (JobOutcome::Failed, "invalid_clock"),
+        Err(_) => (JobOutcome::Failed, "unavailable"),
     }
 }
 

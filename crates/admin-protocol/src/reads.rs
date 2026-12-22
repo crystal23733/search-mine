@@ -188,3 +188,54 @@ pub struct DashboardView {
     pub weekly: Vec<WeeklyMetric>,
     pub returning: Option<ReturnMetric>,
 }
+
+/// The scheduled jobs operators watch. Each has steps of its own, named in `step`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum JobName {
+    Backup,
+    Ledger,
+    Retention,
+    Metrics,
+}
+impl JobName {
+    pub const ALL: [Self; 4] = [Self::Backup, Self::Ledger, Self::Retention, Self::Metrics];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum RunOutcome {
+    Succeeded,
+    Failed,
+}
+
+/// Codes only: a run never carries a path, key, size, count or person.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct JobRunView {
+    pub job: JobName,
+    pub step: String,
+    pub outcome: RunOutcome,
+    pub result_code: String,
+    #[ts(type = "number")]
+    pub started_at: i64,
+    #[ts(type = "number")]
+    pub finished_at: i64,
+}
+
+/// `None` means the job never reported in the last 90 days, which is not a failure.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct JobStatus {
+    pub job: JobName,
+    pub last_succeeded: Option<JobRunView>,
+    pub last_failed: Option<JobRunView>,
+    /// Newest first, at most 20.
+    pub recent: Vec<JobRunView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct JobsView {
+    #[ts(type = "number")]
+    pub now: i64,
+    /// Every job, in the order of `JobName::ALL`.
+    pub jobs: Vec<JobStatus>,
+}

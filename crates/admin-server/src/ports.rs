@@ -1,9 +1,9 @@
 //! Boundaries the operator use cases depend on. Adapters live in `infra`.
 use crate::domain::{AdminError, AuditRecord, SearchCursor, SessionTimes, SubjectDigest};
 use liar_admin_protocol::{
-    AccountMatch, AccountSummary, AuditEventView, AuditOutcome, DailyDay, DailyRecord, MatchDetail,
-    MatchPlayer, OperatorView, OwnSessionView, PasskeyView, RecentActivity, RecoveryState,
-    ReturnMetric, WeeklyMetric,
+    AccountMatch, AccountSummary, AuditEventView, AuditOutcome, DailyDay, DailyRecord, JobRunView,
+    MatchDetail, MatchPlayer, OperatorView, OwnSessionView, PasskeyView, RecentActivity,
+    RecoveryState, ReturnMetric, WeeklyMetric,
 };
 use liar_ops_protocol::Role;
 use serde_json::Value;
@@ -253,6 +253,8 @@ pub trait ReadModel: Send + Sync {
     fn recent_activity(&self) -> PortFuture<'_, Option<RecentActivity>>;
     fn weekly(&self) -> PortFuture<'_, Vec<WeeklyMetric>>;
     fn returning(&self) -> PortFuture<'_, Option<ReturnMetric>>;
+    /// For each job, its 20 newest runs and its newest success and failure, from 90 days.
+    fn job_runs(&self) -> PortFuture<'_, Vec<JobRunView>>;
 }
 
 pub trait Readiness: Send + Sync {

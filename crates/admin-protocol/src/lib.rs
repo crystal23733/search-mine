@@ -299,6 +299,11 @@ pub fn public_types() -> String {
         WeeklyMetric,
         ReturnMetric,
         DashboardView,
+        JobName,
+        RunOutcome,
+        JobRunView,
+        JobStatus,
+        JobsView,
         AdminErrorCode,
         AdminErrorView,
     );
@@ -329,6 +334,7 @@ mod tests {
             "AccountDetail",
             "MatchDetail",
             "DailyRecord",
+            "JobsView",
             "AdminErrorCode",
         ] {
             assert!(source.contains(&format!("export type {name} ")), "{name}");

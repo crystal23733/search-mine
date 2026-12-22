@@ -113,6 +113,7 @@ pub fn router(
         .route("/operators/{id}/disable", post(administration::disable))
         .route("/audit", get(administration::audit))
         .route("/dashboard", get(lookup::dashboard))
+        .route("/jobs", get(lookup::jobs))
         .route("/search", get(lookup::search))
         .route("/accounts/{id}", get(lookup::account))
         .route("/matches/{id}", get(lookup::match_detail))

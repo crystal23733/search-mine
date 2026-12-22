@@ -20,4 +20,6 @@ GRANT SELECT, INSERT, DELETE ON product_metric_aggregates TO liar_app;
 GRANT UPDATE(computed_at, observed_through, complete, participants, repeat_accounts,
     human_participations, bot_participations, sample_size, retained)
 ON product_metric_aggregates TO liar_app;
+-- Job results: new rows and expired ones only, so a written result cannot be changed.
+GRANT SELECT(id, finished_at), INSERT, DELETE ON ops_job_runs TO liar_app;
 COMMIT;

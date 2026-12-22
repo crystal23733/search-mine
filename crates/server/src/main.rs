@@ -10,6 +10,7 @@ use liar_server::events::{
 use liar_server::lobby::*;
 use liar_server::me::*;
 use liar_server::online::*;
+use liar_server::operations::{JobKind, JobReporter, JobRunStore, PgJobRuns};
 use liar_server::results::*;
 use sqlx::postgres::PgPoolOptions;
 use std::sync::Arc;
@@ -135,39 +136,40 @@ async fn serve() -> ServerResult {
                     .ok_or("Maintenance requires a database")?,
             )
             .map_err(|_| "Maintenance database configuration is invalid")?;
-        tokio::spawn(
+        let job_runs: Arc<dyn JobRunStore> = Arc::new(PgJobRuns::new(maintenance_pool.clone()));
+        let reporter =
+            |job, step| JobReporter::new(job_runs.clone(), auth_clock.clone(), job, step);
+        for maintenance in [
             EventRetentionMaintenance::new(Arc::new(PgEventRetention::new(
                 maintenance_pool.clone(),
                 auth_clock.clone(),
-            )))
-            .run(),
-        );
-        tokio::spawn(
+            ))),
             EventRetentionMaintenance::optional(Arc::new(PgOptionalEventRetention::new(
                 maintenance_pool.clone(),
                 auth_clock.clone(),
-            )))
-            .run(),
-        );
-        tokio::spawn(
+            ))),
             EventRetentionMaintenance::anonymous(Arc::new(PgAggregateRetention::new(
                 maintenance_pool.clone(),
                 auth_clock.clone(),
-            )))
-            .run(),
-        );
-        tokio::spawn(
+            ))),
             EventRetentionMaintenance::source(Arc::new(PgSourceRetention::new(
                 maintenance_pool.clone(),
                 auth_clock.clone(),
-            )))
-            .run(),
-        );
+            ))),
+        ] {
+            let step = maintenance.component();
+            tokio::spawn(
+                maintenance
+                    .with_reporter(reporter(JobKind::Retention, step))
+                    .run(),
+            );
+        }
         tokio::spawn(
             AggregationMaintenance::new(
                 Arc::new(PgAggregateStore::new(maintenance_pool, auth_clock.clone())),
                 auth_clock.clone(),
             )
+            .with_reporter(reporter(JobKind::Metrics, "aggregation"))
             .run(),
         );
         let registry = MatchRegistry::new(

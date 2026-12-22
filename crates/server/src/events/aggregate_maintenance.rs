@@ -1,5 +1,8 @@
 use super::*;
-use crate::auth::AuthClock;
+use crate::{
+    auth::AuthClock,
+    operations::{JobOutcome, JobReporter},
+};
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 pub struct AggregationCycle {
@@ -10,6 +13,7 @@ pub struct AggregationMaintenance {
     store: Arc<dyn AggregateStore>,
     clock: Arc<dyn AuthClock>,
     cursor: u8,
+    reporter: Option<JobReporter>,
 }
 impl AggregationMaintenance {
     pub fn new(store: Arc<dyn AggregateStore>, clock: Arc<dyn AuthClock>) -> Self {
@@ -17,7 +21,13 @@ impl AggregationMaintenance {
             store,
             clock,
             cursor: 0,
+            reporter: None,
         }
+    }
+    /// Also tells operators how each cycle ended.
+    pub fn with_reporter(mut self, reporter: JobReporter) -> Self {
+        self.reporter = Some(reporter);
+        self
     }
     pub async fn run_cycle(&mut self) -> Result<AggregationCycle, MetricReadError> {
         let schedule = aggregate_schedule(self.clock.now(), self.cursor)?;
@@ -58,18 +68,44 @@ impl AggregationMaintenance {
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticks.tick().await;
-            match self.run_cycle().await {
+            let started = self.reporter.as_ref().map(JobReporter::now);
+            let result = self.run_cycle().await;
+            match &result {
                 Ok(cycle) => {
                     report("current", &cycle.current);
                     report("rotating", &cycle.rotating);
                 }
-                Err(error) => report("cycle", &Err(error)),
+                Err(error) => report("cycle", &Err(*error)),
+            }
+            if let (Some(reporter), Some(started)) = (&self.reporter, started) {
+                let (outcome, code) = cycle_outcome(&result);
+                reporter.report(started, outcome, code).await;
             }
         }
     }
 }
-fn report(slot: &'static str, result: &Result<AggregateReport, MetricReadError>) {
-    let code = match result {
+/// Incomplete data is the normal state of a new period, not a failed job.
+pub fn cycle_outcome(
+    result: &Result<AggregationCycle, MetricReadError>,
+) -> (JobOutcome, &'static str) {
+    let slots = match result {
+        Ok(cycle) => [&cycle.current, &cycle.rotating],
+        Err(error) => return (JobOutcome::Failed, code(&Err(*error))),
+    };
+    let failed = slots.iter().find(|slot| {
+        !matches!(
+            slot,
+            Ok(_) | Err(MetricReadError::Policy(EventError::Incomplete))
+        )
+    });
+    match failed {
+        Some(slot) => (JobOutcome::Failed, code(slot)),
+        None if slots.iter().any(|slot| slot.is_err()) => (JobOutcome::Succeeded, "incomplete"),
+        None => (JobOutcome::Succeeded, "complete"),
+    }
+}
+fn code(result: &Result<AggregateReport, MetricReadError>) -> &'static str {
+    match result {
         Ok(_) => "complete",
         Err(MetricReadError::Unavailable) => "unavailable",
         Err(MetricReadError::Policy(EventError::Incomplete)) => "incomplete",
@@ -77,7 +113,10 @@ fn report(slot: &'static str, result: &Result<AggregateReport, MetricReadError>)
         Err(MetricReadError::Policy(EventError::Expired)) => "expired",
         Err(MetricReadError::Policy(EventError::Conflict)) => "conflict",
         Err(MetricReadError::Policy(_)) => "invalid",
-    };
+    }
+}
+fn report(slot: &'static str, result: &Result<AggregateReport, MetricReadError>) {
+    let code = code(result);
     eprintln!(
         "{}",
         serde_json::json!({"component":"product_metrics","slot":slot,"code":code})

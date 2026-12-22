@@ -163,3 +163,63 @@ async fn worker_runs_immediately_then_every_minute_and_skips_missed_ticks() {
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
 }
+
+struct Runs(Mutex<Vec<crate::operations::JobRun>>);
+impl crate::operations::JobRunStore for Runs {
+    fn record(&self, run: crate::operations::JobRun) -> crate::operations::JobRunFuture<'_> {
+        self.0.lock().unwrap().push(run);
+        Box::pin(async { Ok(()) })
+    }
+}
+struct FixedClock;
+impl crate::auth::AuthClock for FixedClock {
+    fn now(&self) -> i64 {
+        1_800_000_000
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn operators_see_the_first_result_and_each_change_but_not_every_minute() {
+    use crate::operations::{JobKind, JobOutcome, JobReporter};
+    let store = Store::new(vec![
+        (Duration::ZERO, Err(EventStoreError::Invalid)),
+        batch(3, false),
+        batch(0, false),
+    ]);
+    let runs = Arc::new(Runs(Mutex::new(Vec::new())));
+    let maintenance = EventRetentionMaintenance::source(store.clone());
+    assert_eq!(maintenance.component(), "source_retention");
+    let reporter = JobReporter::new(
+        runs.clone(),
+        Arc::new(FixedClock),
+        JobKind::Retention,
+        maintenance.component(),
+    );
+    let task = tokio::spawn(maintenance.with_reporter(reporter).run());
+    tokio::task::yield_now().await;
+    for _ in 0..2 {
+        tokio::time::advance(Duration::from_secs(60)).await;
+        tokio::task::yield_now().await;
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(store.calls(), 3);
+    let seen: Vec<_> = runs
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|run| (run.step, run.outcome, run.code))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("source_retention", JobOutcome::Failed, "invalid_clock"),
+            ("source_retention", JobOutcome::Succeeded, "complete"),
+        ]
+    );
+    assert_eq!(
+        retention_outcome(&Err(EventStoreError::Unavailable)),
+        (JobOutcome::Failed, "unavailable")
+    );
+    task.abort();
+}

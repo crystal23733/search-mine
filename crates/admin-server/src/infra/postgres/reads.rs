@@ -6,8 +6,8 @@ use crate::{
     ports::{PortFuture, ReadModel},
 };
 use liar_admin_protocol::{
-    AccountMatch, AccountSummary, DailyDay, DailyRecord, MatchDetail, MatchPlayer, RecentActivity,
-    RecoveryState, ReturnMetric, WeeklyMetric,
+    AccountMatch, AccountSummary, DailyDay, DailyRecord, JobRunView, MatchDetail, MatchPlayer,
+    RecentActivity, RecoveryState, ReturnMetric, WeeklyMetric,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use sqlx::{PgPool, Postgres, postgres::PgArguments, query::QueryScalar, types::Json};
@@ -223,6 +223,22 @@ impl ReadModel for PgReadModel {
                 "SELECT to_jsonb(v) FROM (
                    SELECT period AS cohort,computed_at,complete,sample_size,retained
                    FROM ops_read.metrics WHERE metric='d7' ORDER BY period DESC LIMIT 1) v",
+            ))
+            .await
+        })
+    }
+
+    fn job_runs(&self) -> PortFuture<'_, Vec<JobRunView>> {
+        Box::pin(async move {
+            // Bounded: 20 per job plus the newest of each outcome, whatever the table holds.
+            self.many(sqlx::query_scalar(
+                "SELECT to_jsonb(v) FROM (
+                   SELECT job,step,outcome,result_code,started_at,finished_at FROM (
+                     SELECT r.*,
+                       row_number() OVER (PARTITION BY job ORDER BY finished_at DESC,started_at DESC,step DESC) AS newest,
+                       row_number() OVER (PARTITION BY job,outcome ORDER BY finished_at DESC,started_at DESC,step DESC) AS of_outcome
+                     FROM ops_read.job_runs r) ranked
+                   WHERE newest<=20 OR of_outcome=1) v",
             ))
             .await
         })

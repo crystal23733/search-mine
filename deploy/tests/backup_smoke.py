@@ -48,6 +48,29 @@ class BackupSmoke(Smoke):
         args += ['--entrypoint', 'python3', '-i', self.image, '-']
         return self.run(args, data=script.encode(), okay=okay, timeout=120)
 
+    def record_job(self, step, code, okay=True):
+        values = {'LIAR_JOB': 'backup', 'LIAR_JOB_STEP': step, 'LIAR_JOB_OUTCOME': 'succeeded' if code == 'complete' else 'failed',
+                  'LIAR_JOB_CODE': code, 'LIAR_JOB_STARTED': '1800000000', 'LIAR_JOB_FINISHED': '1800000002'}
+        args = [item for name, value in values.items() for item in ('-e', f'{name}={value}')]
+        return self.compose_run('run', '--rm', '--no-deps', *args, 'job-record', okay=okay, timeout=120)
+
+    def job_records(self):
+        self.stage('Recording job results through the serving role only')
+        self.compose_run('run', '--rm', '--no-deps', 'grant', timeout=120)
+        config = json.loads(self.compose_run('--profile', 'job-record', 'config', '--format', 'json').stdout)['services']['job-record']
+        require({s['source'] for s in config['secrets']} == {'db_serving_password'} and set(config['networks']) == {'db'}, 'Job record exceeds its boundary')
+        self.record_job('backup', 'complete')
+        self.record_job('backup_prune', 'timeout')
+        # Values are data, never statement text, and the table refuses anything but codes.
+        for step, code in [("x'); DELETE FROM ops_job_runs; --", 'complete'), ('backup', '/backups/secret.age')]:
+            require(self.record_job(step, code, okay=False).returncode != 0, 'A malformed job record was stored')
+        rows = self.fixture_sql("SELECT string_agg(concat_ws(',',job,step,outcome,result_code,extract(epoch FROM started_at)::bigint),';' ORDER BY step) FROM ops_job_runs;").stdout.strip()
+        require(rows == b'backup,backup,succeeded,complete,1800000000;backup,backup_prune,failed,timeout,1800000000', 'Job records differ')
+        for query in ["UPDATE ops_job_runs SET outcome='succeeded';", "SELECT result_code FROM ops_job_runs;", "TRUNCATE ops_job_runs;"]:
+            result = self.sql(query, app=True, okay=False)
+            require(result.returncode != 0 and b'permission denied' in result.stderr, 'The serving role can change or read job records')
+        self.results['job_records'] = 2
+
     def exercise(self):
         self.stage('Building backup image and current migration binary')
         for dockerfile, target, image in [('deploy/backup.Dockerfile', 'backup', self.image),
@@ -77,6 +100,7 @@ class BackupSmoke(Smoke):
         self.compose_run('up', '-d', '--wait', '--wait-timeout', '120', 'postgres')
         self.compose_run('run', '--rm', 'migrate', timeout=120)
         require(self.fixture_sql("SELECT count(*) FROM service_recovery_control WHERE state='active';").stdout.strip()==b'1','Factory-empty source must be active')
+        self.job_records()
         self.fixture_sql("""
 INSERT INTO auth_accounts VALUES('11111111-1111-4111-8111-111111111111','Backup fixture','2026-10-01T00:00:00Z','2026-10-02T00:00:00Z');
 INSERT INTO auth_identities(id,account_id,provider,issuer,subject_digest,digest_key_version,linked_at)

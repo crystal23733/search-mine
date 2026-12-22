@@ -4,11 +4,11 @@ use liar_core::game::{
     AnalysisResult, Rejection, Seat,
     multiplayer::{MAX_RACE_PLAYERS, MIN_RACE_PLAYERS},
 };
-use liar_ops_protocol::live::{LIVE_PAGE_SIZE, LiveMatch, LiveMatchKind, LiveMatches};
+use liar_ops_protocol::live::{LIVE_PAGE_SIZE, LiveMatch, LiveMatchKind, LiveMatches, LiveSeat};
 use liar_protocol::online::{OnlineError, OnlineEvent, OnlineInput};
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, PoisonError, Weak},
     time::Duration,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
@@ -61,6 +61,9 @@ pub(super) struct HandleInner {
     clock: Arc<dyn MatchClock>,
     outgoing: usize,
     started_ms: u64,
+    safe_cells: u16,
+    /// Written by the actor when it changes, read by operators without its mailbox.
+    seats: Mutex<[LiveSeat; 2]>,
 }
 #[derive(Clone)]
 pub struct MatchHandle(pub(super) Arc<HandleInner>);
@@ -353,6 +356,8 @@ impl MatchRegistry {
             clock: self.clock.clone(),
             outgoing: self.limits.outgoing,
             started_ms: self.clock.now_ms(),
+            safe_cells: state.safe_cells(),
+            seats: Mutex::new(state.live_seats()),
         }));
         inner.unresolved.insert(id);
         inner.matches.insert(id, handle.clone());
@@ -466,45 +471,46 @@ impl MatchRegistry {
             preparing: count(preparing),
         })
     }
-    /// One page in match ID order. Copies IDs under the lock and formats after it.
+    /// One page in match ID order. Only references are copied under the registry lock; each
+    /// match's own summary is read after it is released, never through the actor's mailbox.
     pub fn live_matches(&self, after: Option<Uuid>) -> Result<LiveMatches, OnlineError> {
         let now = self.clock.now_ms();
-        let mut found: Vec<(Uuid, LiveMatchKind, u64, Vec<Option<Uuid>>)> = {
+        let mut found: Vec<(Uuid, Running)> = {
             let inner = self.inner.lock().map_err(|_| OnlineError::Unavailable)?;
-            let duels = inner.matches.iter().map(|(id, handle)| {
-                let players = handle.0.players;
-                let kind = if players.iter().any(Option::is_none) {
-                    LiveMatchKind::Bot
-                } else {
-                    LiveMatchKind::Duel
-                };
-                (*id, kind, handle.0.started_ms, players.to_vec())
-            });
-            let races = inner.rounds.iter().map(|(id, round)| {
-                let (seats, started) = round.live();
-                let seats = seats.into_iter().map(Some).collect();
-                (*id, LiveMatchKind::Race, started, seats)
-            });
+            let duels = inner
+                .matches
+                .iter()
+                .map(|(id, handle)| (*id, Running::Duel(handle.0.clone())));
+            let races = inner
+                .rounds
+                .iter()
+                .map(|(id, round)| (*id, Running::Race(round.clone())));
             duels
                 .chain(races)
-                .filter(|(id, ..)| after.is_none_or(|after| *id > after))
+                .filter(|(id, _)| after.is_none_or(|after| *id > after))
                 .collect()
         };
-        found.sort_unstable_by_key(|(id, ..)| *id);
+        found.sort_unstable_by_key(|(id, _)| *id);
         let more = found.len() > LIVE_PAGE_SIZE;
         found.truncate(LIVE_PAGE_SIZE);
         let next = more.then(|| found[LIVE_PAGE_SIZE - 1].0.to_string());
         let matches = found
             .into_iter()
-            .map(|(id, kind, started, accounts)| LiveMatch {
-                match_id: id.to_string(),
-                kind,
-                elapsed_seconds: u32::try_from(now.saturating_sub(started) / 1000)
-                    .unwrap_or(u32::MAX),
-                accounts: accounts
-                    .into_iter()
-                    .map(|account| account.map(|account| account.to_string()))
-                    .collect(),
+            .map(|(id, running)| {
+                let live = running.live();
+                LiveMatch {
+                    match_id: id.to_string(),
+                    kind: live.kind,
+                    elapsed_seconds: u32::try_from(now.saturating_sub(live.started_ms) / 1000)
+                        .unwrap_or(u32::MAX),
+                    accounts: live
+                        .accounts
+                        .into_iter()
+                        .map(|account| account.map(|account| account.to_string()))
+                        .collect(),
+                    safe_cells: Some(live.safe_cells),
+                    seats: live.seats,
+                }
             })
             .collect();
         Ok(LiveMatches { matches, next })
@@ -513,7 +519,49 @@ impl MatchRegistry {
 fn count(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
+enum Running {
+    Duel(Arc<HandleInner>),
+    Race(RoundHandle),
+}
+/// What operators are told about one running match.
+pub(super) struct RunningMatch {
+    pub kind: LiveMatchKind,
+    pub started_ms: u64,
+    pub accounts: Vec<Option<Uuid>>,
+    pub safe_cells: u16,
+    pub seats: Vec<LiveSeat>,
+}
+impl Running {
+    fn live(&self) -> RunningMatch {
+        match self {
+            Self::Duel(handle) => handle.live(),
+            Self::Race(round) => round.live(),
+        }
+    }
+}
 impl HandleInner {
+    fn live(&self) -> RunningMatch {
+        RunningMatch {
+            kind: if self.players.iter().any(Option::is_none) {
+                LiveMatchKind::Bot
+            } else {
+                LiveMatchKind::Duel
+            },
+            started_ms: self.started_ms,
+            accounts: self.players.to_vec(),
+            safe_cells: self.safe_cells,
+            // The summary is plain data, so a writer that panicked cannot leave it half-made.
+            seats: self
+                .seats
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .to_vec(),
+        }
+    }
+    /// Called by the actor only when the summary changed.
+    pub(super) fn share(&self, seats: [LiveSeat; 2]) {
+        *self.seats.lock().unwrap_or_else(PoisonError::into_inner) = seats;
+    }
     pub(super) fn tx_closed(&self) -> bool {
         self.tx.is_closed()
     }

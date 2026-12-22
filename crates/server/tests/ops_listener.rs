@@ -6,7 +6,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use liar_ops_protocol::{
     live::{
         Admission, LiveMatch, LiveMatchKind, LiveMatches, LiveRoom, LiveRoomPhase, LiveRooms,
-        LiveSnapshot,
+        LiveSeat, LiveSnapshot, SeatConnection,
     },
     signing::{OpsKeys, Request as Signed},
 };
@@ -93,6 +93,17 @@ impl LiveSource for Source {
                 kind: LiveMatchKind::Bot,
                 elapsed_seconds: 5,
                 accounts: vec![Some(ROOM.into()), None],
+                safe_cells: Some(381),
+                seats: vec![
+                    LiveSeat {
+                        opened_safe: 12,
+                        connection: SeatConnection::Reconnecting,
+                    },
+                    LiveSeat {
+                        opened_safe: 30,
+                        connection: SeatConnection::Connected,
+                    },
+                ],
             }],
             next: None,
         })
@@ -218,6 +229,12 @@ async fn pages_take_only_a_canonical_room_or_match_id_as_cursor() {
         call(&source, get(&format!("/ops/v1/matches/live?cursor={ROOM}"))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(matches["matches"][0]["accounts"], json!([ROOM, null]));
+    assert_eq!(matches["matches"][0]["safe_cells"], json!(381));
+    assert_eq!(
+        matches["matches"][0]["seats"],
+        json!([{"opened_safe": 12, "connection": "reconnecting"},
+               {"opened_safe": 30, "connection": "connected"}])
+    );
     assert_eq!(
         *source.cursors.lock().unwrap(),
         [None, Some(Uuid::parse_str(ROOM).unwrap())]

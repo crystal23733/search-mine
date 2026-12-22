@@ -2,10 +2,12 @@ import type {
   LiveMatchView,
   LiveParticipant,
   LiveRoom,
+  SeatConnection,
 } from "@liar/admin-protocol";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { playerPath } from "../routes";
-import { clock, short } from "../services/format";
+import { clock, count, NO_VALUE, short } from "../services/format";
+import type { MessageKey } from "../services/i18n";
 import { AppLink } from "../ui/atoms/AppLink";
 import { Button } from "../ui/atoms/Button";
 import { lastSix, MatchId } from "../ui/atoms/MatchId";
@@ -15,8 +17,8 @@ import { TableScroll } from "../ui/molecules/TableScroll";
 import { PageLayout } from "../ui/templates/PageLayout";
 import { useRefresh, useResource } from "../ui/useResource";
 
-/** A seat: a link to the account when this role may read players. */
-function Seat({ seat }: { seat: LiveParticipant }) {
+/** A seat's name: a link to the account when this role may read players. */
+function SeatName({ seat }: { seat: LiveParticipant }) {
   const { t } = useAdmin();
   const { permissions } = useSession();
   if (!seat.account_id)
@@ -28,6 +30,43 @@ function Seat({ seat }: { seat: LiveParticipant }) {
     </AppLink>
   ) : (
     <span class="chip">{name}</span>
+  );
+}
+
+/** A seat that is away is named; one that is connected needs no word. */
+const AWAY: Record<SeatConnection, { label: MessageKey; tone: string } | null> =
+  {
+    connected: null,
+    reconnecting: { label: "seat.reconnecting", tone: "seat__state--warning" },
+    left: { label: "seat.left", tone: "seat__state--muted" },
+  };
+
+/** A seat with what its opponents already see: safe cells opened and whether it is away. */
+function Seat({
+  seat,
+  safeCells,
+}: {
+  seat: LiveParticipant;
+  safeCells: number | null;
+}) {
+  const { t, locale } = useAdmin();
+  const away = seat.connection && AWAY[seat.connection];
+  return (
+    <li class="seat">
+      <SeatName seat={seat} />
+      <span class="seat__progress">
+        <span class="visually-hidden"> · {t("seat.opened")} </span>
+        {seat.opened_safe === null || safeCells === null
+          ? NO_VALUE
+          : `${count(seat.opened_safe, locale)} / ${count(safeCells, locale)}`}
+      </span>
+      {away && (
+        <>
+          <span class="visually-hidden"> · </span>
+          <span class={`seat__state ${away.tone}`}>{t(away.label)}</span>
+        </>
+      )}
+    </li>
   );
 }
 
@@ -128,9 +167,11 @@ function Matches() {
                         })}
                       >
                         {match.participants.map((seat, index) => (
-                          <li key={index}>
-                            <Seat seat={seat} />
-                          </li>
+                          <Seat
+                            key={index}
+                            seat={seat}
+                            safeCells={match.safe_cells}
+                          />
                         ))}
                       </ul>
                     </td>

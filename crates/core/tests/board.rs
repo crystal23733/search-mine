@@ -156,3 +156,16 @@ fn public_observation_and_reveal_reject_malformed_input_without_mutation() {
             .is_empty()
     );
 }
+
+#[test]
+fn safe_total_follows_from_the_public_spec_alone() {
+    let spec = BoardSpec {
+        width: 3,
+        height: 3,
+        mines: 2,
+        opening: CellId(0),
+    };
+    assert_eq!(spec.safe_total(), 7);
+    let board = Board::from_mines(spec, &[CellId(2), CellId(4)]).unwrap();
+    assert_eq!(board.safe_total(), spec.safe_total());
+}

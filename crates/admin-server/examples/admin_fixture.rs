@@ -21,7 +21,7 @@ use liar_admin_server::{
     infra::{GoogleEndpoints, GoogleOidc, PgReadModel, PgStore, WebauthnPasskeys},
     ports::{Clock, LiveFeed, OperatorStore, PortFuture},
 };
-use liar_ops_protocol::live::{LiveMatch, LiveMatches};
+use liar_ops_protocol::live::{LiveMatch, LiveMatches, LiveSeat, SeatConnection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -107,6 +107,17 @@ impl LiveFeed for FixtureLive {
                 kind: LiveMatchKind::Race,
                 elapsed_seconds: 192,
                 accounts: vec![Some(self.player.to_string()), None],
+                safe_cells: Some(381),
+                seats: vec![
+                    LiveSeat {
+                        opened_safe: 186,
+                        connection: SeatConnection::Connected,
+                    },
+                    LiveSeat {
+                        opened_safe: 143,
+                        connection: SeatConnection::Reconnecting,
+                    },
+                ],
             }],
             next: None,
         })

@@ -4,6 +4,7 @@ use super::{
 };
 use crate::auth::AuthClock;
 use liar_core::game::Seat;
+use liar_ops_protocol::live::LiveSeat;
 use liar_protocol::{
     game::{AckStatus, PROTOCOL_VERSION, PublicAction},
     online::{OnlineError, OnlineEvent, OnlinePayload, RecordingStatus},
@@ -46,6 +47,8 @@ struct Actor {
     stored: Option<oneshot::Receiver<Result<SaveResult, OnlineError>>>,
     bot: Option<super::bot::BotDriver>,
     initial: Option<InitialAdmission>,
+    /// The summary last written to the handle for operators.
+    shared: [LiveSeat; 2],
 }
 pub(super) fn spawn(
     state: MatchState,
@@ -75,6 +78,7 @@ pub(super) fn spawn(
         deadline: state.start_deadline(),
         admission,
     });
+    let shared = state.live_seats();
     let mut actor = Actor {
         state,
         handle,
@@ -93,6 +97,7 @@ pub(super) fn spawn(
         stored: None,
         bot,
         initial,
+        shared,
     };
     tokio::spawn(async move {
         let _permit = permit;
@@ -101,6 +106,7 @@ pub(super) fn spawn(
             actor.process(ingress);
             actor.poll_bot(at);
             actor.publish(at);
+            actor.share();
             actor.schedule(at);
             if actor
                 .finished_at
@@ -468,6 +474,17 @@ impl Actor {
             self.emit(seat, payload, at);
         }
     }
+    /// After judging, storing and sending: a changed summary goes to the handle, nothing waits.
+    fn share(&mut self) {
+        let seats = self.state.live_seats();
+        if seats == self.shared {
+            return;
+        }
+        self.shared = seats;
+        if let Some(handle) = self.handle.upgrade() {
+            handle.share(seats);
+        }
+    }
     fn schedule(&mut self, at: u64) {
         if self.recording.is_some() {
             return;
@@ -549,8 +566,10 @@ mod tests {
         )
         .unwrap();
         state.advance(243000);
+        let shared = state.live_seats();
         let mut actor = Actor {
             state,
+            shared,
             handle: Weak::new(),
             owner: Weak::new(),
             authorities: AuthorityRegistry::new(2).unwrap(),

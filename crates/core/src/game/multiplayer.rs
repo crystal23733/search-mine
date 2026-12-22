@@ -166,6 +166,19 @@ impl RaceEngine {
         })
     }
 
+    /// Every seat as the other seats are shown it, in seat order: no board, gauge or lie.
+    pub fn public_progress(&self) -> Vec<RaceOpponent> {
+        let round = &self.0;
+        let at = round.projected_at();
+        (0..round.players.len())
+            .map(|seat| RaceOpponent {
+                seat,
+                progress: round.opponent_view(seat, at),
+                forfeited: round.players[seat].forfeited,
+            })
+            .collect()
+    }
+
     pub fn result(&self) -> Option<&RaceResult> {
         self.0.race_result.as_ref()
     }

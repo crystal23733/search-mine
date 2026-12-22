@@ -36,6 +36,10 @@ impl BoardSpec {
     pub fn area(self) -> usize {
         usize::from(self.width) * usize::from(self.height)
     }
+    /// Safe cells on any board of this spec; public, since the rules are.
+    pub fn safe_total(self) -> usize {
+        self.area().saturating_sub(usize::from(self.mines))
+    }
     pub fn contains(self, cell: CellId) -> bool {
         usize::from(cell.0) < self.area()
     }
@@ -117,7 +121,7 @@ impl Board {
         self.cells.get(usize::from(cell.0)).copied()
     }
     pub fn safe_total(&self) -> usize {
-        self.spec.area() - usize::from(self.spec.mines)
+        self.spec.safe_total()
     }
 
     pub fn reveal(

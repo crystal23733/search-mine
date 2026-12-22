@@ -1,7 +1,7 @@
 //! What operators may read about players and matches. A board, seed, gauge, invitation code,
 //! provider identity, session or address has no field here, so no screen can show one.
 pub use liar_ops_protocol::live::{
-    Admission, LiveMatchKind, LiveRoom, LiveRoomPhase, LiveRooms, LiveSnapshot,
+    Admission, LiveMatchKind, LiveRoom, LiveRoomPhase, LiveRooms, LiveSnapshot, SeatConnection,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -212,10 +212,13 @@ pub struct LiveStatus {
 }
 
 /// A seat: a bot has neither an account nor a name; a deleted account has no name.
+/// Progress is what the seat's opponents already see; null when the game server sent none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct LiveParticipant {
     pub account_id: Option<Uuid>,
     pub nickname: Option<String>,
+    pub opened_safe: Option<u16>,
+    pub connection: Option<SeatConnection>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -223,6 +226,8 @@ pub struct LiveMatchView {
     pub match_id: Uuid,
     pub kind: LiveMatchKind,
     pub elapsed_seconds: u32,
+    /// Safe cells on each board, from the public rules.
+    pub safe_cells: Option<u16>,
     pub participants: Vec<LiveParticipant>,
 }
 

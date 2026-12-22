@@ -645,6 +645,8 @@ h1:focus {
   padding: 24px 18px;
 }
 .table-scroll {
+  /* Hidden labels in a scrolled-off cell stay inside this box, not past the page edge. */
+  position: relative;
   overflow-x: auto;
 }
 .table-scroll:focus-visible {
@@ -880,6 +882,30 @@ th .badge {
 }
 .chip--bot {
   color: var(--color-muted);
+}
+.seat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.seat__progress {
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.seat__state {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+}
+.seat__state--warning {
+  color: var(--color-link);
+  background: var(--color-accent-surface);
+}
+.seat__state--muted {
+  color: var(--color-muted);
+  border: 1px dashed var(--color-border);
 }
 a.chip,
 .page-body td a,

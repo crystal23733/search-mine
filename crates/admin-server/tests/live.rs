@@ -132,8 +132,16 @@ async fn answer(State(stub): State<Arc<Stub>>, request: Request) -> Response {
             if mode == Mode::ForeignIds {
                 duel[0] = Some("../../accounts".into());
             }
+            let seats: Vec<_> = (0..duel.len())
+                .map(|seat| {
+                    let connection = ["connected", "reconnecting", "left"][seat % 3];
+                    json!({"opened_safe": seat * 10, "connection": connection})
+                })
+                .collect();
+            // The race comes as a game server from before #278 sends it.
             json!({"matches": [
-                {"match_id": MATCH, "kind": "bot", "elapsed_seconds": 75, "accounts": duel},
+                {"match_id": MATCH, "kind": "bot", "elapsed_seconds": 75, "accounts": duel,
+                 "safe_cells": 381, "seats": seats},
                 {"match_id": RACE, "kind": "race", "elapsed_seconds": 9, "accounts": race},
             ], "next": null})
         }
@@ -278,14 +286,14 @@ async fn live_lists_name_their_players_and_close_during_a_recovery() {
     assert_eq!(
         matches,
         json!({"matches": [
-            {"match_id": MATCH, "kind": "bot", "elapsed_seconds": 75, "participants": [
-                {"account_id": named, "nickname": "Alice"},
-                {"account_id": null, "nickname": null},
-                {"account_id": unnamed, "nickname": null},
-                {"account_id": deleted, "nickname": null},
+            {"match_id": MATCH, "kind": "bot", "elapsed_seconds": 75, "safe_cells": 381, "participants": [
+                {"account_id": named, "nickname": "Alice", "opened_safe": 0, "connection": "connected"},
+                {"account_id": null, "nickname": null, "opened_safe": 10, "connection": "reconnecting"},
+                {"account_id": unnamed, "nickname": null, "opened_safe": 20, "connection": "left"},
+                {"account_id": deleted, "nickname": null, "opened_safe": 30, "connection": "connected"},
             ]},
-            {"match_id": RACE, "kind": "race", "elapsed_seconds": 9, "participants": [
-                {"account_id": named, "nickname": "Alice"},
+            {"match_id": RACE, "kind": "race", "elapsed_seconds": 9, "safe_cells": null, "participants": [
+                {"account_id": named, "nickname": "Alice", "opened_safe": null, "connection": null},
             ]},
         ], "next": null})
     );

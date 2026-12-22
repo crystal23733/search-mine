@@ -2,6 +2,7 @@
 use liar_core::game::{
     Action, ActionStatus, AnalysisJob, AnalysisResult, Command, Rejection, RuleEngine, Seat,
 };
+use liar_ops_protocol::live::{LiveSeat, SeatConnection};
 use liar_protocol::{
     game::{
         AckStatus, CellState, GameView, Outcome, PublicEndReason, PublicError, from_projection,
@@ -279,6 +280,25 @@ impl MatchState {
     }
     pub fn commit_proof(&mut self, proof: AnalysisResult) -> bool {
         self.engine.commit_proof(proof).is_ok()
+    }
+    /// Each seat as its opponent was last shown it: opened safe cells and whether it is away.
+    pub fn live_seats(&self) -> [LiveSeat; 2] {
+        [Seat::One, Seat::Two].map(|seat| {
+            let seen = &self.visible[seat.other().index()];
+            LiveSeat {
+                opened_safe: seen.view.opponent.opened_safe,
+                connection: if seen.opponent_reconnect_until.is_some() {
+                    SeatConnection::Reconnecting
+                } else {
+                    SeatConnection::Connected
+                },
+            }
+        })
+    }
+    /// Safe cells on each board, from the rules both players are shown.
+    pub fn safe_cells(&self) -> u16 {
+        let spec = self.visible[0].view.rules.rules.board_spec();
+        u16::try_from(spec.safe_total()).unwrap_or(u16::MAX)
     }
     pub fn take_changes(&mut self) -> Vec<(Seat, GameView)> {
         let changed = std::mem::take(&mut self.changed);

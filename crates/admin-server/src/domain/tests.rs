@@ -449,6 +449,8 @@ fn live_pages_accept_canonical_ids_and_check_what_the_game_server_sent() {
         kind: LiveMatchKind::Duel,
         elapsed_seconds: 3,
         accounts,
+        safe_cells: None,
+        seats: vec![],
     };
     let page = LiveMatches {
         matches: vec![
@@ -466,13 +468,17 @@ fn live_pages_accept_canonical_ids_and_check_what_the_game_server_sent() {
         .map(|seat| (seat.account_id, seat.nickname.as_deref()))
         .collect();
     assert_eq!(names, [(Some(b), None), (Some(a), Some("Alice"))]);
+    // A game server from before #278 sends no progress: the seats say so instead of zero.
     assert_eq!(
         view.matches[1].participants[1],
         liar_admin_protocol::LiveParticipant {
             account_id: None,
-            nickname: None
+            nickname: None,
+            opened_safe: None,
+            connection: None,
         }
     );
+    assert_eq!(view.matches[1].safe_cells, None);
 
     let bad = [
         LiveMatches {
@@ -507,6 +513,71 @@ fn live_pages_accept_canonical_ids_and_check_what_the_game_server_sent() {
             matches: vec![],
             next: Some("NEXT".into()),
         },
+    ] {
+        assert_eq!(
+            name_seats(page, &HashMap::new()).err(),
+            Some(AdminError::LiveUnavailable)
+        );
+    }
+}
+
+#[test]
+fn live_progress_is_passed_on_by_seat_only_when_it_is_consistent() {
+    use liar_ops_protocol::live::{
+        LiveMatch, LiveMatchKind, LiveMatches, LiveSeat,
+        SeatConnection::{Connected, Left, Reconnecting},
+    };
+    use std::collections::HashMap;
+    let id = Uuid::from_u128(0x1234_5678_9abc_4def_8123_4567_89ab_cdef);
+    let a = Uuid::from_u128(1);
+    let seat = |opened_safe, connection| LiveSeat {
+        opened_safe,
+        connection,
+    };
+    let game = |safe_cells, seats| LiveMatches {
+        matches: vec![LiveMatch {
+            match_id: id.to_string(),
+            kind: LiveMatchKind::Race,
+            elapsed_seconds: 3,
+            accounts: vec![Some(a.to_string()), None, None],
+            safe_cells,
+            seats,
+        }],
+        next: None,
+    };
+    let view = name_seats(
+        game(
+            Some(381),
+            vec![seat(381, Connected), seat(0, Reconnecting), seat(17, Left)],
+        ),
+        &HashMap::new(),
+    )
+    .unwrap();
+    let found = &view.matches[0];
+    assert_eq!(found.safe_cells, Some(381));
+    let progress: Vec<_> = found
+        .participants
+        .iter()
+        .map(|seat| (seat.opened_safe, seat.connection))
+        .collect();
+    assert_eq!(
+        progress,
+        [
+            (Some(381), Some(Connected)),
+            (Some(0), Some(Reconnecting)),
+            (Some(17), Some(Left)),
+        ]
+    );
+    // Anything that cannot describe these seats makes the whole page unavailable.
+    for page in [
+        game(Some(381), vec![seat(1, Connected); 2]),
+        game(Some(381), vec![seat(1, Connected); 4]),
+        game(None, vec![seat(1, Connected); 3]),
+        game(
+            Some(381),
+            vec![seat(1, Connected), seat(382, Connected), seat(1, Left)],
+        ),
+        game(Some(0), vec![]),
     ] {
         assert_eq!(
             name_seats(page, &HashMap::new()).err(),

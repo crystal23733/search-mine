@@ -111,8 +111,13 @@ export type LiveRooms = { rooms: Array<LiveRoom>,
  */
 next: string | null, };
 export type LiveMatchKind = "duel" | "bot" | "race";
-export type LiveParticipant = { account_id: string | null, nickname: string | null, };
-export type LiveMatchView = { match_id: string, kind: LiveMatchKind, elapsed_seconds: number, participants: Array<LiveParticipant>, };
+export type SeatConnection = "connected" | "reconnecting" | "left";
+export type LiveParticipant = { account_id: string | null, nickname: string | null, opened_safe: number | null, connection: SeatConnection | null, };
+export type LiveMatchView = { match_id: string, kind: LiveMatchKind, elapsed_seconds: number,
+/**
+ * Safe cells on each board, from the public rules.
+ */
+safe_cells: number | null, participants: Array<LiveParticipant>, };
 export type LiveMatchesView = { matches: Array<LiveMatchView>, next: string | null, };
 export type JobName = "backup" | "ledger" | "retention" | "metrics";
 export type RunOutcome = "succeeded" | "failed";

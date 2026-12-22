@@ -370,6 +370,27 @@ Google callback origin(운영 ts.net 도메인)이 Google에 등록되지 않는
 
 모든 명령은 사유 코드가 필수다. 자유 텍스트 메모는 운영 감사에만 남기고(최대 200자, 이용자에게 비공개), 이용자에게는 사유 코드의 8언어 번역만 보인다.
 
+**명령 경로 계약 ([#285](https://github.com/crystal23733/search-mine/issues/285), P3-1).** 제재·기록 관리 명령 여섯 개를 먼저 연다. 신고·방·매치·공지·점검·스위치 명령은 P4·P5에서 같은 경로에 더한다.
+
+- **켜기**: `LIAR_OPS_COMMANDS=enabled`일 때만 `POST /ops/v1/commands`와 `GET /ops/v1/commands/{command_key}`가 있다. 그 밖에는 두 경로 모두 404다. 운영 compose 기본값은 꺼짐이고, 8언어 정책 문서에 제재 처리를 반영한 뒤(#288) 켠다.
+- **본문**: `{command_key, actor: {operator_id, role}, command}`. 서명·시각·크기·동시 처리 상한은 조회와 같다. `command`는 `kind`로 구분한다.
+
+| `kind` | 필드 | 최소 역할 |
+|---|---|---|
+| `account_reset_nickname` | `account_id`, `reason` | moderator |
+| `account_suspend` | `account_id`, `duration`, `reason` | moderator, `permanent`는 owner |
+| `account_exclude_ranking` | `account_id`, `duration`, `reason` | moderator, `permanent`는 owner |
+| `sanction_lift` | `sanction_id`, `reason` | moderator. 영구 제재는 대상 행을 읽은 뒤 owner만 |
+| `daily_invalidate` | `completion_id`, `reason` | moderator |
+| `daily_restore` | `completion_id`, `reason` | moderator |
+
+- **기간과 사유 코드**: `duration`은 `1d`·`3d`·`7d`·`30d`·`permanent`. 조치 사유는 `offensive_nickname`·`offensive_room_name`·`abusive_play`·`cheating_suspected`, 되돌림(해제·복원) 사유는 `issued_in_error`·`appeal_accepted`·`early_release`다. 메모는 게임 서버로 보내지 않는다.
+- **처리 순서**: 한 transaction에서 receipt 조회 → 대상 잠금(`FOR UPDATE`) → 효과 → receipt 기록. 같은 키의 receipt가 있으면 digest(운영자 ID와 `command`의 SHA-256)를 비교해 같으면 저장된 결과를, 다르면 409 `command_key_reused`를 돌려준다. 같은 키가 동시에 오면 늦은 쪽은 receipt 충돌로 되돌린 뒤 저장된 결과를 다시 읽는다.
+- **결과**: `applied`(효과 있음. `result_ref`는 제재 ID 또는 완료 기록 ID), `unchanged`(이미 그 상태: 닉네임 없음, 이미 해제·만료된 제재, 이미 무효·복원된 기록), `not_found`. 셋 다 receipt로 남아 같은 키는 언제나 같은 결과다. 역할이 모자라면 403 `forbidden`이고 receipt를 남기지 않는다.
+- **효과**: 닉네임 초기화는 `auth_accounts.nickname`을 비우고 이력용 `nickname_reset` 행(시작=끝=실행 시각)을 남긴다. 기존 로그인 흐름이 다음 요청부터 온보딩으로 보낸다. 정지와 닉네임 초기화는 처음 적용될 때 커밋 뒤 한 번, 빠른 대전 대기열·1:1 코드 방(시작 예약 포함)·라운드 시작 전 다인 방(대기·준비·카운트다운)에서 계정을 뺀다. 이용자가 직접 취소하거나 방을 나간 것과 같다. 진행 중이거나 결과를 보는 방과 진행 매치는 그대로다. 같은 키를 다시 보내면 receipt만 돌려준다. 진입 거절(`SanctionGate`)과 공개 순위 제외는 #286이다.
+- **보존**: receipt는 7일, 제재는 끝난 시각(만료·해제·초기화) 뒤 1년이다. 정리 작업(`retention`)의 `command_retention` 단계가 다른 보존 단계와 같은 주기·상한으로 지운다. 영구 제재는 해제되기 전까지 남는다. 무효화 행은 원본 완료 기록이 지워질 때 함께 지워진다.
+- **DB 권한**: `liar_app`은 `account_sanctions`에 SELECT·INSERT·DELETE와 해제 열(`lifted_at`, `lifted_by_operator`, `lift_reason_code`) UPDATE, `daily_completion_invalidations`에 SELECT·INSERT·UPDATE·DELETE, `ops_command_receipts`에 SELECT·INSERT·DELETE만 가진다.
+
 ### 제재 명령 시퀀스
 
 ```mermaid
@@ -810,6 +831,8 @@ erDiagram
         timestamptz invalidated_at
         uuid invalidated_by_operator
         timestamptz restored_at
+        uuid restored_by_operator
+        text restore_reason_code
         uuid command_key UK
     }
     service_notices {
@@ -875,7 +898,7 @@ erDiagram
 |---|---|---|---|
 | backup | `backup`, `backup_prune` | 호스트 timer → `deploy/maintenance.py` | 각 단계가 끝날 때마다 |
 | ledger | `ledger_capture`, `ledger_prune` | 호스트 timer → `deploy/maintenance.py` | 각 단계가 끝날 때마다 |
-| retention | `event_retention`, `optional_event_retention`, `metric_retention`, `source_retention` | 게임 서버 안에서 1분마다 | 시작 후 첫 결과, 결과(성공/실패)가 바뀔 때, 같은 결과면 1시간마다 |
+| retention | `event_retention`, `optional_event_retention`, `metric_retention`, `source_retention`, `command_retention` | 게임 서버 안에서 1분마다 | 시작 후 첫 결과, 결과(성공/실패)가 바뀔 때, 같은 결과면 1시간마다 |
 | metrics | `aggregation` | 게임 서버 안에서 1분마다 | 위와 같다 |
 
 - 결과 코드는 짧은 영문 코드(`complete`, `failed`, `unavailable`, `invalid_clock` 등)만 쓴다. 파일 경로·키·용량·건수·개인정보는 남기지 않는다.

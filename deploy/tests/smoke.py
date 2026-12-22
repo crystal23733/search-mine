@@ -102,12 +102,12 @@ class Smoke:
             fields.setdefault(key.lower(), []).append(value.strip())
         return status, fields, payload
 
-    def ops_headers(self, target):
+    def ops_headers(self, target, method="GET", body=b""):
         """Signs a listener request the documented way, independently of the Rust code."""
         entry = json.loads(self.values["ops_keys"])["keys"][0]
         key = base64.urlsafe_b64decode(entry["key"] + "=" * (-len(entry["key"]) % 4))
         issued, request_id = str(int(time.time())), str(uuid.uuid4())
-        message = "\n".join(["liar-ops/1", "GET", target, issued, request_id, str(entry["version"]), hashlib.sha256(b"").hexdigest()])
+        message = "\n".join(["liar-ops/1", method, target, issued, request_id, str(entry["version"]), hashlib.sha256(body).hexdigest()])
         return {"x-ops-key": str(entry["version"]), "x-ops-issued-at": issued, "x-ops-request-id": request_id,
                 "x-ops-signature": hmac.new(key, message.encode(), hashlib.sha256).hexdigest()}
 
@@ -123,6 +123,11 @@ class Smoke:
         require(self.http(compose, service, base + "/ops/v1/live")[0] == 401, "An unsigned read was answered")
         wrong = self.ops_headers("/ops/v1/rooms")
         require(self.http(compose, service, base + "/ops/v1/live", headers=wrong)[0] == 401, "A signature for another path was accepted")
+        # Commands are not served at all while they are turned off.
+        command = json.dumps({"command_key": str(uuid.uuid4()), "actor": {"operator_id": str(uuid.uuid4()), "role": "owner"},
+                              "command": {"kind": "daily_restore", "completion_id": str(uuid.uuid4()), "reason": "issued_in_error"}})
+        status = self.http(compose, service, base + "/ops/v1/commands", "POST", self.ops_headers("/ops/v1/commands", "POST", command.encode()), command)[0]
+        require(status == 404, "A command was served while commands are off")
         return True
 
     def request(self, path, method="GET", headers=None, body=None):
@@ -205,6 +210,7 @@ class Smoke:
         ops = {name for name, service in config["services"].items() if "ops" in service["networks"]}
         require(ops == {"server"} and config["services"]["server"]["networks"]["ops"].get("aliases") == ["ops-listener"], "Only the game server may join the ops network")
         require("outbound" in config["services"]["server"]["networks"], "OAuth needs explicit egress")
+        require(config["services"]["server"]["environment"].get("LIAR_OPS_COMMANDS") == "disabled", "Commands must stay off until the policy describes them")
         require(config["services"]["cloudflared"]["profiles"] == ["tunnel"], "Tunnel must require an explicit profile")
         grace = config["services"]["server"]["stop_grace_period"]
         seconds = sum(float(amount) * {"h": 3600, "m": 60, "s": 1}[unit] for amount, unit in re.findall(r"([0-9.]+)(h|m|s)", grace))

@@ -364,6 +364,22 @@ impl LobbyService {
             Ok(())
         })
     }
+    /// Takes an account out of the queue, its code room and any room whose round has not
+    /// started, as if it had left on its own. Running matches and rounds are not touched.
+    pub fn withdraw_before_play(&self, account: Uuid) {
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
+        let now = self.registry.now_ms();
+        if self.advance(&mut inner, now).is_err() {
+            return;
+        }
+        // Nothing to undo when the account was not waiting anywhere.
+        let _ = inner.policy.cancel(account, now);
+        inner.rooms.withdraw(account, now);
+        Self::release_inactive(&mut inner);
+        self.dispatch(&mut inner);
+    }
     fn change(
         &self,
         authority: &ConnectionAuthority,

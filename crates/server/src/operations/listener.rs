@@ -1,17 +1,22 @@
-//! The private operations listener. It answers signed reads only, within tight limits, so
-//! no number of operator requests can take time from a game.
-use super::live::LiveSource;
+//! The private operations listener. It answers signed requests only, within tight limits, so
+//! no number of operator requests can take time from a game. Commands are served only when
+//! the deployment turns them on.
+use super::{
+    commands::{CommandRefusal, CommandService},
+    live::LiveSource,
+};
 use crate::auth::AuthClock;
 use axum::{
     Json, Router,
-    body::{Body, to_bytes},
-    extract::{Query, Request, State, rejection::QueryRejection},
+    body::{Body, Bytes, to_bytes},
+    extract::{Path, Query, Request, State, rejection::QueryRejection},
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use liar_ops_protocol::{
+    commands::{COMMANDS_PATH, CommandRequest, RECEIPT_ROUTE},
     live::{MATCHES_PATH, ROOMS_PATH, SNAPSHOT_PATH},
     signing::{
         ISSUED_AT_HEADER, KEY_HEADER, OpsKeys, Presented, REQUEST_ID_HEADER, Request as Signed,
@@ -37,8 +42,27 @@ struct Listener {
     slots: Arc<Semaphore>,
 }
 
+/// Reads only, as before commands are turned on.
 pub fn ops_router(
     source: Arc<dyn LiveSource>,
+    keys: Arc<OpsKeys>,
+    clock: Arc<dyn AuthClock>,
+) -> Router {
+    router(source, None, keys, clock)
+}
+
+pub fn ops_router_with_commands(
+    source: Arc<dyn LiveSource>,
+    commands: Arc<CommandService>,
+    keys: Arc<OpsKeys>,
+    clock: Arc<dyn AuthClock>,
+) -> Router {
+    router(source, Some(commands), keys, clock)
+}
+
+fn router(
+    source: Arc<dyn LiveSource>,
+    commands: Option<Arc<CommandService>>,
     keys: Arc<OpsKeys>,
     clock: Arc<dyn AuthClock>,
 ) -> Router {
@@ -48,10 +72,19 @@ pub fn ops_router(
         clock,
         slots: Arc::new(Semaphore::new(MAX_CONCURRENT)),
     };
-    Router::new()
+    let mut router = Router::new()
         .route(SNAPSHOT_PATH, get(snapshot))
         .route(ROOMS_PATH, get(rooms))
-        .route(MATCHES_PATH, get(matches))
+        .route(MATCHES_PATH, get(matches));
+    if let Some(commands) = commands {
+        router = router.merge(
+            Router::new()
+                .route(COMMANDS_PATH, post(command))
+                .route(RECEIPT_ROUTE, get(receipt))
+                .with_state(commands),
+        );
+    }
+    router
         .fallback(|| async { failure(StatusCode::NOT_FOUND, "not_found") })
         .method_not_allowed_fallback(|| async {
             failure(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")
@@ -152,9 +185,46 @@ async fn matches(
     }
 }
 
+async fn command(State(commands): State<Arc<CommandService>>, body: Bytes) -> Response {
+    let Ok(request) = serde_json::from_slice::<CommandRequest>(&body) else {
+        return failure(StatusCode::BAD_REQUEST, "malformed");
+    };
+    match commands.run(request).await {
+        Ok(receipt) => ok(receipt),
+        Err(refusal) => refused(refusal),
+    }
+}
+
+async fn receipt(State(commands): State<Arc<CommandService>>, Path(key): Path<String>) -> Response {
+    let Some(key) = Uuid::parse_str(&key)
+        .ok()
+        .filter(|id| !id.is_nil() && id.to_string() == key)
+    else {
+        return failure(StatusCode::BAD_REQUEST, "malformed");
+    };
+    match commands.receipt(key).await {
+        Ok(Some(receipt)) => ok(receipt),
+        Ok(None) => failure(StatusCode::NOT_FOUND, "not_found"),
+        Err(refusal) => refused(refusal),
+    }
+}
+
+fn refused(refusal: CommandRefusal) -> Response {
+    match refusal {
+        CommandRefusal::Malformed => failure(StatusCode::BAD_REQUEST, "malformed"),
+        CommandRefusal::Forbidden => failure(StatusCode::FORBIDDEN, "forbidden"),
+        CommandRefusal::KeyReused => failure(StatusCode::CONFLICT, "command_key_reused"),
+        CommandRefusal::Unavailable => failure(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+fn ok<T: Serialize>(value: T) -> Response {
+    ([(header::CACHE_CONTROL, "no-store")], Json(value)).into_response()
+}
+
 fn reply<T: Serialize, E>(result: Result<T, E>) -> Response {
     match result {
-        Ok(value) => ([(header::CACHE_CONTROL, "no-store")], Json(value)).into_response(),
+        Ok(value) => ok(value),
         Err(_) => failure(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
 }
@@ -178,6 +248,8 @@ pub struct OpsConfig {
     /// `host:port`; in compose a name that only the ops network resolves.
     pub bind: String,
     pub keys: OpsKeys,
+    /// `LIAR_OPS_COMMANDS=enabled`; off until the policy documents describe sanctions.
+    pub commands: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,7 +259,13 @@ pub struct OpsConfigError;
 pub fn load_ops_config(
     read: impl Fn(&str) -> Option<String>,
 ) -> Result<Option<OpsConfig>, OpsConfigError> {
+    let commands = match read("LIAR_OPS_COMMANDS").as_deref() {
+        None | Some("disabled") => false,
+        Some("enabled") => true,
+        Some(_) => return Err(OpsConfigError),
+    };
     match (read("LIAR_OPS_BIND"), read("LIAR_OPS_KEYS")) {
+        (None, None) if commands => Err(OpsConfigError),
         (None, None) => Ok(None),
         (Some(bind), Some(keys)) => {
             let port = bind
@@ -198,7 +276,11 @@ pub fn load_ops_config(
                 return Err(OpsConfigError);
             }
             let keys = OpsKeys::parse(&keys).map_err(|_| OpsConfigError)?;
-            Ok(Some(OpsConfig { bind, keys }))
+            Ok(Some(OpsConfig {
+                bind,
+                keys,
+                commands,
+            }))
         }
         _ => Err(OpsConfigError),
     }

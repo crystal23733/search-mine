@@ -42,6 +42,14 @@ impl EventRetentionMaintenance {
             reporter: None,
         }
     }
+    /// Operator command receipts and the measures that stopped applying.
+    pub fn commands(store: Arc<dyn EventRetentionStore>) -> Self {
+        Self {
+            store,
+            component: "command_retention",
+            reporter: None,
+        }
+    }
     /// The step name operators see is the component name of the log line.
     pub fn component(&self) -> &'static str {
         self.component

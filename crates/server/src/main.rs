@@ -11,8 +11,8 @@ use liar_server::lobby::*;
 use liar_server::me::*;
 use liar_server::online::*;
 use liar_server::operations::{
-    JobKind, JobReporter, JobRunStore, LiveSource, PgJobRuns, RuntimeLive, load_ops_config,
-    ops_router,
+    CommandService, JobKind, JobReporter, JobRunStore, LiveSource, PgCommandRetention, PgCommands,
+    PgJobRuns, RuntimeLive, load_ops_config, ops_router, ops_router_with_commands,
 };
 use liar_server::results::*;
 use sqlx::postgres::PgPoolOptions;
@@ -84,6 +84,7 @@ async fn serve() -> ServerResult {
     let mut result_owner = None;
     let mut lifecycle = None;
     let mut live: Option<Arc<dyn LiveSource>> = None;
+    let mut commands: Option<Arc<CommandService>> = None;
     let auth = if let Some(config) = config {
         let online = load_online_config(|name| env::var(name).ok())
             .map_err(|_| "Online limits are invalid")?;
@@ -162,6 +163,9 @@ async fn serve() -> ServerResult {
                 maintenance_pool.clone(),
                 auth_clock.clone(),
             ))),
+            EventRetentionMaintenance::commands(Arc::new(PgCommandRetention::new(
+                maintenance_pool.clone(),
+            ))),
         ] {
             let step = maintenance.component();
             tokio::spawn(
@@ -238,6 +242,22 @@ async fn serve() -> ServerResult {
         )
         .map_err(|_| "Lobby initialization failed")?;
         lifecycle = Some((service.clone(), registry.clone()));
+        if ops.as_ref().is_some_and(|ops| ops.commands) {
+            // Its own two connections, so operator commands never wait on or hold game ones.
+            let command_pool = PgPoolOptions::new()
+                .max_connections(2)
+                .acquire_timeout(Duration::from_secs(1))
+                .connect_lazy(
+                    database_url
+                        .as_deref()
+                        .ok_or("Operator commands require a database")?,
+                )
+                .map_err(|_| "Operator command database configuration is invalid")?;
+            commands = Some(Arc::new(CommandService::new(
+                Arc::new(PgCommands::new(command_pool)),
+                service.clone(),
+            )));
+        }
         live = Some(Arc::new(RuntimeLive {
             lobby: service.clone(),
             registry: registry.clone(),
@@ -361,7 +381,18 @@ async fn serve() -> ServerResult {
         let listener = tokio::net::TcpListener::bind(&ops.bind)
             .await
             .map_err(|_| "Operations listener bind failed")?;
-        let router = ops_router(source, Arc::new(ops.keys), Arc::new(SystemAuthClock));
+        let router = match commands {
+            Some(commands) => ops_router_with_commands(
+                source,
+                commands,
+                Arc::new(ops.keys),
+                Arc::new(SystemAuthClock),
+            ),
+            None if ops.commands => {
+                return Err("Operator commands require the online service".into());
+            }
+            None => ops_router(source, Arc::new(ops.keys), Arc::new(SystemAuthClock)),
+        };
         tokio::spawn(async move { axum::serve(listener, router).await });
     }
     let registry = lifecycle.as_ref().map(|(_, registry)| registry.clone());

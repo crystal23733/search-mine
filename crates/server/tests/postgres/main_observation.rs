@@ -138,6 +138,7 @@ fn record(line: &str, elapsed: u64) -> Value {
             | "source_retention"
             | "optional_event_retention"
             | "metric_retention"
+            | "command_retention"
             | "product_metrics"
     ) {
         return output;

@@ -541,6 +541,25 @@ impl RoomPolicy {
         Ok(())
     }
 
+    /// Takes an account out of a room whose round has not started, as if it had left. A room
+    /// that is playing or showing results keeps the account, so a running round is not touched.
+    pub fn withdraw_before_play(&mut self, account: Uuid, now: u64) -> bool {
+        let before_play = self
+            .membership
+            .get(&account)
+            .and_then(|id| self.rooms.get(id))
+            .is_some_and(|room| {
+                matches!(
+                    room.phase,
+                    Phase::Waiting | Phase::Preparing(_) | Phase::Countdown(_)
+                )
+            });
+        if before_play {
+            self.evict(account, now);
+        }
+        before_play
+    }
+
     pub(crate) fn evict(&mut self, caller: Uuid, now: u64) {
         let Some(id) = self.membership.remove(&caller) else {
             return;

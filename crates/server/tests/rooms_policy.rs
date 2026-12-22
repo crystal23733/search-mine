@@ -632,3 +632,72 @@ fn operators_see_every_room_without_its_invite_code_and_page_by_id() {
     assert_eq!(second.next, None);
     assert!(rooms.live_page(Some(id(999))).rooms.is_empty());
 }
+
+#[test]
+fn withdrawal_leaves_a_room_only_before_its_round_starts() {
+    let mut rooms = RoomPolicy::new(8).unwrap();
+    let room = id(10);
+    rooms
+        .create(
+            id(1),
+            nick(1),
+            room,
+            code(0),
+            settings("Withdraw", RoomVisibility::Public, 4),
+            0,
+        )
+        .unwrap();
+    rooms.join_public(id(2), nick(2), room, 0).unwrap();
+    let joined = rooms.join_public(id(3), nick(3), room, 0).unwrap();
+    assert!(!rooms.withdraw_before_play(id(9), 1));
+    assert!(rooms.withdraw_before_play(id(3), 1));
+    assert_eq!(rooms.status(id(3), 1).unwrap(), None);
+    let left = rooms.status(id(1), 1).unwrap().unwrap();
+    assert_ne!(left.revision, joined.revision);
+    assert_eq!(left.members.len(), 2);
+    // A host who is withdrawn hands the room on, as when leaving.
+    let one = rooms.ready(id(1), room, &left.revision, true, 2).unwrap();
+    let two = rooms.ready(id(2), room, &one.revision, true, 2).unwrap();
+    rooms.start(id(1), room, &two.revision, id(20), 2).unwrap();
+    assert_eq!(
+        rooms.status(id(1), 2).unwrap().unwrap().phase,
+        RoomPhase::Preparing
+    );
+    assert!(rooms.withdraw_before_play(id(1), 3));
+    let after = rooms.status(id(2), 3).unwrap().unwrap();
+    assert_eq!(
+        (
+            after.phase,
+            after.members.len(),
+            after.own_seat == after.host_seat
+        ),
+        (RoomPhase::Waiting, 1, true)
+    );
+    // Once a round runs, the room and its seat stay as they are.
+    let other = id(11);
+    rooms
+        .create(
+            id(4),
+            nick(4),
+            other,
+            code(1),
+            settings("Running", RoomVisibility::Public, 4),
+            3,
+        )
+        .unwrap();
+    let joined = rooms.join_public(id(5), nick(5), other, 3).unwrap();
+    let one = rooms
+        .ready(id(4), other, &joined.revision, true, 3)
+        .unwrap();
+    let two = rooms.ready(id(5), other, &one.revision, true, 3).unwrap();
+    let reservation = rooms.start(id(4), other, &two.revision, id(21), 3).unwrap();
+    rooms.admit(reservation.key, 4).unwrap();
+    rooms.begin_round(reservation.key, 4).unwrap();
+    let playing = rooms.status(id(5), 5).unwrap().unwrap();
+    assert!(!rooms.withdraw_before_play(id(5), 5));
+    assert_eq!(rooms.status(id(5), 5).unwrap().unwrap(), playing);
+    rooms.finish(reservation.key, 6).unwrap();
+    let results = rooms.status(id(5), 6).unwrap().unwrap();
+    assert!(!rooms.withdraw_before_play(id(5), 6));
+    assert_eq!(rooms.status(id(5), 6).unwrap().unwrap(), results);
+}

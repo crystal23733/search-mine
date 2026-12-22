@@ -1764,3 +1764,77 @@ async fn operators_read_live_counts_and_matches_from_memory_only() {
         (false, Admission::Draining)
     );
 }
+
+#[tokio::test]
+async fn a_withdrawn_account_leaves_queues_and_rooms_that_have_not_started() {
+    use liar_server::operations::PlayWithdrawal;
+    let gate = Gate::new(false, false);
+    let f = Fixture::new(&gate, 8, 2, 1);
+    let lobby = &f.service;
+    let queued = Uuid::new_v4();
+    lobby.join(queued, Difficulty::Normal).unwrap();
+    let (host, guest) = (Uuid::new_v4(), Uuid::new_v4());
+    let LobbyView::Waiting(LobbyStatus::Room { code, .. }) = lobby.create_room(host).unwrap()
+    else {
+        panic!("room")
+    };
+    lobby.join_room(guest, code).unwrap();
+    let (owner, racer) = (Uuid::new_v4(), Uuid::new_v4());
+    let nickname = Nickname::parse("Player").unwrap();
+    let room = lobby
+        .inner
+        .room_command(
+            &lobby.lease(owner).unwrap(),
+            &nickname,
+            RoomIntent::Create {
+                request_id: Uuid::new_v4().to_string(),
+                options: RoomOptions {
+                    title: "Race".into(),
+                    capacity: 4,
+                    visibility: RoomVisibility::Public,
+                },
+            },
+        )
+        .unwrap()
+        .unwrap();
+    lobby
+        .inner
+        .room_command(
+            &lobby.lease(racer).unwrap(),
+            &nickname,
+            RoomIntent::Join {
+                request_id: Uuid::new_v4().to_string(),
+                entrance: RoomEntrance::Public {
+                    room_id: room.room_id.clone(),
+                },
+            },
+        )
+        .unwrap();
+    for account in [queued, guest, racer, Uuid::new_v4()] {
+        lobby.inner.withdraw(account);
+    }
+    assert_eq!(lobby.status(queued).unwrap(), LobbyView::Idle);
+    assert_eq!(lobby.status(guest).unwrap(), LobbyView::Idle);
+    assert!(matches!(
+        lobby.status(host).unwrap(),
+        LobbyView::Waiting(LobbyStatus::Room {
+            occupied: [true, false],
+            ..
+        })
+    ));
+    let status = |account| {
+        lobby
+            .inner
+            .room_command(
+                &lobby.lease(account).unwrap(),
+                &nickname,
+                RoomIntent::Status,
+            )
+            .unwrap()
+    };
+    assert_eq!(status(racer), None);
+    assert_eq!(status(owner).unwrap().members.len(), 1);
+    // The places they left are open to them again, as after leaving.
+    lobby.join(queued, Difficulty::Normal).unwrap();
+    lobby.join_room(guest, code).unwrap();
+}

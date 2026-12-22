@@ -22,4 +22,9 @@ GRANT UPDATE(computed_at, observed_through, complete, participants, repeat_accou
 ON product_metric_aggregates TO liar_app;
 -- Job results: new rows and expired ones only, so a written result cannot be changed.
 GRANT SELECT(id, finished_at), INSERT, DELETE ON ops_job_runs TO liar_app;
+-- Operator measures: a measure is written once and can only be lifted, never rewritten.
+GRANT SELECT, INSERT, DELETE ON account_sanctions TO liar_app;
+GRANT UPDATE(lifted_at, lifted_by_operator, lift_reason_code) ON account_sanctions TO liar_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON daily_completion_invalidations TO liar_app;
+GRANT SELECT, INSERT, DELETE ON ops_command_receipts TO liar_app;
 COMMIT;

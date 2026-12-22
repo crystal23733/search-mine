@@ -15,10 +15,11 @@ for (const [mode, device] of [
 ] as const) {
   test(`${mode} manual dirty renderer records development-browser timings`, async ({
     browser,
+    baseURL,
   }) => {
     const context = await browser.newContext({
       ...devices[device],
-      baseURL: "http://127.0.0.1:5173",
+      baseURL,
     });
     const page = await context.newPage();
     await page.addInitScript(() =>

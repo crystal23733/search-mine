@@ -1936,3 +1936,18 @@ input[type="checkbox"]:checked::before {
 [data-contrast="high"] .match-summary meter::-webkit-meter-optimum-value {
   background: var(--color-number5);
 }
+.attack-button:disabled {
+  background: var(--color-raised);
+  color: var(--color-muted);
+  border-color: var(--color-border);
+  cursor: not-allowed;
+}
+.attack-button:disabled .art-icon {
+  opacity: 0.65;
+}
+.match-summary progress::-webkit-progress-value {
+  transition: width 160ms ease-out;
+}
+.match-summary meter::-webkit-meter-optimum-value {
+  transition: width 160ms ease-out;
+}

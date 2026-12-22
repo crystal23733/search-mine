@@ -1,6 +1,6 @@
 # 설계 리뷰·승인 체크리스트
 
-#280 FR03/04/05/08/09/11/17/18·NFR02/03/06/08·TS56/TS57/TS58 → [설계24](24-signal-mines-art.md)·[ADR0113](../adr/0113-signal-mines-art.md) → BoardRenderer 공개 셀/DOM·FX/모션 축소/8언어/정적 캐시·표시 실패/PC 모바일 검수. 설계 기록이며 제품 구현·실기기 검수는 후속이다.
+#280 FR03/04/05/08/09/11/17/18·NFR02/03/06/08·TS56/TS57/TS58 → [설계24](24-signal-mines-art.md)·[ADR0113](../adr/0113-signal-mines-art.md) → BoardRenderer 공개 셀/DOM·FX/모션 축소/8언어/정적 캐시·표시 실패/PC 모바일 검수. 설계 기록. #282 제품 구현 → [검증282](../verification/282-signal-mines-art.md), 실기기 검수는 #223·#26·#27과 연계한다.
 
 > 2026-12-21 운영자 콘솔: [설계23](23-operator-console.md)·[ADR0112](../adr/0112-operator-console-scope-and-enforcement.md)·[운영자 콘솔 PRD](../product/22-operator-console-PRD.md). FR19~24·US19~30·TS46~55를 추가한다. 설계 기록이며 구현은 P1~P6 단계 이슈로 검증한다.
 

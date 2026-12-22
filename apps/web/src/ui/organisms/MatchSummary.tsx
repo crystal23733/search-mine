@@ -88,7 +88,8 @@ export function MatchSummary({
           max={rules.gauge_capacity}
         />
         <p>{t("match.mistakes", { count: view.own.stats.mistakes })}</p>
-        <p>
+        <p class="art-heading">
+          <ArtIcon name="icon-reflect" />
           {t("match.accusations", {
             correct: view.own.stats.correct_accusations,
             total: view.own.stats.accusation_attempts,

@@ -196,6 +196,8 @@ mod job_runs;
 mod journal;
 #[path = "postgres/online.rs"]
 mod online;
+#[path = "postgres/ops_commands.rs"]
+mod ops_commands;
 #[path = "postgres/result_owner.rs"]
 mod result_owner;
 #[path = "postgres/results.rs"]

@@ -88,6 +88,12 @@ impl RoomState {
         Ok(())
     }
 
+    pub(super) fn withdraw(&mut self, account: Uuid, now: u64) {
+        if self.policy.withdraw_before_play(account, now) {
+            self.release_inactive();
+        }
+    }
+
     fn current(&self, account: Uuid) -> Option<RoomView> {
         let mut room = self.policy.current(account)?;
         room.start_error = id(&room.room_id)

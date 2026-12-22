@@ -70,3 +70,10 @@ impl LiveSource for RuntimeLive {
 fn count(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
+
+/// Operator measures take a player out of waiting play through the lobby's own leave path.
+impl super::PlayWithdrawal for LobbyService {
+    fn withdraw(&self, account: Uuid) {
+        self.withdraw_before_play(account);
+    }
+}

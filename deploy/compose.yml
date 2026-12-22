@@ -93,6 +93,8 @@ services:
       # The private operations listener answers on the ops network's address only.
       LIAR_OPS_BIND: ops-listener:3100
       LIAR_OPS_KEYS_FILE: /run/secrets/ops_keys
+      # Sanction commands stay off until the policy documents in eight languages describe them (#288).
+      LIAR_OPS_COMMANDS: disabled
     secrets: [database_url, csrf_key, digest_keys, vault_keys, ops_keys]
     networks:
       app: {}

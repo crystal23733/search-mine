@@ -47,6 +47,12 @@
       "title": "M8 · 운영자 콘솔",
       "description": "사설 운영망(Tailscale)·Google OAuth+패스키·3단계 역할의 독립 운영자 웹/API. 조회·제재·신고·공지/점검·기능 스위치·방/매치 운영·감사. 설계 기록 → 인증/감사 기반 → 조회 → 제재 → 공지/점검/스위치 → 신고/방·매치 → 실제 tailnet/장비 검수.",
       "number": 9
+    },
+    {
+      "key": "M9",
+      "title": "M9 · SIGNAL MINES 그래픽 개편",
+      "description": "사용자 제공 이미지/FX·시각 UI·공정성/접근성/오프라인 검사",
+      "number": 10
     }
   ],
   "tasks": [
@@ -1448,6 +1454,16 @@
         "operator-live-listener"
       ],
       "acceptance": "진행 매치 목록에 좌석별 진행률(공개 칸 비율)·연결 상태를 더함, 보드·지뢰·lie·게이지·숫자 없음, 액터 잠금 경합 없이 읽기, 무효 종료(P3) 전에 병합"
+    },
+    {
+      "key": "signal-mines-design",
+      "milestone": "M9",
+      "title": "docs(design): SIGNAL MINES 그래픽 개편 계약과 승인 기록",
+      "requirements": "FR03/04/05/08/09/11/17/18 NFR02/03/06/08",
+      "scenarios": "TS56/57/58",
+      "deps": [],
+      "acceptance": "공개 표현/비밀 경계·에셋/모션/PC/mobile/PWA 계약과 승인 기록 병합",
+      "issue": 280
     }
   ]
 }

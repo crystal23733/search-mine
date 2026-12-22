@@ -696,3 +696,18 @@ TS15/16/18/19/20/21/26/28/31/35/36: 허용context source/locked빌드·secret제
 | FR24 | TS54 | TS54 진행 중 방 | TS54 권한·재입력 |
 
 시험 자료: 가짜 OIDC 발급자 키, 가상 authenticator credential, 역할별 운영자 3명, 일반 계정 6개(신고자·대상·방 참가자), 고정 Clock, 1:1/4인 매치 fixture, 8언어 공지 문구.
+
+## TS56: SIGNAL MINES 공개 보드 표현
+
+- 동일 PublicCell에서 닫힘/열림/깃발/공개 지뢰가 일관된 texture로 표시된다. 공개 숫자, focus, 48px pitch, 줌/팬·키보드/터치 유지. 고대비·에셋 실패 시 접근 가능한 정적 보드 제공. 같은 공개 숫자는 실제 lie 여부와 무관하게 동일 렌더.
+- 테스트 경계: BoardRenderer/Cell/Board·Pixi adapter, PC/mobile 브라우저.
+
+## TS57: 공개 게임 사건 애니메이션
+
+- 초기/중복 snapshot에는 새 사건 효과가 없고, 공개 지뢰 및 자기 공격/지목 확인에 효과가 발생한다. 숫자와 결과는 즉시 표시하며 기절·입력 시각은 공개 상태 기준. 모션 축소·unmount 시 효과 중지. 비밀 공격/lie 위치 신호 없음.
+- 테스트 경계: 공개 상태 전이 및 FX 수명, 로컬/온라인/다인 fixture.
+
+## TS58: 그래픽 통합·오프라인·반응형
+
+- 1:1/다인 HUD·홈·방·튜토리얼·데일리·결과의 이미지와 동적 8언어 UI가 PC/360px에서 읽힌다. 실패/취소·draw의 중립 결과. 동일 버전 필수 아트 precache 및 캐시 오프라인 연습, 게임 광고0, 운영자 bundle 분리.
+- 테스트 경계: asset packaging/Service Worker·Playwright. 전송량/프레임 목표는 관측 결과 기록.

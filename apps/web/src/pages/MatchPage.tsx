@@ -9,6 +9,8 @@ import {
 import { useLocalController } from "./useLocalController";
 import { useUi } from "../ui/context";
 import { Board } from "../ui/organisms/Board";
+import { AttackButton } from "../ui/organisms/AttackButton";
+import { CompactCombatHud } from "../ui/organisms/CompactCombatHud";
 import { MatchSummary } from "../ui/organisms/MatchSummary";
 import { MatchLayout } from "../ui/templates/MatchLayout";
 import { Button } from "../ui/atoms/Button";
@@ -83,6 +85,26 @@ export function MatchPage() {
       )}
       {state.view && (
         <MatchLayout
+          action={
+            <>
+              <CompactCombatHud
+                view={state.view}
+                opponents={[state.view.opponent.opened_safe]}
+              />
+              <AttackButton
+                confirmed={state.confirmedAttack}
+                disabled={
+                  state.status !== "ready" ||
+                  state.view.phase !== "playing" ||
+                  state.view.own.stun_ms > 0 ||
+                  state.view.own.gauge < state.view.rules.rules.gauge_capacity
+                }
+                onAttack={() => {
+                  void controller.submit({ type: "attack" });
+                }}
+              />
+            </>
+          }
           summary={
             <MatchSummary
               view={state.view}
@@ -98,20 +120,6 @@ export function MatchPage() {
               void controller.submit(action);
             }}
           />
-          <Button
-            variant="primary"
-            disabled={
-              state.status !== "ready" ||
-              state.view.phase !== "playing" ||
-              state.view.own.stun_ms > 0 ||
-              state.view.own.gauge < state.view.rules.rules.gauge_capacity
-            }
-            onClick={() => {
-              void controller.submit({ type: "attack" });
-            }}
-          >
-            {t("home.attack")}
-          </Button>
         </MatchLayout>
       )}
     </>

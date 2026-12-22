@@ -10,6 +10,8 @@ import { Button } from "../ui/atoms/Button";
 import { Card } from "../ui/atoms/Card";
 import { NavLink } from "../ui/molecules/NavLink";
 import { Board } from "../ui/organisms/Board";
+import { AttackButton } from "../ui/organisms/AttackButton";
+import { CompactCombatHud } from "../ui/organisms/CompactCombatHud";
 import { MatchSummary } from "../ui/organisms/MatchSummary";
 import { OnlineResult } from "../ui/organisms/OnlineResult";
 import { PersonalResult } from "../ui/organisms/PersonalResult";
@@ -169,6 +171,24 @@ function OnlineSession({
         />
       ) : state.view ? (
         <MatchLayout
+          action={
+            <>
+              <CompactCombatHud
+                view={state.view}
+                opponents={[state.view.opponent.opened_safe]}
+              />
+              <AttackButton
+                confirmed={state.confirmedAttack}
+                disabled={
+                  state.status !== "playing" ||
+                  state.view.phase !== "playing" ||
+                  state.view.own.stun_ms > 0 ||
+                  state.view.own.gauge < state.view.rules.rules.gauge_capacity
+                }
+                onAttack={() => controller.submit({ type: "attack" })}
+              />
+            </>
+          }
           summary={
             <>
               <MatchSummary
@@ -186,18 +206,6 @@ function OnlineSession({
             createRenderer={services.boardRenderer}
             onAction={(action) => controller.submit(action)}
           />
-          <Button
-            variant="primary"
-            disabled={
-              state.status !== "playing" ||
-              state.view.phase !== "playing" ||
-              state.view.own.stun_ms > 0 ||
-              state.view.own.gauge < state.view.rules.rules.gauge_capacity
-            }
-            onClick={() => controller.submit({ type: "attack" })}
-          >
-            {t("home.attack")}
-          </Button>
         </MatchLayout>
       ) : (
         <Panel

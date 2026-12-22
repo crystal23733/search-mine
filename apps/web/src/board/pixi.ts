@@ -1,10 +1,21 @@
-import { Application, Graphics, Text } from "pixi.js";
+import {
+  Application,
+  Assets,
+  Graphics,
+  Sprite,
+  Text,
+  type Texture,
+} from "pixi.js";
 import { COLORS, HIGH_CONTRAST_COLORS } from "@liar/design-tokens";
 import { CELL_PITCH, type BoardRenderer } from "./renderer";
 import { cellText } from "./presentation";
+import { BOARD_TEXTURES } from "./art";
 export async function createPixiBoard(
   host: HTMLElement,
 ): Promise<BoardRenderer> {
+  const [closed, open, flag, mine] = await Promise.all(
+    Object.values(BOARD_TEXTURES).map((url) => Assets.load<Texture>(url)),
+  );
   const app = new Application();
   try {
     await app.init({
@@ -32,7 +43,13 @@ export async function createPixiBoard(
   let width = 0,
     height = 0,
     contrast = "";
-  let pool: Array<{ graphic: Graphics; text: Text; signature: string }> = [];
+  let pool: Array<{
+    graphic: Graphics;
+    tile: Sprite;
+    symbol: Sprite;
+    text: Text;
+    signature: string;
+  }> = [];
   let disposed = false;
   return {
     draw(frame) {
@@ -41,6 +58,8 @@ export async function createPixiBoard(
       if (resized) {
         for (const display of pool) {
           display.graphic.destroy();
+          display.tile.destroy();
+          display.symbol.destroy();
           display.text.destroy();
         }
         width = frame.width;
@@ -48,6 +67,18 @@ export async function createPixiBoard(
         app.renderer.resize(width * CELL_PITCH, height * CELL_PITCH);
         pool = Array.from({ length: width * height }, (_, cell) => {
           const graphic = new Graphics();
+          const tile = new Sprite(closed);
+          const symbol = new Sprite(flag);
+          tile.anchor.set(0.5);
+          symbol.anchor.set(0.5);
+          tile.position.set(
+            ((cell % width) + 0.5) * CELL_PITCH,
+            (Math.floor(cell / width) + 0.5) * CELL_PITCH,
+          );
+          symbol.position.set(
+            ((cell % width) + 0.5) * CELL_PITCH,
+            (Math.floor(cell / width) + 0.5) * CELL_PITCH,
+          );
           const text = new Text({
             text: "",
             style: {
@@ -66,12 +97,13 @@ export async function createPixiBoard(
             ((cell % width) + 0.5) * CELL_PITCH,
             (Math.floor(cell / width) + 0.5) * CELL_PITCH,
           );
-          app.stage.addChild(graphic, text);
-          return { graphic, text, signature: "" };
+          app.stage.addChild(graphic, tile, symbol, text);
+          return { graphic, tile, symbol, text, signature: "" };
         });
       }
       const themeChanged = contrast !== frame.contrast;
-      const colors = frame.contrast === "high" ? HIGH_CONTRAST_COLORS : COLORS;
+      const high = frame.contrast === "high";
+      const colors = high ? HIGH_CONTRAST_COLORS : COLORS;
       let dirty = resized || themeChanged;
       for (const cell of frame.cells) {
         const display = pool[cell.cell];
@@ -80,12 +112,23 @@ export async function createPixiBoard(
         if (signature === display.signature && !themeChanged) continue;
         dirty = true;
         display.signature = signature;
+        display.graphic.visible = high;
+        display.tile.visible = !high;
+        display.symbol.visible =
+          !high && (cell.flagged || cell.state === "mine");
+        display.tile.texture = cell.state === "closed" ? closed : open;
+        display.tile.width = display.tile.height = CELL_PITCH - 4;
+        display.symbol.texture = cell.flagged ? flag : mine;
+        display.symbol.width = display.symbol.height = CELL_PITCH * 0.77;
         display.graphic
           .clear()
           .roundRect(2, 2, CELL_PITCH - 4, CELL_PITCH - 4, 8)
           .fill(cell.state === "closed" ? colors.closed : colors.background)
           .stroke({ width: 1, color: colors.border });
-        display.text.text = cellText(cell);
+        display.text.text =
+          high || (!cell.flagged && cell.state !== "mine")
+            ? cellText(cell)
+            : "";
         display.text.style.fill = cell.flagged
           ? colors.accent
           : cell.state === "mine"

@@ -21,6 +21,7 @@ interface State {
   receivedAt: number;
   rejected: boolean;
   recording: RecordingStatus | null;
+  confirmedAttack?: string;
 }
 
 const initial: State = {
@@ -41,6 +42,7 @@ export class RoundController {
   private serverSequence = 0;
   private clientSequence = 0;
   private epoch = 0;
+  private readonly pendingAttacks = new Set<string>();
 
   constructor(
     private auth: AuthPort,
@@ -84,7 +86,11 @@ export class RoundController {
     this.unsubscribe = this.auth.subscribe(() => {
       if (this.current()) return;
       this.stop();
-      this.update({ ...initial, status: "disconnected" });
+      this.update({
+        ...initial,
+        status: "disconnected",
+        confirmedAttack: undefined,
+      });
     });
     void this.open(this.lifetime.signal).then((opened) => {
       if (!opened) this.tryAgain();
@@ -94,7 +100,8 @@ export class RoundController {
   private tryAgain() {
     if (!this.current() || this.state.status === "finished") return;
     this.epoch = 0;
-    this.update({ status: "reconnecting" });
+    this.pendingAttacks.clear();
+    this.update({ status: "reconnecting", confirmedAttack: undefined });
     this.reconnect.start();
   }
 
@@ -147,7 +154,13 @@ export class RoundController {
       return;
     }
     if (payload.type === "ack") {
-      this.update({ rejected: payload.status === "rejected" });
+      const ownAttack = this.pendingAttacks.delete(payload.command_id);
+      this.update({
+        rejected: payload.status === "rejected",
+        ...(ownAttack && payload.status === "applied" && !payload.duplicate
+          ? { confirmedAttack: payload.command_id }
+          : {}),
+      });
       return;
     }
     if (payload.type === "awaiting") return;
@@ -160,6 +173,7 @@ export class RoundController {
       return;
     if (payload.type === "snapshot") {
       if (payload.own_seat !== this.binding.seat) return;
+      this.pendingAttacks.clear();
       this.epoch = payload.session_epoch;
       this.clientSequence = payload.last_client_seq;
     } else if (payload.type === "delta" && this.epoch === 0) return;
@@ -190,11 +204,17 @@ export class RoundController {
       return;
     const sequence = this.clientSequence + 1;
     if (sequence > 4294967295) return;
+    const commandId = crypto.randomUUID();
+    if (action.type === "attack") {
+      if (this.pendingAttacks.size >= 16)
+        this.pendingAttacks.delete(this.pendingAttacks.values().next().value!);
+      this.pendingAttacks.add(commandId);
+    }
     if (
       this.connection?.send({
         v: ROOM_PROTOCOL_VERSION,
         round_id: this.binding.roundId,
-        command_id: crypto.randomUUID(),
+        command_id: commandId,
         client_seq: sequence,
         session_epoch: this.epoch,
         known_revision: view.revision,
@@ -202,10 +222,14 @@ export class RoundController {
       })
     )
       this.clientSequence = sequence;
-    else this.update({ rejected: true });
+    else {
+      this.pendingAttacks.delete(commandId);
+      this.update({ rejected: true });
+    }
   }
 
   private stop() {
+    this.pendingAttacks.clear();
     this.lifetime?.abort();
     this.lifetime = null;
     this.reconnect.stop();

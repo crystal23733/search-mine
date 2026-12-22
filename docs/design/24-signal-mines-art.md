@@ -46,3 +46,10 @@ Pixi BoardRenderer는 공개 PublicCell 상태→레이어 선택 및 dirty 갱�
 - TS58: 홈/방/대전/결과와 튜토리얼·데일리의 아트 일관성, 8언어·360px/PC·장애/중립 결과, 광고/인증 문서 격리·오프라인 캐시. 전송량 및 Pixi frame 목표는 측정으로 확인.
 
 기존 코드/테스트를 재사용하고 아트/FX에 필요한 회귀 시나리오를 Red→Green으로 실행한다. 화면 스타일 실사용/저사양 모바일 60fps 실제 검수는 별도로 기록한다. Actions 사용 중지에 따라 문서·관련 웹 lint/typecheck/unit/build/E2E를 로컬 실행하고 관련 검증과 미실행을 PR에 작성한다. #280 설계 기록 병합·종료 뒤 제품 구현 이슈를 시작한다.
+
+## #282 구현 계약
+
+- `scripts/prepare-signal-art.py`는 제공 PNG의 실제 알파 경계에서 192px 정규 타일, 144px 보드 상징, 96/128/256px HUD/아바타/마스코트와 160px×6 가로 프레임 시트를 제작한다. 포맷은 WebP, 정적 심볼은 lossless, 일러스트/FX는 손실 압축과 알파 보존. `apps/web/public/art/signal-mines/`의 23개 파일만 제공한다. CPU/메모리 절약을 위해 개별 4종 보드 텍스처를 Pixi에서 공유하고 DOM에서도 동일 이미지 사용.
+- `BoardEffects`는 이전 공개 OwnBoard 비교, 공개 지목 성공 수와 숫자 교정 확인, 16개 효과 상한·480ms 정리·축소 선호 중단. `AttackEffect`는 현재 연결의 자기 명령에 대한 applied/nonduplicate ACK 식별자로 HUD 일회성 재생. 회복/재전송에는 연출을 추가하지 않는다.
+- `MatchLayout`의 경쟁 화면은 단일 공격 버튼을 PC 요약 위, 모바일 보드 위 공개 시간·진행률·게이지와 함께 배치한다. 상세 요약은 접근 가능하게 유지.
+- 기존 고정 정적 경로를 따르는 `art/signal-mines/*.webp`는 SW precache revision 대상이며 nginx GET/HEAD 전용·성공 no-cache·없는 파일 404/no-store. `.dockerignore`에 해당 확장자만 허용한다.

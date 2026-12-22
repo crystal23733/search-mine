@@ -40,6 +40,7 @@ export interface OnlineState {
   reconnectMs: number | null;
   personalResult: PersonalResult | null;
   resultLookup: "idle" | "loading" | "not_found" | "unavailable";
+  confirmedAttack?: string;
 }
 export type OnlineAuth = Pick<
   AuthPort,
@@ -321,6 +322,7 @@ export class OnlineController {
     this.state = {
       ...this.state,
       status: "loading",
+      confirmedAttack: undefined,
       lobby: null,
       view: null,
       opponent: null,
@@ -509,6 +511,12 @@ export class OnlineController {
       this.commands.delete(payload.command_id);
       this.state = {
         ...this.state,
+        ...(command.input.action.type === "attack" &&
+        !command.replayed &&
+        payload.status === "applied" &&
+        !payload.duplicate
+          ? { confirmedAttack: payload.command_id }
+          : {}),
         error:
           payload.status === "rejected"
             ? `input_${payload.error ?? "unavailable"}`
@@ -573,6 +581,7 @@ export class OnlineController {
     this.state = {
       ...this.state,
       status: "reconnecting",
+      confirmedAttack: undefined,
       working: false,
       error: null,
     };

@@ -2,7 +2,7 @@
 
 ## M9 SIGNAL MINES 그래픽 개편 (2026-12-22)
 
-[#280 설계 기록](https://github.com/crystal23733/search-mine/issues/280) · [설계24](../design/24-signal-mines-art.md)·[ADR0113](../adr/0113-signal-mines-art.md), FR03/04/05/08/09/11/17/18·NFR02/03/06/08·TS56~58. 선행 #249 병합/종료, #280 설계 병합 후 제품 이슈에서 정적 에셋·공개 FX·화면 개편 및 로컬 웹/E2E 검증. 기존 사람/실기기/성능 출구와 연계한다.
+[#280 설계 기록](https://github.com/crystal23733/search-mine/issues/280) · [설계24](../design/24-signal-mines-art.md)·[ADR0113](../adr/0113-signal-mines-art.md), FR03/04/05/08/09/11/17/18·NFR02/03/06/08·TS56~58. 선행 #249 및 #280/PR281 병합·종료. [#282 제품 구현](https://github.com/crystal23733/search-mine/issues/282)에서 정적 에셋·공개 FX·화면 개편 및 로컬 웹/E2E 검증. [검증282](../verification/282-signal-mines-art.md). 기존 사람/실기기/성능 출구와 연계한다.
 
 ## M8 운영자 콘솔 (2026-12-21)
 

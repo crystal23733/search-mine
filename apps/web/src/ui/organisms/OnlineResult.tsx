@@ -2,6 +2,7 @@ import { useState } from "preact/hooks";
 import type { GameView, RecordingStatus } from "@liar/protocol";
 import { useUi } from "../context";
 import { Card } from "../atoms/Card";
+import { ResultArtwork } from "../atoms/ResultArtwork";
 import { Button } from "../atoms/Button";
 import { NavLink } from "../molecules/NavLink";
 import { Board } from "./Board";
@@ -30,6 +31,7 @@ export function OnlineResult({
       view.rules.rules.width * view.rules.rules.height - view.rules.rules.mines;
   return (
     <div class="online-result">
+      <ResultArtwork outcome={result.outcome} />
       <p class="eyebrow">{t("queue.online")}</p>
       <h2 aria-live="polite">{t(`match.result.${result.outcome}`)}</h2>
       <p>{t(`match.reason.${result.reason}`)}</p>

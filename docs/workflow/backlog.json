@@ -1464,6 +1464,18 @@
       "deps": [],
       "acceptance": "공개 표현/비밀 경계·에셋/모션/PC/mobile/PWA 계약과 승인 기록 병합",
       "issue": 280
+    },
+    {
+      "key": "signal-mines-art",
+      "milestone": "M9",
+      "title": "feat(web): SIGNAL MINES 보드·공개 FX·게임 화면 그래픽 적용",
+      "requirements": "FR03/04/05/08/09/11/17/18 NFR02/03/06/08",
+      "scenarios": "TS56/57/58",
+      "deps": [
+        "signal-mines-design"
+      ],
+      "acceptance": "최적화 정적 에셋·공개 상태 및 ACK FX·PC/mobile UI·고대비/모션 축소·정적 cache·실제 브라우저 검증",
+      "issue": 282
     }
   ]
 }

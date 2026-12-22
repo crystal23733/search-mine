@@ -13,6 +13,7 @@ export type SessionState<View> = {
   status: "loading" | "ready" | "error";
   view: View | null;
   error: string | null;
+  confirmedAttack?: number;
 };
 export const browserClock: SessionClock = {
   now: () => performance.now(),
@@ -135,7 +136,12 @@ export class LocalController<View> {
     this.tickPending = true;
     void this.enqueue(async (core, time) => {
       const view = await core.advance(time);
-      this.publish({ status: "ready", view, error: this.state.error });
+      this.publish({
+        ...this.state,
+        status: "ready",
+        view,
+        error: this.state.error,
+      });
     }).finally(() => {
       this.tickPending = false;
     });
@@ -143,7 +149,18 @@ export class LocalController<View> {
   private input(input: LocalInput) {
     return this.enqueue(async (core, time) => {
       const step = await core.step(input, time);
-      this.publish({ status: "ready", view: step.view, error: step.ack.error });
+      this.publish({
+        ...this.state,
+        status: "ready",
+        view: step.view,
+        error: step.ack.error,
+        ...(input.action.type === "attack" &&
+        step.ack.command_id === input.command_id &&
+        step.ack.status === "applied" &&
+        !step.ack.duplicate
+          ? { confirmedAttack: input.command_id }
+          : {}),
+      });
     });
   }
   submit(action: PublicAction) {

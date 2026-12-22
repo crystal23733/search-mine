@@ -6,8 +6,11 @@ import { RoundController } from "../services/rooms/round-controller";
 import { useUi } from "../ui/context";
 import { useSnapshot } from "../ui/useSnapshot";
 import { Board } from "../ui/organisms/Board";
+import { AttackButton } from "../ui/organisms/AttackButton";
+import { CompactCombatHud } from "../ui/organisms/CompactCombatHud";
+import { ArtIcon } from "../ui/atoms/ArtIcon";
+import { ResultArtwork } from "../ui/atoms/ResultArtwork";
 import { Card } from "../ui/atoms/Card";
-import { Button } from "../ui/atoms/Button";
 import { MatchLayout } from "../ui/templates/MatchLayout";
 
 export function RoomRound({
@@ -82,9 +85,39 @@ export function RoomRound({
   const seconds = Math.max(0, Math.ceil((view.countdown_ms - elapsed) / 1000));
   return (
     <MatchLayout
+      action={
+        <>
+          <CompactCombatHud
+            view={view}
+            opponents={view.opponents.map((opponent) =>
+              opponent.forfeited ? null : opponent.progress.opened_safe,
+            )}
+            remainingMs={view.remaining_ms - elapsed}
+          />
+          <AttackButton
+            confirmed={state.confirmedAttack}
+            disabled={
+              view.phase !== "playing" ||
+              view.own.stun_ms > 0 ||
+              view.own.gauge < view.rules.rules.gauge_capacity ||
+              view.forfeited
+            }
+            onAttack={() => controller.send({ type: "attack" })}
+          />
+        </>
+      }
       summary={
         <Card>
           <h2>{t("rooms.opponents")}</h2>
+          <p class="player-label">
+            <ArtIcon name="avatar-guardian" class="player-portrait" />
+            {t("match.you")}{" "}
+            <strong>
+              {view.own.cells.filter((cell) => cell.state === "safe").length}/
+              {view.rules.rules.width * view.rules.rules.height -
+                view.rules.rules.mines}
+            </strong>
+          </p>
           {view.phase === "countdown" ? (
             <output>{t("match.countdown", { seconds })}</output>
           ) : (
@@ -95,7 +128,17 @@ export function RoomRound({
           <ul class="rooms-list">
             {view.opponents.map((opponent) => (
               <li key={opponent.seat} class="rooms-row">
-                <strong>{opponent.nickname ?? t("rooms.anonymous")}</strong>
+                <span class="player-label">
+                  <ArtIcon
+                    name={
+                      ["avatar-scout", "avatar-striker", "avatar-guardian"][
+                        opponent.seat % 3
+                      ]
+                    }
+                    class="player-portrait"
+                  />
+                  <strong>{opponent.nickname ?? t("rooms.anonymous")}</strong>
+                </span>
                 <span>
                   {opponent.forfeited
                     ? t("rooms.dnf")
@@ -127,10 +170,17 @@ export function RoomRound({
               </li>
             ))}
           </ul>
-          <p>
+          <p class="art-heading">
+            <ArtIcon name="icon-attack" />
             {t("match.gauge")} {view.own.gauge}/
             {view.rules.rules.gauge_capacity}
           </p>
+          <meter
+            aria-label={t("match.gauge")}
+            value={view.own.gauge}
+            min={0}
+            max={view.rules.rules.gauge_capacity}
+          />
           {state.rejected && <output>{t("match.rejected")}</output>}
         </Card>
       }
@@ -141,18 +191,6 @@ export function RoomRound({
         onAction={(action) => controller.send(action)}
         disabled={view.forfeited || state.status !== "ready"}
       />
-      <Button
-        variant="primary"
-        disabled={
-          view.phase !== "playing" ||
-          view.own.stun_ms > 0 ||
-          view.own.gauge < view.rules.rules.gauge_capacity ||
-          view.forfeited
-        }
-        onClick={() => controller.send({ type: "attack" })}
-      >
-        {t("home.attack")}
-      </Button>
     </MatchLayout>
   );
 }
@@ -169,6 +207,19 @@ export function RoundStandings({
   const { t } = useUi();
   return (
     <Card class="rooms-results">
+      <ResultArtwork
+        outcome={
+          result.reason === "server_failure" ||
+          result.reason === "abandoned" ||
+          result.reason === "cancelled"
+            ? "abort"
+            : result.winner === seat
+              ? "win"
+              : result.winner === null
+                ? "draw"
+                : "loss"
+        }
+      />
       <h2>{t("rooms.results")}</h2>
       <p>
         {t(

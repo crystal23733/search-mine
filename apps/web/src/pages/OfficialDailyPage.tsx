@@ -12,6 +12,7 @@ import {
 import { useUi } from "../ui/context";
 import { useSnapshot } from "../ui/useSnapshot";
 import { Card } from "../ui/atoms/Card";
+import { ResultArtwork } from "../ui/atoms/ResultArtwork";
 import { Button } from "../ui/atoms/Button";
 import { Dialog } from "../ui/atoms/Dialog";
 import { NavLink } from "../ui/molecules/NavLink";
@@ -207,7 +208,12 @@ export function OfficialDailyPage() {
                 {t("match.mistakes", { count: state.view.own.stats.mistakes })}
               </p>
               <p>{t("daily.unverifiedHint")}</p>
-              {state.view.completed && <h2>{t("daily.complete")}</h2>}
+              {state.view.completed && (
+                <>
+                  <ResultArtwork outcome="win" compact />
+                  <h2>{t("daily.complete")}</h2>
+                </>
+              )}
             </Card>
           }
         >

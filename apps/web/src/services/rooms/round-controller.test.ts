@@ -80,6 +80,25 @@ test("the first authoritative snapshot binds the seat and ignores old frames and
       known_revision: 2,
     }),
   );
+  round.send({ type: "attack" });
+  const command = vi.mocked(transport.send).mock.calls.at(-1)![0];
+  expect(round.read().confirmedAttack).toBeUndefined();
+  emit({
+    room_id: roomId,
+    round_id: roundId,
+    v: 2,
+    server_seq: 3,
+    server_time_ms: 3010,
+    payload: {
+      type: "ack",
+      command_id: command.command_id,
+      revision: 3,
+      status: "applied",
+      duplicate: false,
+      error: null,
+    },
+  });
+  expect(round.read().confirmedAttack).toBe(command.command_id);
   auth.invalidate();
   expect(round.read().view).toBeNull();
   expect(transport.close).toHaveBeenCalled();

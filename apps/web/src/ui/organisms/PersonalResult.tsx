@@ -1,6 +1,7 @@
 import type { PersonalResult as StoredResult } from "@liar/protocol";
 import { useUi } from "../context";
 import { Card } from "../atoms/Card";
+import { ResultArtwork } from "../atoms/ResultArtwork";
 import { Button } from "../atoms/Button";
 import { NavLink } from "../molecules/NavLink";
 export function PersonalResult({
@@ -20,6 +21,7 @@ export function PersonalResult({
   const number = (value: number) => new Intl.NumberFormat(locale).format(value);
   return (
     <section class="online-result" data-testid="personal-result">
+      <ResultArtwork outcome={result.result.outcome} />
       <p class="eyebrow">{t("result.savedTitle")}</p>
       <h2 aria-live="polite">{t(`match.result.${result.result.outcome}`)}</h2>
       <p>{t(`match.reason.${result.result.reason}`)}</p>

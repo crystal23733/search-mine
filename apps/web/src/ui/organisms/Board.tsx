@@ -13,6 +13,7 @@ import { Cell } from "../atoms/Cell";
 import { Button } from "../atoms/Button";
 import { Dialog } from "../atoms/Dialog";
 import { useUi } from "../context";
+import { BoardEffects } from "./BoardEffects";
 export interface BoardProps {
   view: Pick<GameView, "rules" | "phase" | "own">;
   allowedModes?: readonly Mode[];
@@ -295,7 +296,11 @@ export function Board({
       ? undefined
       : view.own.cells.find((cell) => cell.cell === menu);
   return (
-    <section class="game-board" aria-label={t("board.title")}>
+    <section
+      class="game-board"
+      data-stunned={view.own.stun_ms > 0}
+      aria-label={t("board.title")}
+    >
       <div class="board-tools">
         <p aria-live="polite">
           {locked
@@ -400,6 +405,12 @@ export function Board({
               ))}
             </tbody>
           </table>
+          <BoardEffects
+            own={view.own}
+            width={width}
+            pitch={CELL_PITCH * zoom}
+            active={!disabled && view.phase === "playing"}
+          />
         </div>
       </div>
       <div class="board-bottom">
@@ -408,6 +419,7 @@ export function Board({
           {allowedModes.map((value) => (
             <Button
               key={value}
+              data-mode={value}
               aria-pressed={currentMode === value}
               variant={currentMode === value ? "primary" : "secondary"}
               onClick={() => setMode(value)}

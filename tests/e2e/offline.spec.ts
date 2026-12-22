@@ -468,3 +468,37 @@ test("a fresh uncached offline navigation fails explicitly; denied SW registrati
     await page.evaluate(() => navigator.serviceWorker.controller),
   ).toBeNull();
 });
+
+test("the installed worker precaches the real graphic textures for offline play", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/en/");
+  await expect
+    .poll(
+      () => page.evaluate(() => Boolean(navigator.serviceWorker.controller)),
+      { timeout: 15000 },
+    )
+    .toBe(true);
+  const paths = [
+    "tile-closed",
+    "tile-open",
+    "flag-yellow",
+    "mine",
+    "fx-explosion",
+    "fx-attack",
+    "fx-reflect",
+  ].map((name) => `/art/signal-mines/${name}.webp`);
+  await context.setOffline(true);
+  const loaded = await page.evaluate(
+    async (urls) =>
+      Promise.all(
+        urls.map(async (url) => {
+          const response = await fetch(url);
+          return response.ok && (await response.blob()).type === "image/webp";
+        }),
+      ),
+    paths,
+  );
+  expect(loaded).toEqual(paths.map(() => true));
+});

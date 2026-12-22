@@ -224,3 +224,15 @@ test("an update prepare lock blocks a new core before its async factory runs", a
   activity.release("update");
   controller.dispose();
 });
+
+test("attack graphics receive only an applied own command identity", async () => {
+  const s = setup();
+  await s.controller.start();
+  await s.controller.submit({ type: "open", cell: 3 });
+  expect(s.controller.read().confirmedAttack).toBeUndefined();
+  await s.controller.submit({ type: "attack" });
+  expect(s.controller.read().confirmedAttack).toBe(2);
+  await s.controller.resendLast();
+  expect(s.controller.read().confirmedAttack).toBe(2);
+  s.controller.dispose();
+});

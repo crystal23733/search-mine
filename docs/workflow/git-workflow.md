@@ -43,7 +43,7 @@ GitHub 자동 이슈 종료는 PR이 기본 브랜치에 병합될 때 작동한
 | 원래 CI 검사 | 로컬 명령 |
 |---|---|
 | docs | `python3 scripts/validate_docs.py`, `node scripts/check_mermaid.mjs .`, `git diff --check` |
-| contribution-gate | PR 제목(Conventional Commit)·브랜치 이름·`Closes #N`·이슈 milestone을 `scripts/check_contribution.py`의 규칙대로 확인 |
+| contribution-gate | PR을 연 뒤 `gh api repos/<저장소>/pulls/<N>` 결과를 `{"pull_request": …}`로 감싼 파일을 `GITHUB_EVENT_PATH`로 주고 `GITHUB_REPOSITORY`, `GH_TOKEN=$(gh auth token)`과 함께 `python3 scripts/check_contribution.py` (SSL을 지원하는 python 필요) |
 | rust | `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo test --locked --workspace`, wasm `cargo check`, 두 `export-*-types -- --check` |
 | coverage | `cargo llvm-cov --locked -p liar-core …` (core 95%) |
 | database | `migrate`, `cargo test --locked -p liar-server --test postgres -- --ignored`, 인증·운영자 커버리지와 `scripts/check_auth_coverage.py`·`scripts/check_admin_coverage.py` |

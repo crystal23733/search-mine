@@ -180,7 +180,10 @@ async fn main() {
     .unwrap();
     let api = http::router(
         store.clone(),
-        reads.clone(),
+        http::ReadPorts {
+            model: reads.clone(),
+            live: Arc::new(liar_admin_server::ports::NoLiveFeed),
+        },
         Arc::new(oidc),
         Arc::new(WebauthnPasskeys::new(&Url::parse(ORIGIN).unwrap()).unwrap()),
         clock.clone(),

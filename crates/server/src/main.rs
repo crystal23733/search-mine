@@ -10,7 +10,10 @@ use liar_server::events::{
 use liar_server::lobby::*;
 use liar_server::me::*;
 use liar_server::online::*;
-use liar_server::operations::{JobKind, JobReporter, JobRunStore, PgJobRuns};
+use liar_server::operations::{
+    JobKind, JobReporter, JobRunStore, LiveSource, PgJobRuns, RuntimeLive, load_ops_config,
+    ops_router,
+};
 use liar_server::results::*;
 use sqlx::postgres::PgPoolOptions;
 use std::sync::Arc;
@@ -76,8 +79,11 @@ async fn serve() -> ServerResult {
             .await
             .map_err(|_| "Database is quarantined or unverified")?;
     }
+    let ops = load_ops_config(|name| env::var(name).ok())
+        .map_err(|_| "Operations listener configuration is invalid")?;
     let mut result_owner = None;
     let mut lifecycle = None;
+    let mut live: Option<Arc<dyn LiveSource>> = None;
     let auth = if let Some(config) = config {
         let online = load_online_config(|name| env::var(name).ok())
             .map_err(|_| "Online limits are invalid")?;
@@ -204,17 +210,18 @@ async fn serve() -> ServerResult {
         ));
         let connection_slots = ConnectionSlots::new(online.connections)
             .map_err(|_| "Online connection limits are invalid")?;
+        let boards = Arc::new(
+            BoardPool::start(
+                liar_core::rules::RulesSnapshot::bundled(),
+                lobby_config.board_capacity,
+                lobby_config.board_workers,
+                Arc::new(OsSeedSource),
+            )
+            .map_err(|_| "Board pool initialization failed")?,
+        );
         let service = LobbyService::new_with_round_connections(
             lobby_config.limits,
-            Arc::new(
-                BoardPool::start(
-                    liar_core::rules::RulesSnapshot::bundled(),
-                    lobby_config.board_capacity,
-                    lobby_config.board_workers,
-                    Arc::new(OsSeedSource),
-                )
-                .map_err(|_| "Board pool initialization failed")?,
-            ),
+            boards.clone(),
             Arc::new(CoreMatchPreparer),
             Arc::new(OsRoomCodeSource),
             LobbyMatchServices {
@@ -231,6 +238,15 @@ async fn serve() -> ServerResult {
         )
         .map_err(|_| "Lobby initialization failed")?;
         lifecycle = Some((service.clone(), registry.clone()));
+        live = Some(Arc::new(RuntimeLive {
+            lobby: service.clone(),
+            registry: registry.clone(),
+            boards,
+            connections: connection_slots.clone(),
+            connection_limit: online.connections,
+            owner: result_owner.clone(),
+            clock: auth_clock.clone(),
+        }));
         let lobby = lobby_router(
             service,
             sessions.clone(),
@@ -339,6 +355,15 @@ async fn serve() -> ServerResult {
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .map_err(|_| "Server bind failed")?;
+    if let Some(ops) = ops {
+        let source = live.ok_or("Operations listener requires the online service")?;
+        // A name only the ops network resolves, so nothing on the public side can reach it.
+        let listener = tokio::net::TcpListener::bind(&ops.bind)
+            .await
+            .map_err(|_| "Operations listener bind failed")?;
+        let router = ops_router(source, Arc::new(ops.keys), Arc::new(SystemAuthClock));
+        tokio::spawn(async move { axum::serve(listener, router).await });
+    }
     let registry = lifecycle.as_ref().map(|(_, registry)| registry.clone());
     let app = liar_server::app_with_lifecycle(pool, auth, result_owner.clone(), registry);
     let (stop, stopped) = tokio::sync::oneshot::channel();

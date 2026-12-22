@@ -528,3 +528,107 @@ fn countdown_failure_reopens_the_same_waiting_room() {
     assert!(waiting.members.iter().all(|member| !member.ready));
     assert_eq!(waiting.room_id, loading.room_id);
 }
+
+fn many_code(n: u8) -> RoomCode {
+    let alphabet = liar_protocol::rooms::ROOM_CODE_ALPHABET;
+    let pick = |index: u8| char::from(alphabet[usize::from(index) % alphabet.len()]);
+    RoomCode::parse(&format!("HJKMNP{}{}", pick(n / 32), pick(n))).unwrap()
+}
+
+#[test]
+fn operators_see_every_room_without_its_invite_code_and_page_by_id() {
+    use liar_ops_protocol::live::{LiveRoom, LiveRoomPhase};
+    let mut rooms = RoomPolicy::new(200).unwrap();
+    assert_eq!(rooms.live_counts(), (0, 0));
+    assert!(rooms.live_page(None).rooms.is_empty());
+    rooms
+        .create(
+            id(1),
+            nick(1),
+            id(101),
+            code(0),
+            settings("Secret", RoomVisibility::Invite, 2),
+            0,
+        )
+        .unwrap();
+    rooms
+        .create(
+            id(2),
+            nick(2),
+            id(102),
+            code(1),
+            settings("Open", RoomVisibility::Public, 4),
+            0,
+        )
+        .unwrap();
+    let joined = rooms.join_public(id(3), nick(3), id(102), 0).unwrap();
+    let one = rooms
+        .ready(id(2), id(102), &joined.revision, true, 1)
+        .unwrap();
+    let two = rooms.ready(id(3), id(102), &one.revision, true, 1).unwrap();
+    let round = rooms
+        .start(id(2), id(102), &two.revision, id(20), 1)
+        .unwrap();
+    assert_eq!(
+        rooms.live_page(None).rooms[1].phase,
+        LiveRoomPhase::Preparing
+    );
+    rooms.admit(round.key, 2).unwrap();
+    assert_eq!(
+        rooms.live_page(None).rooms[1].phase,
+        LiveRoomPhase::Countdown
+    );
+    rooms.begin_round(round.key, 2).unwrap();
+
+    let page = rooms.live_page(None);
+    assert_eq!(
+        page.rooms,
+        [
+            LiveRoom {
+                room_id: id(101).to_string(),
+                public: false,
+                title: "Secret".into(),
+                capacity: 2,
+                members: 1,
+                phase: LiveRoomPhase::Waiting,
+                host_nickname: "Player 1".into(),
+            },
+            LiveRoom {
+                room_id: id(102).to_string(),
+                public: true,
+                title: "Open".into(),
+                capacity: 4,
+                members: 2,
+                phase: LiveRoomPhase::Playing,
+                host_nickname: "Player 2".into(),
+            },
+        ]
+    );
+    assert_eq!(page.next, None);
+    assert_eq!(rooms.live_counts(), (1, 1));
+    assert!(!serde_json::to_string(&page).unwrap().contains("ABCDEFG"));
+    rooms.finish(round.key, 3).unwrap();
+    assert_eq!(rooms.live_page(None).rooms[1].phase, LiveRoomPhase::Results);
+    assert_eq!(rooms.live_counts(), (2, 0));
+
+    for n in 0..60u8 {
+        rooms
+            .create(
+                id(1000 + u128::from(n)),
+                nick(1000 + u128::from(n)),
+                id(200 + u128::from(n)),
+                many_code(n),
+                settings("Many", RoomVisibility::Public, 2),
+                3,
+            )
+            .unwrap();
+    }
+    let first = rooms.live_page(None);
+    assert_eq!(first.rooms.len(), 50);
+    assert_eq!(first.next.as_deref(), Some(id(247).to_string().as_str()));
+    let second = rooms.live_page(Some(id(247)));
+    assert_eq!(second.rooms.len(), 12);
+    assert_eq!(second.rooms[0].room_id, id(248).to_string());
+    assert_eq!(second.next, None);
+    assert!(rooms.live_page(Some(id(999))).rooms.is_empty());
+}

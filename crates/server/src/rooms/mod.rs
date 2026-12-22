@@ -304,6 +304,15 @@ impl RoomPolicy {
         projection::list(self.rooms.values(), cursor)
     }
 
+    /// For operators: reads only, so a page never moves the room clock.
+    pub fn live_page(&self, after: Option<Uuid>) -> liar_ops_protocol::live::LiveRooms {
+        projection::live_page(&self.rooms, after)
+    }
+
+    pub fn live_counts(&self) -> (u32, u32) {
+        projection::live_counts(self.rooms.values())
+    }
+
     pub fn create(
         &mut self,
         caller: Uuid,

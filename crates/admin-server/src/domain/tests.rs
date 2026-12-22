@@ -427,3 +427,90 @@ fn every_job_is_listed_and_never_run_differs_from_failed() {
         );
     }
 }
+
+#[test]
+fn live_pages_accept_canonical_ids_and_check_what_the_game_server_sent() {
+    use liar_ops_protocol::live::{LiveMatch, LiveMatchKind, LiveMatches};
+    use std::collections::HashMap;
+    let id = Uuid::from_u128(0x1234_5678_9abc_4def_8123_4567_89ab_cdef);
+    assert_eq!(live_cursor(&id.to_string()), Ok(id));
+    for text in [
+        id.to_string().to_uppercase(),
+        id.simple().to_string(),
+        Uuid::nil().to_string(),
+        String::new(),
+    ] {
+        assert_eq!(live_cursor(&text), Err(AdminError::Invalid), "{text}");
+    }
+
+    let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let game = |accounts: Vec<Option<String>>| LiveMatch {
+        match_id: id.to_string(),
+        kind: LiveMatchKind::Duel,
+        elapsed_seconds: 3,
+        accounts,
+    };
+    let page = LiveMatches {
+        matches: vec![
+            game(vec![Some(b.to_string()), Some(a.to_string())]),
+            game(vec![Some(a.to_string()), None]),
+        ],
+        next: Some(id.to_string()),
+    };
+    assert_eq!(live_accounts(&page), Ok(vec![a, b]));
+    let view = name_seats(page, &HashMap::from([(a, "Alice".to_owned())])).unwrap();
+    assert_eq!(view.next, Some(id.to_string()));
+    let names: Vec<_> = view.matches[0]
+        .participants
+        .iter()
+        .map(|seat| (seat.account_id, seat.nickname.as_deref()))
+        .collect();
+    assert_eq!(names, [(Some(b), None), (Some(a), Some("Alice"))]);
+    assert_eq!(
+        view.matches[1].participants[1],
+        liar_admin_protocol::LiveParticipant {
+            account_id: None,
+            nickname: None
+        }
+    );
+
+    let bad = [
+        LiveMatches {
+            matches: vec![game(vec![Some("a".into())])],
+            next: None,
+        },
+        LiveMatches {
+            matches: vec![game(vec![None; 5])],
+            next: None,
+        },
+        LiveMatches {
+            matches: vec![game(vec![]); 51],
+            next: None,
+        },
+    ];
+    for page in bad {
+        assert_eq!(live_accounts(&page), Err(AdminError::LiveUnavailable));
+    }
+    for page in [
+        LiveMatches {
+            matches: vec![LiveMatch {
+                match_id: "m".into(),
+                ..game(vec![])
+            }],
+            next: None,
+        },
+        LiveMatches {
+            matches: vec![game(vec![Some("a".into())])],
+            next: None,
+        },
+        LiveMatches {
+            matches: vec![],
+            next: Some("NEXT".into()),
+        },
+    ] {
+        assert_eq!(
+            name_seats(page, &HashMap::new()).err(),
+            Some(AdminError::LiveUnavailable)
+        );
+    }
+}

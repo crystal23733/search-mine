@@ -201,5 +201,6 @@
   "error.passkey_rejected": "The passkey was not accepted. Try again.",
   "error.rate_limited": "Too many requests. Wait a moment and try again.",
   "error.quarantined": "Player data is closed while restored data is being checked. Try again once the check is done.",
+  "error.live_unavailable": "The game server did not answer. Live figures are not shown until it does.",
   "error.unavailable": "The operator server cannot be reached. Check whether the change was applied before trying again."
 }

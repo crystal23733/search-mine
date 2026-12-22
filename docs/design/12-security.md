@@ -51,6 +51,8 @@ flowchart LR
 | Repudiation | "그런 제재를 한 적 없다" | requested/succeeded 감사와 게임 receipt 대조·시작 시 보정 |
 | Information disclosure | seed·보드·identity·IP 유출, 공개 origin 노출 | view·DTO에서 컬럼 제외, 공개 빌드 문자열 검사, 격리 중 이용자 조회 거절, `openid`만 |
 | Denial of service | 운영 조회 폭주로 게임 지연, 대량 허위 신고 | ops listener 동시/크기/시간 상한, 운영자별 상한, 신고 하루 10건·중복 합침 |
+
+#272에서 ops listener를 적용했다. 공개 주소와 다른 `ops` 망 별칭에만 bind하고, 서명·시각·요청 ID를 확인하며 동시 4개·2초·8KiB를 넘으면 바로 거절한다. 실시간 응답에는 보드·지뢰·seed·게이지·lie·초대 코드가 없고, 콘솔은 응답을 256KiB까지만 읽으며 redirect를 따라가지 않는다. 검증은 [#272 기록](../verification/272-ops-live-listener.md)에 있다.
 | Elevation of privilege | 게임 세션으로 운영 API, moderator의 owner 동작 | 별도 세션·쿠키·키, 서버 `required_role`(ops-protocol 단일 원천), 민감 동작 5분 재인증, 마지막 owner 보호 |
 
 ## 인증·입력 한도 제안

@@ -1,5 +1,10 @@
 use super::{AdminError, nickname_prefix};
-use liar_admin_protocol::{JobName, JobRunView, JobStatus, MatchPlayer, PlayerKind, RunOutcome};
+use liar_admin_protocol::{
+    JobName, JobRunView, JobStatus, LiveMatchView, LiveMatchesView, LiveParticipant, MatchPlayer,
+    PlayerKind, RunOutcome,
+};
+use liar_ops_protocol::live::{LIVE_PAGE_SIZE, LiveMatches};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 /// What an operator typed into the search box.
@@ -84,4 +89,69 @@ pub fn summarize_jobs(mut runs: Vec<JobRunView>) -> Vec<JobStatus> {
             }
         })
         .collect()
+}
+
+/// A live page continues after a room or match ID, given in its canonical form only.
+pub fn live_cursor(text: &str) -> Result<Uuid, AdminError> {
+    Uuid::parse_str(text)
+        .ok()
+        .filter(|id| !id.is_nil() && id.to_string() == text)
+        .ok_or(AdminError::Invalid)
+}
+
+/// Every account a live page names, at most four seats for each of its matches.
+pub fn live_accounts(page: &LiveMatches) -> Result<Vec<Uuid>, AdminError> {
+    if page.matches.len() > LIVE_PAGE_SIZE {
+        return Err(AdminError::LiveUnavailable);
+    }
+    let mut accounts = Vec::new();
+    for found in &page.matches {
+        if found.accounts.len() > 4 {
+            return Err(AdminError::LiveUnavailable);
+        }
+        for account in found.accounts.iter().flatten() {
+            accounts.push(Uuid::parse_str(account).map_err(|_| AdminError::LiveUnavailable)?);
+        }
+    }
+    accounts.sort_unstable();
+    accounts.dedup();
+    Ok(accounts)
+}
+
+/// Seats with the names the read model still has. What the game server sent is checked, not
+/// trusted: anything but IDs makes the whole page unavailable.
+pub fn name_seats(
+    page: LiveMatches,
+    names: &HashMap<Uuid, String>,
+) -> Result<LiveMatchesView, AdminError> {
+    let id = |text: &str| Uuid::parse_str(text).map_err(|_| AdminError::LiveUnavailable);
+    let matches = page
+        .matches
+        .into_iter()
+        .map(|found| {
+            let participants = found
+                .accounts
+                .iter()
+                .map(|account| {
+                    let account_id = account.as_deref().map(id).transpose()?;
+                    Ok(LiveParticipant {
+                        nickname: account_id.and_then(|account| names.get(&account).cloned()),
+                        account_id,
+                    })
+                })
+                .collect::<Result<_, AdminError>>()?;
+            Ok(LiveMatchView {
+                match_id: id(&found.match_id)?,
+                kind: found.kind,
+                elapsed_seconds: found.elapsed_seconds,
+                participants,
+            })
+        })
+        .collect::<Result<_, AdminError>>()?;
+    let next = page
+        .next
+        .map(|next| live_cursor(&next).map(|id| id.to_string()))
+        .transpose()
+        .map_err(|_| AdminError::LiveUnavailable)?;
+    Ok(LiveMatchesView { matches, next })
 }

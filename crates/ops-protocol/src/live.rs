@@ -1,0 +1,132 @@
+//! What the private operations listener reports about the running game server.
+//! Nothing here reveals a board, a gauge, a lie or an invite code.
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+pub const SNAPSHOT_PATH: &str = "/ops/v1/live";
+pub const ROOMS_PATH: &str = "/ops/v1/rooms";
+pub const MATCHES_PATH: &str = "/ops/v1/matches/live";
+/// Rooms or matches per page, in ID order.
+pub const LIVE_PAGE_SIZE: usize = 50;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Admission {
+    Open,
+    /// Shutting down: running matches finish, nothing new starts.
+    Draining,
+}
+
+/// Counts taken from memory at `observed_at`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LiveSnapshot {
+    #[ts(type = "number")]
+    pub observed_at: i64,
+    pub ready: bool,
+    pub admission: Admission,
+    pub duel_matches: u32,
+    pub bot_matches: u32,
+    pub race_matches: u32,
+    /// Multiplayer rounds whose boards and seats are still being prepared.
+    pub preparing_races: u32,
+    pub connections: u32,
+    pub connection_limit: u32,
+    /// Players waiting for a quick match.
+    pub queued: u32,
+    /// One-on-one rooms entered by code; they have no title or host to list.
+    pub invite_rooms: u32,
+    /// Rooms in any phase but playing.
+    pub waiting_rooms: u32,
+    pub playing_rooms: u32,
+    pub ready_boards: u32,
+    pub board_limit: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveRoomPhase {
+    Waiting,
+    Preparing,
+    Countdown,
+    Playing,
+    Results,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LiveRoom {
+    pub room_id: String,
+    pub public: bool,
+    pub title: String,
+    pub capacity: u8,
+    pub members: u8,
+    pub phase: LiveRoomPhase,
+    pub host_nickname: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LiveRooms {
+    pub rooms: Vec<LiveRoom>,
+    /// The last room ID of this page when more follow.
+    pub next: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveMatchKind {
+    Duel,
+    Bot,
+    Race,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LiveMatch {
+    pub match_id: String,
+    pub kind: LiveMatchKind,
+    pub elapsed_seconds: u32,
+    /// Account IDs by seat; a bot's seat is null.
+    pub accounts: Vec<Option<String>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LiveMatches {
+    pub matches: Vec<LiveMatch>,
+    pub next: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn wire_shape_is_stable() {
+        let room = LiveRoom {
+            room_id: "r".into(),
+            public: false,
+            title: "t".into(),
+            capacity: 4,
+            members: 2,
+            phase: LiveRoomPhase::Countdown,
+            host_nickname: "host".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&room).unwrap(),
+            json!({"room_id": "r", "public": false, "title": "t", "capacity": 4, "members": 2,
+                   "phase": "countdown", "host_nickname": "host"})
+        );
+        let game = LiveMatch {
+            match_id: "m".into(),
+            kind: LiveMatchKind::Bot,
+            elapsed_seconds: 61,
+            accounts: vec![Some("a".into()), None],
+        };
+        assert_eq!(
+            serde_json::to_value(&game).unwrap(),
+            json!({"match_id": "m", "kind": "bot", "elapsed_seconds": 61, "accounts": ["a", null]})
+        );
+        assert_eq!(
+            serde_json::to_value(Admission::Draining).unwrap(),
+            json!("draining")
+        );
+    }
+}

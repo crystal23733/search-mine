@@ -39,6 +39,7 @@ case "${1:-}" in
         load_secret LIAR_AUTH_CSRF_KEY
         load_secret LIAR_AUTH_DIGEST_KEYS
         load_secret LIAR_AUTH_VAULT_KEYS
+        optional_secret LIAR_OPS_KEYS
         optional_secret LIAR_GOOGLE_CLIENT_SECRET
         optional_secret LIAR_KAKAO_CLIENT_SECRET
         optional_secret LIAR_NAVER_CLIENT_SECRET

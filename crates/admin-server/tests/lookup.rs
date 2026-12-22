@@ -720,7 +720,12 @@ async fn the_dashboard_keeps_missing_incomplete_and_zero_apart() {
     let empty = read(&harness, &mut viewer, "/api/dashboard").await.ok();
     assert_eq!(
         keys(&empty),
-        ["activity", "now", "recovery", "returning", "weekly"]
+        ["activity", "live", "now", "recovery", "returning", "weekly"]
+    );
+    // Without a listener configured the live part is never a row of zeros.
+    assert_eq!(
+        empty["live"],
+        json!({"state": "unavailable", "observed_at": null, "snapshot": null})
     );
     assert_eq!(
         (&empty["weekly"], &empty["returning"]),

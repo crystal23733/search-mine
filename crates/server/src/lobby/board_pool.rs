@@ -38,6 +38,9 @@ struct CachedBoard {
 }
 pub struct BoardPool {
     receiver: Mutex<mpsc::Receiver<CachedBoard>>,
+    /// Observes the queue without keeping it open after the workers stop.
+    queue: mpsc::WeakSender<CachedBoard>,
+    limit: usize,
     slots: Arc<Semaphore>,
     stop: watch::Sender<bool>,
 }
@@ -69,9 +72,21 @@ impl BoardPool {
         }
         Ok(Self {
             receiver: Mutex::new(receiver),
+            queue: sender.downgrade(),
+            limit: capacity,
             slots,
             stop,
         })
+    }
+}
+impl BoardPool {
+    /// Boards ready to hand out now, and how many the pool keeps at most.
+    pub fn ready(&self) -> (usize, usize) {
+        let ready = self
+            .queue
+            .upgrade()
+            .map_or(0, |queue| queue.max_capacity() - queue.capacity());
+        (ready, self.limit)
     }
 }
 impl Drop for BoardPool {

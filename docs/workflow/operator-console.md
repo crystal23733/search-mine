@@ -53,6 +53,15 @@ python3 -c "import base64,json,secrets; print(json.dumps({'current':1,'keys':[{'
 
 **`admin_digest_keys`를 잃어버리면 모든 운영자가 로그인할 수 없다.** 데이터베이스 백업에는 들어 있지 않으므로 따로 안전하게 보관한다.
 
+`LIAR_SECRETS_DIR`(게임 비밀 폴더)에는 실시간 현황용 `ops_keys`를 하나 더 만든다. 게임 서버와 콘솔이 같은 파일을 읽어 요청에 서명하고 확인한다. 둘 다 UID 10001이다.
+
+```sh
+cd <게임 비밀 폴더> && umask 077
+python3 -c "import base64,json,secrets; print(json.dumps({'current':1,'keys':[{'version':1,'key':base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip('=')}]}), end='')" > ops_keys
+```
+
+이 파일이 없으면 게임 스택이 시작되지 않는다. 잃어버려도 새로 만들고 두 스택을 다시 시작하면 된다(저장된 데이터와 무관하다).
+
 ## 3. 설치
 
 `deploy/admin/.env.example`을 저장소 밖으로 복사해 채운다. 아래에서는 `/secure/liar/admin.env`라고 부른다. `admin`은 긴 명령을 줄인 것이라 새 터미널을 열면 1)의 첫 줄을 다시 입력한다.
@@ -84,6 +93,7 @@ admin run --rm bootstrap-owner
 - `admin ps`에 공개 포트(`0.0.0.0:...->`)가 하나도 없다.
 - `admin exec tailscale tailscale --socket=/tmp/tailscaled.sock funnel status`에 Funnel이 켜진 항목이 없다.
 - `admin stop` 뒤에도 게임이 계속된다.
+- 대시보드의 실시간 현황에 관측 시각이 보인다. 게임 스택을 멈추면 "응답 없음"과 마지막 관측 시각만 남고 옛 숫자는 사라진다.
 
 ## 4. 운영자 추가와 제거
 
@@ -107,6 +117,7 @@ admin build --pull && admin --profile tailnet up -d --wait
 |---|---|
 | DB 암호 | 계정마다 암호와 URL 두 파일을 함께 바꾸고 `run --rm db-setup` → `up -d --force-recreate admin-server` |
 | Google 비밀 | Google에서 새 값을 추가하고 파일을 바꿔 `admin-server`를 다시 만든 뒤 옛 값을 지운다 |
+| ops 키 | 새 version을 `ops_keys`에 **추가** → 게임 server와 admin-server 재생성 → `current`를 새 version으로 → 다시 재생성 → 옛 키 삭제 → 재생성. 순서를 지키면 실시간 현황이 끊기지 않는다 |
 | digest 키 | 새 version을 `keys`에 **추가**하고 `current`를 바꾼다. 각 운영자가 다음 로그인 때 새 키로 옮겨진다. 모두 옮기기 전에 옛 키를 지우면 그 사람은 로그인할 수 없다 |
 | Tailscale | 관리 화면에서 기기를 지우고 상태 디렉터리를 비운 뒤 새 auth key로 시작한다 |
 

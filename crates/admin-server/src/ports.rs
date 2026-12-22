@@ -5,7 +5,10 @@ use liar_admin_protocol::{
     MatchDetail, MatchPlayer, OperatorView, OwnSessionView, PasskeyView, RecentActivity,
     RecoveryState, ReturnMetric, WeeklyMetric,
 };
-use liar_ops_protocol::Role;
+use liar_ops_protocol::{
+    Role,
+    live::{LiveMatches, LiveRooms, LiveSnapshot},
+};
 use serde_json::Value;
 use std::{future::Future, pin::Pin};
 use uuid::Uuid;
@@ -255,6 +258,29 @@ pub trait ReadModel: Send + Sync {
     fn returning(&self) -> PortFuture<'_, Option<ReturnMetric>>;
     /// For each job, its 20 newest runs and its newest success and failure, from 90 days.
     fn job_runs(&self) -> PortFuture<'_, Vec<JobRunView>>;
+    /// Names of the given accounts that still exist and have one; empty during a recovery.
+    fn nicknames(&self, ids: Vec<Uuid>) -> PortFuture<'_, Vec<(Uuid, String)>>;
+}
+
+/// The game server's private operations listener. Any failure is `LiveUnavailable`.
+pub trait LiveFeed: Send + Sync {
+    fn snapshot(&self) -> PortFuture<'_, LiveSnapshot>;
+    fn rooms(&self, after: Option<Uuid>) -> PortFuture<'_, LiveRooms>;
+    fn matches(&self, after: Option<Uuid>) -> PortFuture<'_, LiveMatches>;
+}
+
+/// The listener is not configured, as in local development: live values stay unavailable.
+pub struct NoLiveFeed;
+impl LiveFeed for NoLiveFeed {
+    fn snapshot(&self) -> PortFuture<'_, LiveSnapshot> {
+        Box::pin(async { Err(AdminError::LiveUnavailable) })
+    }
+    fn rooms(&self, _: Option<Uuid>) -> PortFuture<'_, LiveRooms> {
+        Box::pin(async { Err(AdminError::LiveUnavailable) })
+    }
+    fn matches(&self, _: Option<Uuid>) -> PortFuture<'_, LiveMatches> {
+        Box::pin(async { Err(AdminError::LiveUnavailable) })
+    }
 }
 
 pub trait Readiness: Send + Sync {

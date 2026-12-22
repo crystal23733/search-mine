@@ -2,6 +2,7 @@
 import argparse
 import base64
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -35,7 +36,7 @@ class Smoke:
         self.values["database_url"] = f"postgres://liar_app:{self.values['db_serving_password']}@postgres:5432/liar"
         key = lambda: base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
         self.values["csrf_key"] = key()
-        for name in ["digest_keys", "vault_keys"]:
+        for name in ["digest_keys", "vault_keys", "ops_keys"]:
             self.values[name] = json.dumps({"current": 1, "keys": [{"version": 1, "key": key()}]})
         for name, value in self.values.items():
             p = self.secret_dir / name
@@ -100,6 +101,29 @@ class Smoke:
             key, value = line.split(":", 1)
             fields.setdefault(key.lower(), []).append(value.strip())
         return status, fields, payload
+
+    def ops_headers(self, target):
+        """Signs a listener request the documented way, independently of the Rust code."""
+        entry = json.loads(self.values["ops_keys"])["keys"][0]
+        key = base64.urlsafe_b64decode(entry["key"] + "=" * (-len(entry["key"]) % 4))
+        issued, request_id = str(int(time.time())), str(uuid.uuid4())
+        message = "\n".join(["liar-ops/1", "GET", target, issued, request_id, str(entry["version"]), hashlib.sha256(b"").hexdigest()])
+        return {"x-ops-key": str(entry["version"]), "x-ops-issued-at": issued, "x-ops-request-id": request_id,
+                "x-ops-signature": hmac.new(key, message.encode(), hashlib.sha256).hexdigest()}
+
+    def ops_listener(self, compose=None, service="server"):
+        """The private listener answers signed reads on the ops network and refuses others."""
+        compose = compose or self.compose
+        base = "http://ops-listener:3100"
+        status, _, body = self.http(compose, service, base + "/ops/v1/live", headers=self.ops_headers("/ops/v1/live"))
+        live = json.loads(body)
+        require(status == 200 and live["admission"] == "open" and live["connection_limit"] > 0, "The listener did not answer a signed read")
+        status, _, body = self.http(compose, service, base + "/ops/v1/rooms", headers=self.ops_headers("/ops/v1/rooms"))
+        require(status == 200 and json.loads(body) == {"rooms": [], "next": None}, "The room page differs")
+        require(self.http(compose, service, base + "/ops/v1/live")[0] == 401, "An unsigned read was answered")
+        wrong = self.ops_headers("/ops/v1/rooms")
+        require(self.http(compose, service, base + "/ops/v1/live", headers=wrong)[0] == 401, "A signature for another path was accepted")
+        return True
 
     def request(self, path, method="GET", headers=None, body=None):
         return self.http(self.compose, "server", "http://web:8080" + path, method, headers, body)
@@ -177,7 +201,9 @@ class Smoke:
         for service in config["services"].values():
             require(not service.get("ports"), "Production configuration must publish no port")
             require(not service.get("privileged", False), "No privileged service")
-        require(all(config["networks"][name].get("internal") for name in ["app", "db", "admin_db"]), "App and DB must be internal")
+        require(all(config["networks"][name].get("internal") for name in ["app", "db", "admin_db", "ops"]), "App and DB must be internal")
+        ops = {name for name, service in config["services"].items() if "ops" in service["networks"]}
+        require(ops == {"server"} and config["services"]["server"]["networks"]["ops"].get("aliases") == ["ops-listener"], "Only the game server may join the ops network")
         require("outbound" in config["services"]["server"]["networks"], "OAuth needs explicit egress")
         require(config["services"]["cloudflared"]["profiles"] == ["tunnel"], "Tunnel must require an explicit profile")
         grace = config["services"]["server"]["stop_grace_period"]
@@ -201,11 +227,11 @@ class Smoke:
             require(not info["HostConfig"]["PortBindings"], "No running production port may be published")
             require(info["HostConfig"]["ReadonlyRootfs"], "Runtime root must be read-only")
             require(info["Config"]["User"] not in ["", "0", "root"], "Runtime must not run as root")
-        expected_networks = {"postgres": {"db", "admin_db"}, "server": {"app", "db", "outbound"}, "web": {"app", "edge"}}
+        expected_networks = {"postgres": {"db", "admin_db"}, "server": {"app", "db", "outbound", "ops"}, "web": {"app", "edge"}}
         for service, networks in expected_networks.items():
             actual = set(self.inspect(service)["NetworkSettings"]["Networks"])
             require(actual == {self.project + "_" + network for network in networks}, "Runtime network attachments differ from the reviewed boundary")
-        for network in ["app", "db", "admin_db"]:
+        for network in ["app", "db", "admin_db", "ops"]:
             actual = json.loads(self.run(["docker", "network", "inspect", self.project + "_" + network]).stdout)[0]
             require(actual["Internal"], "Docker did not isolate the app/DB network")
         gate = self.sql("SELECT has_table_privilege('liar_app','service_recovery_control','SELECT'),has_table_privilege('liar_app','service_recovery_control','UPDATE'),has_table_privilege('liar_app','auth_identity_tombstones','UPDATE'),has_table_privilege('liar_app','service_recovery_origin','SELECT'),has_table_privilege('liar_app','service_recovery_origin','UPDATE');", app=True).stdout.strip()
@@ -418,6 +444,7 @@ def main():
         smoke.secret_failures()
         smoke.configuration()
         smoke.containers()
+        smoke.results["ops_listener"] = smoke.ops_listener()
         smoke.documents()
         smoke.browser_check()
         smoke.google_check()

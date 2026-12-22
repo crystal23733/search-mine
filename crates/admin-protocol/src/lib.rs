@@ -237,6 +237,8 @@ pub enum AdminErrorCode {
     RateLimited,
     /// Player data is closed while a restored database is being checked.
     Quarantined,
+    /// The game server's private listener did not answer.
+    LiveUnavailable,
     Unavailable,
 }
 
@@ -298,7 +300,18 @@ pub fn public_types() -> String {
         RecentActivity,
         WeeklyMetric,
         ReturnMetric,
+        Admission,
+        LiveSnapshot,
+        LiveState,
+        LiveStatus,
         DashboardView,
+        LiveRoomPhase,
+        LiveRoom,
+        LiveRooms,
+        LiveMatchKind,
+        LiveParticipant,
+        LiveMatchView,
+        LiveMatchesView,
         JobName,
         RunOutcome,
         JobRunView,
@@ -335,6 +348,8 @@ mod tests {
             "MatchDetail",
             "DailyRecord",
             "JobsView",
+            "LiveRooms",
+            "LiveMatchesView",
             "AdminErrorCode",
         ] {
             assert!(source.contains(&format!("export type {name} ")), "{name}");

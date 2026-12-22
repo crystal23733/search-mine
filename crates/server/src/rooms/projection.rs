@@ -1,8 +1,10 @@
 use super::{Phase, Room, RoomError};
+use liar_ops_protocol::live::{LIVE_PAGE_SIZE, LiveRoom, LiveRoomPhase, LiveRooms};
 use liar_protocol::rooms::{
     ROOM_PAGE_SIZE, RoomCard, RoomList, RoomListCursor, RoomMember, RoomRound, RoomView,
     RoomVisibility,
 };
+use std::{collections::BTreeMap, ops::Bound};
 use uuid::Uuid;
 
 impl Room {
@@ -67,6 +69,50 @@ impl Room {
     fn sort_key(&self) -> (bool, Uuid) {
         (!self.accepting(), self.id)
     }
+
+    fn live(&self) -> LiveRoom {
+        LiveRoom {
+            room_id: self.id.to_string(),
+            public: self.settings.0.visibility == RoomVisibility::Public,
+            title: self.settings.0.title.clone(),
+            capacity: self.settings.0.capacity,
+            members: self.members.len() as u8,
+            phase: match self.phase {
+                Phase::Waiting => LiveRoomPhase::Waiting,
+                Phase::Preparing(_) => LiveRoomPhase::Preparing,
+                Phase::Countdown(_) => LiveRoomPhase::Countdown,
+                Phase::Playing(_) => LiveRoomPhase::Playing,
+                Phase::Results(_) => LiveRoomPhase::Results,
+            },
+            host_nickname: self.members[0].nickname.as_str().into(),
+        }
+    }
+}
+
+/// Every room in ID order, private ones too; the invite code is never part of it.
+pub(super) fn live_page(rooms: &BTreeMap<Uuid, Room>, after: Option<Uuid>) -> LiveRooms {
+    let start = after.map_or(Bound::Unbounded, Bound::Excluded);
+    let mut page: Vec<_> = rooms
+        .range((start, Bound::Unbounded))
+        .take(LIVE_PAGE_SIZE + 1)
+        .map(|(_, room)| room.live())
+        .collect();
+    let next = (page.len() > LIVE_PAGE_SIZE).then(|| {
+        page.truncate(LIVE_PAGE_SIZE);
+        page[LIVE_PAGE_SIZE - 1].room_id.clone()
+    });
+    LiveRooms { rooms: page, next }
+}
+
+/// Rooms in any other phase, then rooms playing a round.
+pub(super) fn live_counts<'a>(rooms: impl Iterator<Item = &'a Room>) -> (u32, u32) {
+    rooms.fold((0, 0), |(waiting, playing), room| {
+        if matches!(room.phase, Phase::Playing(_)) {
+            (waiting, playing + 1)
+        } else {
+            (waiting + 1, playing)
+        }
+    })
 }
 
 pub(super) fn list<'a>(

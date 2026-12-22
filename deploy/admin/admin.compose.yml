@@ -29,8 +29,22 @@ services:
       LIAR_ADMIN_READ_DATABASE_URL_FILE: /run/secrets/admin_read_database_url
       LIAR_ADMIN_DIGEST_KEYS_FILE: /run/secrets/admin_digest_keys
       LIAR_ADMIN_GOOGLE_CLIENT_SECRET_FILE: /run/secrets/admin_google_client_secret
-    secrets: [admin_database_url, admin_read_database_url, admin_digest_keys, admin_google_client_secret]
-    networks: [mgmt, admin_db, admin_outbound]
+      # Only the management network's address: the game server shares the ops network.
+      LIAR_ADMIN_BIND: admin-api:3100
+      LIAR_ADMIN_OPS_URL: http://ops-listener:3100
+      LIAR_ADMIN_OPS_KEYS_FILE: /run/secrets/ops_keys
+    secrets: [admin_database_url, admin_read_database_url, admin_digest_keys, admin_google_client_secret, ops_keys]
+    networks:
+      mgmt: {aliases: [admin-api]}
+      admin_db: {}
+      admin_outbound: {}
+      ops: {}
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, --max-time, '2', 'http://admin-api:3100/health/live']
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
     stop_signal: SIGTERM
     stop_grace_period: 20s
     mem_limit: 256m
@@ -113,6 +127,10 @@ networks:
   admin_db:
     external: true
     name: ${LIAR_GAME_PROJECT:-liar-sweeper}_admin_db
+  # Also created by deploy/compose.yml; only the game server's private listener is on it.
+  ops:
+    external: true
+    name: ${LIAR_GAME_PROJECT:-liar-sweeper}_ops
 secrets:
   admin_database_url: {file: '${LIAR_ADMIN_SECRETS_DIR:?Set the operator secret directory}/admin_database_url'}
   admin_db_password: {file: '${LIAR_ADMIN_SECRETS_DIR:?Set the operator secret directory}/admin_db_password'}
@@ -120,6 +138,8 @@ secrets:
   admin_read_db_password: {file: '${LIAR_ADMIN_SECRETS_DIR:?Set the operator secret directory}/admin_read_db_password'}
   admin_digest_keys: {file: '${LIAR_ADMIN_SECRETS_DIR:?Set the operator secret directory}/admin_digest_keys'}
   admin_google_client_secret: {file: '${LIAR_ADMIN_SECRETS_DIR:?Set the operator secret directory}/admin_google_client_secret'}
+  # The same file the game server reads; both run as UID 10001.
+  ops_keys: {file: '${LIAR_SECRETS_DIR:?Set the game secret directory}/ops_keys'}
   tailscale_authkey: {file: '${LIAR_ADMIN_SECRETS_DIR:?Set the operator secret directory}/tailscale_authkey'}
   # The game's own secrets, read by db-setup only.
   db_admin_password: {file: '${LIAR_SECRETS_DIR:?Set the game secret directory}/db_admin_password'}

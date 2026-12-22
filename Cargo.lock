@@ -2024,9 +2024,13 @@ dependencies = [
 name = "liar-ops-protocol"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "hmac 0.13.0",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "ts-rs",
+ "zeroize",
 ]
 
 [[package]]
@@ -2053,6 +2057,7 @@ dependencies = [
  "hmac 0.13.0",
  "jsonwebtoken 11.1.0",
  "liar-core",
+ "liar-ops-protocol",
  "liar-protocol",
  "reqwest",
  "serde",

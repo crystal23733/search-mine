@@ -1436,6 +1436,18 @@
         "operator-live-listener"
       ],
       "acceptance": "대시보드 10초 갱신·관측 시각·지연 표시, 이용자·매치·실시간·데일리·작업 화면, 자료 없음과 0 구분·격리 안내·ko/en·키보드/낭독기, 실API·PG 브라우저 시험, 없는 기능 미표시"
+    },
+    {
+      "key": "operator-live-progress",
+      "issue": 278,
+      "milestone": "M8",
+      "title": "feat(server): 진행 매치의 진행률·연결 상태 게시",
+      "requirements": "FR20, NFR01/05",
+      "scenarios": "TS48",
+      "deps": [
+        "operator-live-listener"
+      ],
+      "acceptance": "진행 매치 목록에 좌석별 진행률(공개 칸 비율)·연결 상태를 더함, 보드·지뢰·lie·게이지·숫자 없음, 액터 잠금 경합 없이 읽기, 무효 종료(P3) 전에 병합"
     }
   ]
 }

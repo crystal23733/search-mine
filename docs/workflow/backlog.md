@@ -1,5 +1,9 @@
 # 마일스톤·작업 백로그
 
+## M9 SIGNAL MINES 그래픽 개편 (2026-12-22)
+
+[#280 설계 기록](https://github.com/crystal23733/search-mine/issues/280) · [설계24](../design/24-signal-mines-art.md)·[ADR0113](../adr/0113-signal-mines-art.md), FR03/04/05/08/09/11/17/18·NFR02/03/06/08·TS56~58. 선행 #249 병합/종료, #280 설계 병합 후 제품 이슈에서 정적 에셋·공개 FX·화면 개편 및 로컬 웹/E2E 검증. 기존 사람/실기기/성능 출구와 연계한다.
+
 ## M8 운영자 콘솔 (2026-12-21)
 
 [#260 설계 기록](https://github.com/crystal23733/search-mine/issues/260) · M8 · FR19~24/NFR01/02/05/06/07/08 · US19~30 · TS46~55. 사용자 선택(전체 운영 기능·Tailscale+패스키·3역할)을 [운영자 콘솔 PRD](../product/22-operator-console-PRD.md)·[설계23](../design/23-operator-console.md)·[ADR0112](../adr/0112-operator-console-scope-and-enforcement.md)에 반영한다. 문서/Mermaid 검사·리뷰/병합이 설계 출구다.

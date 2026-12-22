@@ -7,7 +7,7 @@ import sys
 from urllib.parse import unquote, urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
-SCENARIO_COUNT = 55
+SCENARIO_COUNT = 58
 PRODUCT = [
     "01-vision", "02-competitors", "03-segments-personas", "04-journey",
     "05-value-positioning", "06-lean-canvas", "07-monetization", "08-swot",
@@ -23,7 +23,7 @@ DESIGN = [
     "11-ads-consent", "12-security", "13-performance", "14-testing-strategy",
     "15-repo-structure", "16-observability-ops", "17-auth-privacy", "18-design-layout",
     "19-design-evolution", "20-multiplayer-rooms", "21-system-diagrams",
-    "22-operator-service", "23-operator-console",
+    "22-operator-service", "23-operator-console", "24-signal-mines-art",
 ]
 
 

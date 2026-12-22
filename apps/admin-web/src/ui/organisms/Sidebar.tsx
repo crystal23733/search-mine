@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import { MENU } from "../../routes";
 import { hoursAndMinutes, minutesLeft } from "../../services/time";
+import { AppLink } from "../atoms/AppLink";
 import { EnvironmentBadge, NetworkBadge } from "../atoms/Badge";
 import { Button } from "../atoms/Button";
 import { Icon } from "../atoms/Icon";
@@ -51,7 +52,7 @@ function OperatorCard() {
 }
 
 export function Sidebar({ path }: { path: string }) {
-  const { services, t } = useAdmin();
+  const { t } = useAdmin();
   const session = useSession();
   const [open, setOpen] = useState(false);
   const groups = MENU.map((group) => ({
@@ -92,24 +93,13 @@ export function Sidebar({ path }: { path: string }) {
               <ul aria-labelledby={`menu-${group.label}`}>
                 {group.routes.map((route) => (
                   <li key={route.path}>
-                    <a
+                    <AppLink
                       href={route.path}
                       aria-current={path === route.path ? "page" : undefined}
-                      onClick={(event) => {
-                        if (
-                          event.metaKey ||
-                          event.ctrlKey ||
-                          event.shiftKey ||
-                          event.button
-                        )
-                          return;
-                        event.preventDefault();
-                        setOpen(false);
-                        services.navigation.go(route.path);
-                      }}
+                      onFollow={() => setOpen(false)}
                     >
                       {t(route.label)}
-                    </a>
+                    </AppLink>
                   </li>
                 ))}
               </ul>

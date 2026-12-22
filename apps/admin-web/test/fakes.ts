@@ -1,5 +1,12 @@
 import type {
+  AccountDetail,
   AuditEventView,
+  DashboardView,
+  JobsView,
+  LiveMatchesView,
+  LiveRooms,
+  LiveSnapshot,
+  MatchDetail,
   OperatorView,
   SessionView,
 } from "@liar/admin-protocol";
@@ -55,6 +62,8 @@ export function sessionView(change: Partial<SessionView> = {}): SessionView {
       "read_own_access",
       "manage_own_sessions",
       "manage_own_passkeys",
+      "read_operations",
+      "read_players",
       "read_own_audit",
       "read_all_audit",
       "read_operators",
@@ -94,6 +103,232 @@ export function auditEvent(
     reason_code: null,
     detail: {},
     ...change,
+  };
+}
+
+export const PLAYER = "7f3a2c91-5d0e-4b8a-9c11-3e6f0a7d2b44";
+export const MATCH = "9c2e71a0-1b2c-4d3e-8f40-5a6b7c4b7d93";
+export const ROOM = "3d4e5f60-7182-4c93-8da4-b5c6d7e8f9a0";
+export const DAILY = `2026-12-22:v1:${"b".repeat(64)}`;
+
+export function liveSnapshot(change: Partial<LiveSnapshot> = {}): LiveSnapshot {
+  return {
+    observed_at: NOW - 2,
+    ready: true,
+    admission: "open",
+    duel_matches: 38,
+    bot_matches: 4,
+    race_matches: 9,
+    preparing_races: 1,
+    connections: 214,
+    connection_limit: 512,
+    queued: 6,
+    invite_rooms: 2,
+    waiting_rooms: 11,
+    playing_rooms: 9,
+    ready_boards: 184,
+    board_limit: 200,
+    ...change,
+  };
+}
+export function dashboardView(
+  change: Partial<DashboardView> = {},
+): DashboardView {
+  return {
+    now: NOW,
+    recovery: "active",
+    activity: { completed_matches: 1284, stopped_matches: 17, new_accounts: 0 },
+    weekly: [
+      {
+        week: "2026-12-14",
+        computed_at: NOW - 60,
+        complete: false,
+        participants: 412,
+        repeat_accounts: 120,
+        human_participations: 900,
+        bot_participations: 138,
+      },
+      {
+        week: "2026-12-07",
+        computed_at: NOW - 86_400,
+        complete: true,
+        participants: 398,
+        repeat_accounts: 101,
+        human_participations: 850,
+        bot_participations: 120,
+      },
+    ],
+    returning: {
+      cohort: "2026-12-13",
+      computed_at: NOW - 60,
+      complete: true,
+      sample_size: 86,
+      retained: 27,
+    },
+    live: {
+      state: "available",
+      observed_at: NOW - 2,
+      snapshot: liveSnapshot(),
+    },
+    ...change,
+  };
+}
+export function jobsView(): JobsView {
+  const run = (
+    job: JobsView["jobs"][number]["job"],
+    outcome: "succeeded" | "failed",
+    code: string,
+    ago: number,
+  ) => ({
+    job,
+    step: `${job}_step`,
+    outcome,
+    result_code: code,
+    started_at: NOW - ago - 5,
+    finished_at: NOW - ago,
+  });
+  const backup = run("backup", "succeeded", "ok", 3_600);
+  const failed = run("metrics", "failed", "pg_timeout", 600);
+  return {
+    now: NOW,
+    jobs: [
+      {
+        job: "backup",
+        last_succeeded: backup,
+        last_failed: null,
+        recent: [backup],
+      },
+      { job: "ledger", last_succeeded: null, last_failed: null, recent: [] },
+      { job: "retention", last_succeeded: null, last_failed: null, recent: [] },
+      {
+        job: "metrics",
+        last_succeeded: null,
+        last_failed: failed,
+        recent: [failed],
+      },
+    ],
+  };
+}
+export function liveMatches(
+  change: Partial<LiveMatchesView> = {},
+): LiveMatchesView {
+  return {
+    matches: [
+      {
+        match_id: MATCH,
+        kind: "race",
+        elapsed_seconds: 192,
+        participants: [
+          { account_id: PLAYER, nickname: "밤하늘지뢰" },
+          { account_id: OTHER, nickname: null },
+          { account_id: null, nickname: null },
+        ],
+      },
+    ],
+    next: null,
+    ...change,
+  };
+}
+export function liveRooms(change: Partial<LiveRooms> = {}): LiveRooms {
+  return {
+    rooms: [
+      {
+        room_id: ROOM,
+        public: false,
+        title: "주말 지뢰 모임",
+        capacity: 4,
+        members: 3,
+        phase: "playing",
+        host_nickname: "밤하늘지뢰",
+      },
+    ],
+    next: null,
+    ...change,
+  };
+}
+export function accountDetail(): AccountDetail {
+  return {
+    account: {
+      id: PLAYER,
+      nickname: "밤하늘지뢰",
+      created_on: "2026-09-03",
+      last_seen_on: "2026-12-20",
+    },
+    matches: [
+      {
+        match_id: MATCH,
+        mode: "room",
+        participants: 4,
+        with_bot: false,
+        reason: "clear",
+        ended_at: NOW - 3_600,
+        outcome: "win",
+        opened_safe: 186,
+        rank: 1,
+        tied: false,
+        forfeited: false,
+      },
+      {
+        match_id: OTHER,
+        mode: "duel",
+        participants: 2,
+        with_bot: true,
+        reason: "server_failure",
+        ended_at: NOW - 7_200,
+        outcome: "abort",
+        opened_safe: null,
+        rank: null,
+        tied: false,
+        forfeited: false,
+      },
+    ],
+    daily_records: 23,
+  };
+}
+export function matchDetail(): MatchDetail {
+  return {
+    match_id: MATCH,
+    mode: "room",
+    participants: 3,
+    rules_hash: "a".repeat(64),
+    ended_at: NOW - 3_600,
+    duration_ms: 312_000,
+    reason: "clear",
+    players: [
+      {
+        seat: 0,
+        kind: "account",
+        account_id: PLAYER,
+        nickname: "밤하늘지뢰",
+        outcome: "win",
+        opened_safe: 186,
+        rank: 1,
+        tied: false,
+        forfeited: false,
+      },
+      {
+        seat: 1,
+        kind: "bot",
+        account_id: null,
+        nickname: null,
+        outcome: "loss",
+        opened_safe: 90,
+        rank: 2,
+        tied: true,
+        forfeited: false,
+      },
+      {
+        seat: 2,
+        kind: "deleted",
+        account_id: null,
+        nickname: null,
+        outcome: null,
+        opened_safe: null,
+        rank: null,
+        tied: false,
+        forfeited: false,
+      },
+    ],
   };
 }
 
@@ -152,6 +387,30 @@ export function fakeApi(change: Partial<AdminApi> = {}): AdminApi {
     changeRole: done(),
     disable: done(),
     audit: vi.fn(async () => ({ events: [auditEvent()], next_before: null })),
+    dashboard: vi.fn(async () => dashboardView()),
+    jobs: vi.fn(async () => jobsView()),
+    search: vi.fn(async () => ({
+      accounts: [accountDetail().account],
+      match_id: null,
+      next: null,
+    })),
+    account: vi.fn(async () => accountDetail()),
+    matchDetail: vi.fn(async () => matchDetail()),
+    dailies: vi.fn(async () => [
+      { daily_id: DAILY, day: "2026-12-22", completions: 3, timed: 2 },
+    ]),
+    dailyRecords: vi.fn(async () => [
+      {
+        completion_id: "c1",
+        account_id: PLAYER,
+        nickname: "밤하늘지뢰",
+        mistakes: 1,
+        elapsed_ms: 83_456,
+        completed_at: NOW - 600,
+      },
+    ]),
+    liveRooms: vi.fn(async () => liveRooms()),
+    liveMatches: vi.fn(async () => liveMatches()),
     ...change,
   };
 }

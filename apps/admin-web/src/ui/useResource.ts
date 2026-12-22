@@ -1,6 +1,7 @@
 import type { AdminErrorCode } from "@liar/admin-protocol";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { AdminFailure } from "../services/api";
+import { useAdmin } from "./context";
 
 export type Resource<T> =
   | { kind: "loading"; value?: T }
@@ -11,19 +12,22 @@ export function failureCode(error: unknown): AdminErrorCode {
   return error instanceof AdminFailure ? error.code : "unavailable";
 }
 
-/** Loads on mount and on request; only the newest answer is shown. */
+/**
+ * Loads on mount and on request; only the newest answer is shown. A background reload keeps
+ * the shown value while it waits, and keeps it after a failure as well.
+ */
 export function useResource<T>(
-  load: () => Promise<T>,
-): [Resource<T>, () => Promise<void>] {
+  load: (background: boolean) => Promise<T>,
+): [Resource<T>, (background?: boolean) => Promise<void>] {
   const [resource, setResource] = useState<Resource<T>>({ kind: "loading" });
   const latest = useRef(0);
   const loader = useRef(load);
   loader.current = load;
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (background = false) => {
     const request = ++latest.current;
-    setResource(({ value }) => ({ kind: "loading", value }));
+    if (!background) setResource(({ value }) => ({ kind: "loading", value }));
     try {
-      const value = await loader.current();
+      const value = await loader.current(background);
       if (request === latest.current) setResource({ kind: "ready", value });
     } catch (error) {
       if (request === latest.current)
@@ -41,4 +45,14 @@ export function useResource<T>(
     };
   }, [reload]);
   return [resource, reload];
+}
+
+/** Live screens read again on their own, as background requests that never extend the idle limit. */
+export const REFRESH_EVERY = 10_000;
+export function useRefresh(reload: (background: boolean) => Promise<void>) {
+  const { services } = useAdmin();
+  useEffect(
+    () => services.clock.every(REFRESH_EVERY, () => void reload(true)),
+    [services, reload],
+  );
 }

@@ -65,6 +65,46 @@ describe("operator API requests", () => {
     expect(sent(1).url).toBe("/api/audit");
   });
 
+  it("reads the game with encoded values, and refreshes only live views in the background", async () => {
+    const replies = Array.from({ length: 11 }, () => reply(200, {}));
+    const { api, sent } = connect(...replies);
+    await api.dashboard(true);
+    await api.dashboard();
+    await api.jobs();
+    await api.search("a b&c", "x/y");
+    await api.search("밤하");
+    await api.account("a/b");
+    await api.matchDetail("m?1");
+    await api.dailies();
+    await api.dailyRecords("2026-12-22:v1:b");
+    await api.liveRooms(undefined, true);
+    await api.liveMatches("c&d");
+    expect(Array.from({ length: 11 }, (_, index) => sent(index).url)).toEqual([
+      "/api/dashboard",
+      "/api/dashboard",
+      "/api/jobs",
+      "/api/search?q=a+b%26c&after=x%2Fy",
+      "/api/search?q=%EB%B0%A4%ED%95%98",
+      "/api/accounts/a%2Fb",
+      "/api/matches/m%3F1",
+      "/api/dailies",
+      "/api/dailies/2026-12-22%3Av1%3Ab/records",
+      "/api/live/rooms",
+      "/api/live/matches?cursor=c%26d",
+    ]);
+    const background = (index: number) =>
+      (sent(index).headers as Record<string, string>)[
+        "x-liar-admin-background"
+      ];
+    expect([0, 1, 9, 10].map(background)).toEqual([
+      "1",
+      undefined,
+      "1",
+      undefined,
+    ]);
+    expect(sent(0).method).toBe("GET");
+  });
+
   it("asks again once after a burst, and never repeats a change", async () => {
     const limited = () => reply(429, { error: "rate_limited" });
     const read = connect(limited(), reply(200, []));

@@ -1,5 +1,5 @@
 import type { MessageKey } from "../services/i18n";
-import { HOME } from "../routes";
+import { ME } from "../routes";
 import { Button } from "../ui/atoms/Button";
 import { useAdmin } from "../ui/context";
 import { PageLayout } from "../ui/templates/PageLayout";
@@ -16,7 +16,7 @@ export function Unavailable({
   return (
     <PageLayout title={t(title)} caption={hint && t(hint)}>
       <div>
-        <Button onClick={() => services.navigation.go(HOME)}>
+        <Button onClick={() => services.navigation.go(ME)}>
           {t("app.to_me")}
         </Button>
       </div>

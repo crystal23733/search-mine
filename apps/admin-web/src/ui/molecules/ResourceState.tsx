@@ -1,3 +1,5 @@
+import type { AdminErrorCode } from "@liar/admin-protocol";
+import type { MessageKey } from "../../services/i18n";
 import { Button } from "../atoms/Button";
 import { Notice } from "../atoms/Notice";
 import { useAdmin } from "../context";
@@ -7,15 +9,20 @@ import type { Resource } from "../useResource";
 export function ResourceState<T>({
   resource,
   reload,
+  messages = {},
 }: {
   resource: Resource<T>;
   reload(): void;
+  /** Words for a refusal that means something particular on this screen. */
+  messages?: Partial<Record<AdminErrorCode, MessageKey>>;
 }) {
   const { t } = useAdmin();
   if (resource.kind === "failed")
     return (
       <div class="resource-state">
-        <Notice tone="danger">{t(`error.${resource.code}`)}</Notice>
+        <Notice tone="danger">
+          {t(messages[resource.code] ?? `error.${resource.code}`)}
+        </Notice>
         <Button onClick={reload}>{t("app.retry")}</Button>
       </div>
     );

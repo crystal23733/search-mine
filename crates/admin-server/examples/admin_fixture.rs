@@ -12,20 +12,24 @@ use axum::{
 };
 use database::Database;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
-use liar_admin_protocol::Environment;
+use liar_admin_protocol::{
+    Admission, Environment, LiveMatchKind, LiveRoom, LiveRoomPhase, LiveRooms, LiveSnapshot,
+};
 use liar_admin_server::{
-    domain::{DigestKeys, InvitationCode, pkce_challenge},
+    domain::{AdminError, DigestKeys, InvitationCode, pkce_challenge},
     http::{self, AdminConfig},
     infra::{GoogleEndpoints, GoogleOidc, PgReadModel, PgStore, WebauthnPasskeys},
-    ports::{Clock, OperatorStore},
+    ports::{Clock, LiveFeed, OperatorStore, PortFuture},
 };
+use liar_ops_protocol::live::{LiveMatch, LiveMatches};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sqlx::PgPool;
 use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicI64, Ordering},
+        atomic::{AtomicBool, AtomicI64, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -50,6 +54,104 @@ impl Clock for FixtureClock {
     }
 }
 
+/// Stands in for the game server's private listener, which a browser test cannot start.
+struct FixtureLive {
+    up: AtomicBool,
+    clock: Arc<FixtureClock>,
+    player: Uuid,
+}
+impl FixtureLive {
+    fn answer<T: Send + 'static>(&self, value: T) -> PortFuture<'_, T> {
+        let up = self.up.load(Ordering::SeqCst);
+        Box::pin(async move { up.then_some(value).ok_or(AdminError::LiveUnavailable) })
+    }
+}
+impl LiveFeed for FixtureLive {
+    fn snapshot(&self) -> PortFuture<'_, LiveSnapshot> {
+        self.answer(LiveSnapshot {
+            observed_at: self.clock.now(),
+            ready: true,
+            admission: Admission::Open,
+            duel_matches: 1,
+            bot_matches: 0,
+            race_matches: 1,
+            preparing_races: 0,
+            connections: 5,
+            connection_limit: 512,
+            queued: 2,
+            invite_rooms: 1,
+            waiting_rooms: 1,
+            playing_rooms: 1,
+            ready_boards: 3,
+            board_limit: 4,
+        })
+    }
+    fn rooms(&self, _: Option<Uuid>) -> PortFuture<'_, LiveRooms> {
+        self.answer(LiveRooms {
+            rooms: vec![LiveRoom {
+                room_id: "3d4e5f60-7182-4c93-8da4-b5c6d7e8f9a0".into(),
+                public: true,
+                title: "<b>주말 지뢰 모임</b>".into(),
+                capacity: 4,
+                members: 3,
+                phase: LiveRoomPhase::Playing,
+                host_nickname: "밤하늘지뢰".into(),
+            }],
+            next: None,
+        })
+    }
+    fn matches(&self, _: Option<Uuid>) -> PortFuture<'_, LiveMatches> {
+        self.answer(LiveMatches {
+            matches: vec![LiveMatch {
+                match_id: "9c2e71a0-1b2c-4d3e-8f40-5a6b7c4b7d93".into(),
+                kind: LiveMatchKind::Race,
+                elapsed_seconds: 192,
+                accounts: vec![Some(self.player.to_string()), None],
+            }],
+            next: None,
+        })
+    }
+}
+
+/// Finished games the read screens show. The seed and replay markers must never reach a page.
+async fn seed(root: &PgPool) -> Uuid {
+    let player = Uuid::new_v4();
+    let rival = Uuid::new_v4();
+    let statements = format!(
+        "INSERT INTO service_recovery_control SELECT true,'active',oid::bigint,'public'::regnamespace::oid::bigint,gen_random_uuid(),0 FROM pg_database WHERE datname=current_database();
+        INSERT INTO auth_accounts(id,nickname,created_at,last_seen_at) VALUES('{player}','밤하늘지뢰','2026-09-03T15:59:59Z',now()),('{rival}','쿼카','2026-10-01T00:00:00Z',now());
+        INSERT INTO online_match_results(id,rules_hash,secret_seed,end_elapsed_ms,reason,recorded_at,seed_expires_at,retention_started_at,room_id,participant_count) VALUES
+            ('0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d',repeat('a',64),decode('5ec2e75eed5ec2e7','hex'),61000,'clear',now()-interval '1 hour',now()+interval '1 hour',now()-interval '1 hour',NULL,2),
+            ('1b2c3d4e-5f60-4b7c-9d8e-0f1a2b3c4d5e',repeat('a',64),decode('5ec2e75eed5ec2e7','hex'),312000,'clear',now()-interval '2 hours',now()+interval '1 hour',now()-interval '2 hours','{rival}',3);
+        INSERT INTO online_match_players(match_id,seat,account_id,is_bot,outcome,opened_safe,mistakes,accusations,correct_accusations,participant_count,rank) VALUES
+            ('0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d',0,'{player}',false,'win',201,1,2,1,2,NULL),
+            ('0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d',1,'{rival}',false,'loss',143,2,1,0,2,NULL),
+            ('1b2c3d4e-5f60-4b7c-9d8e-0f1a2b3c4d5e',0,'{player}',false,'win',186,0,0,0,3,1),
+            ('1b2c3d4e-5f60-4b7c-9d8e-0f1a2b3c4d5e',1,NULL,true,'loss',90,1,0,0,3,2),
+            ('1b2c3d4e-5f60-4b7c-9d8e-0f1a2b3c4d5e',2,'{rival}',false,'loss',90,1,0,0,3,2);
+        INSERT INTO daily_definitions SELECT to_char(d,'YYYY-MM-DD')||':v1:'||repeat('b',64),d,1,'{{}}',d::timestamp AT TIME ZONE 'UTC',(d::timestamp AT TIME ZONE 'UTC')+interval '604800 seconds' FROM (SELECT (now() AT TIME ZONE 'UTC')::date AS d) x;
+        INSERT INTO daily_completions(id,account_id,daily_id,attempt_id,replay_digest,opened_safe,mistakes,replayed_elapsed_ms,completed_at,replay_json,replay_expires_at,record_expires_at,verified_elapsed_ms)
+            SELECT gen_random_uuid(),'{player}',d.id,gen_random_uuid(),decode(repeat('d16e57d1',8),'hex'),200,1,83456,t,'{{\"marker\":\"replay-marker\"}}',t+interval '604800 seconds',t+interval '7776000 seconds',83456
+            FROM daily_definitions d, (SELECT date_trunc('second',now())-interval '10 minutes' AS t) x;
+        INSERT INTO ops_job_runs(job,step,outcome,result_code,started_at,finished_at) VALUES
+            ('backup','backup_create','succeeded','ok',now()-interval '1 hour',now()-interval '59 minutes'),
+            ('metrics','cycle','failed','pg_timeout',now()-interval '10 minutes',now()-interval '10 minutes');
+        INSERT INTO product_metric_aggregates(metric,period,computed_at,observed_through,expires_at,complete,participants,repeat_accounts,human_participations,bot_participations)
+            VALUES('weekly_nsm',DATE '2026-12-14',extract(epoch from now())::bigint,extract(epoch from now())::bigint,253402300799,false,412,120,900,138);
+        INSERT INTO product_metric_aggregates(metric,period,computed_at,observed_through,expires_at,complete,sample_size,retained)
+            VALUES('d7','2026-12-13',extract(epoch from now())::bigint,extract(epoch from now())::bigint,253402300799,true,86,27);"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(statements))
+        .execute(root)
+        .await
+        .unwrap();
+    player
+}
+async fn live_switch(State(fixture): Shared, Path(state): Path<String>) -> StatusCode {
+    fixture.live.up.store(state == "up", Ordering::SeqCst);
+    StatusCode::NO_CONTENT
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Consent {
     redirect_uri: String,
@@ -60,6 +162,7 @@ struct Consent {
 }
 struct Fixture {
     clock: Arc<FixtureClock>,
+    live: Arc<FixtureLive>,
     store: Arc<PgStore>,
     consents: Mutex<HashMap<String, Consent>>,
     /// Single-use codes with the account that was chosen.
@@ -162,8 +265,14 @@ async fn main() {
         serving,
         reads,
     } = Database::create("admin_browser").await;
+    let player = seed(&root).await;
     root.close().await;
     let clock = Arc::new(FixtureClock::default());
+    let live = Arc::new(FixtureLive {
+        up: AtomicBool::new(true),
+        clock: clock.clone(),
+        player,
+    });
     let store = Arc::new(PgStore::new(serving));
     let reads = Arc::new(PgReadModel::new(reads));
     let provider = Url::parse(&format!("http://{LISTEN}")).unwrap();
@@ -182,7 +291,7 @@ async fn main() {
         store.clone(),
         http::ReadPorts {
             model: reads.clone(),
-            live: Arc::new(liar_admin_server::ports::NoLiveFeed),
+            live: live.clone(),
         },
         Arc::new(oidc),
         Arc::new(WebauthnPasskeys::new(&Url::parse(ORIGIN).unwrap()).unwrap()),
@@ -201,8 +310,10 @@ async fn main() {
         .route("/__fixture/keys", get(keys))
         .route("/__fixture/clock/{seconds}", post(advance))
         .route("/__fixture/bootstrap", post(bootstrap))
+        .route("/__fixture/live/{state}", post(live_switch))
         .with_state(Arc::new(Fixture {
             clock,
+            live,
             store: store.clone(),
             consents: Mutex::default(),
             codes: Mutex::default(),

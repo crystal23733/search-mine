@@ -70,7 +70,7 @@ test("the first owner registers with the host's code and signs in again", async 
   const { page, context } = owner;
   const code = await (await page.request.post("/__fixture/bootstrap")).text();
   await register(owner, code.toLowerCase(), "첫 관리자", "업무용 노트북");
-  await expect(page).toHaveURL(/\/me$/);
+  await expect(page).toHaveURL(/\/dashboard$/);
   const [session, ...others] = await context.cookies();
   expect(others).toEqual([]);
   expect(session).toMatchObject({
@@ -86,6 +86,7 @@ test("the first owner registers with the host's code and signs in again", async 
     ),
   ).toBe("{}");
   expect((await page.request.post("/__fixture/bootstrap")).status()).toBe(409);
+  await open(page, "내 계정");
   await expect(row(page, "업무용 노트북")).toContainText(
     "마지막 패스키는 삭제할 수 없습니다",
   );
@@ -104,7 +105,7 @@ test("the first owner registers with the host's code and signs in again", async 
   );
   await owner.authenticator.verify(true);
   await page.getByRole("button", { name: "패스키로 로그인" }).click();
-  await expect(page.getByRole("heading", { name: "내 계정" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "대시보드" })).toBeVisible();
 });
 
 test("the owner invites a moderator, who sees only their own part", async () => {
@@ -127,6 +128,11 @@ test("the owner invites a moderator, who sees only their own part", async () => 
   await register(moderator, code, "둘째 운영자", "집 데스크톱");
   const { page: theirs } = moderator;
   await expect(theirs.getByRole("navigation").getByRole("link")).toHaveText([
+    "대시보드",
+    "실시간 방·매치",
+    "이용자 검색",
+    "데일리",
+    "작업 현황",
     "감사 로그",
     "내 계정",
   ]);
@@ -172,7 +178,13 @@ test("changing a role ends that operator's session at once", async () => {
     theirs.getByText("세션이 끝났습니다. 다시 로그인하세요."),
   ).toBeVisible();
   await signIn(moderator);
+  // A viewer reads the game but keeps no audit log of their own.
   await expect(theirs.getByRole("navigation").getByRole("link")).toHaveText([
+    "대시보드",
+    "실시간 방·매치",
+    "이용자 검색",
+    "데일리",
+    "작업 현황",
     "내 계정",
   ]);
 });
@@ -219,10 +231,11 @@ test("a second passkey can be added and removed, and another session ended", asy
   // The same person signs in from another tab's cookie jar, then this one ends it.
   await page.getByRole("button", { name: "로그아웃" }).click();
   await signIn(owner);
-  await expect(page.getByRole("heading", { name: "내 계정" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "대시보드" })).toBeVisible();
   const kept = await owner.context.cookies();
   await owner.context.clearCookies();
   await signIn(owner);
+  await open(page, "내 계정");
   await expect(
     page.getByRole("rowheader", { name: /다른 기기/ }),
   ).toBeVisible();
@@ -272,7 +285,15 @@ test("English, small screens and the keyboard work", async () => {
 
   for (const width of [360, 390, 1024]) {
     await page.setViewportSize({ width, height: 800 });
-    for (const path of ["/me", "/operators", "/audit"]) {
+    for (const path of [
+      "/me",
+      "/operators",
+      "/audit",
+      "/dashboard",
+      "/live",
+      "/dailies",
+      "/jobs",
+    ]) {
       await page.goto(path);
       await expect(page.locator("table").first()).toBeVisible();
       const overflow = await page.evaluate(
@@ -300,8 +321,120 @@ test("English, small screens and the keyboard work", async () => {
   await expect(invite).toBeFocused();
 });
 
+test("the owner reads the game without any secret reaching a page", async () => {
+  const { page } = owner;
+  const secrets = /5ec2e75e|replay-marker|d16e57d1|google-owner/;
+  const clean = async () =>
+    expect(await page.locator("body").innerText()).not.toMatch(secrets);
+
+  await open(page, "대시보드");
+  await expect(
+    page.getByText(/^관측 \d\d:\d\d:\d\d · \d+초 전$/),
+  ).toBeVisible();
+  await expect(page.getByRole("group", { name: "활성 매치" })).toContainText(
+    "1:1 1 · 봇 0 · 다인 1",
+  );
+  await expect(
+    page.getByRole("group", { name: "24시간 완료 매치" }),
+  ).toContainText("2중단 0");
+  await expect(page.getByRole("group", { name: "복구 격리" })).toContainText(
+    "해제 · 조회 가능",
+  );
+  await expect(page.getByRole("row", { name: /2026-12-14/ })).toContainText(
+    "412",
+  );
+  await expect(page.getByText("31.4%")).toBeVisible();
+  await expect(page.getByRole("row", { name: /지표 집계/ })).toContainText(
+    "pg_timeout",
+  );
+  await clean();
+  await shot(page, "10-dashboard");
+
+  // The game server stops answering: no number stays on screen as if it were current.
+  await page.request.post("/__fixture/live/down");
+  await expect(
+    page.getByText(/^게임 서버 응답 없음 · 마지막 관측 \d\d:\d\d:\d\d$/),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("group", { name: "활성 매치" })).toHaveText(
+    "활성 매치—자료 없음",
+  );
+  await shot(page, "11-dashboard-unavailable");
+  await page.request.post("/__fixture/live/up");
+
+  await open(page, "실시간 방·매치");
+  await expect(page.locator("mark", { hasText: "4b7d93" })).toBeVisible();
+  // A room name is shown as the text a player typed, never as markup.
+  await expect(
+    page.getByRole("cell", { name: "<b>주말 지뢰 모임</b>" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /종료|초기화/ })).toHaveCount(
+    0,
+  );
+  await clean();
+  await shot(page, "12-live");
+  await page
+    .getByRole("list", { name: /4b7d93/ })
+    .getByRole("link", { name: "밤하늘지뢰" })
+    .click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "밤하늘지뢰",
+  );
+  await expect(page.locator("tbody tr")).toHaveCount(2);
+  await expect(
+    page.getByRole("group", { name: "공식 데일리 완료 (90일)" }),
+  ).toContainText("1");
+  await clean();
+  await shot(page, "13-player");
+
+  await page.getByRole("link", { name: /3c4d5e/ }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "매치 3c4d5e",
+  );
+  await expect(page.locator("tbody")).toContainText("2봇패902");
+  await expect(page.getByText("05:12")).toBeVisible();
+  await clean();
+  await shot(page, "14-match");
+
+  await open(page, "이용자 검색");
+  await page.getByLabel("검색어").fill("a");
+  await page.getByRole("button", { name: "검색" }).click();
+  await expect(page.getByRole("alert")).toHaveText(/닉네임 앞 2~16자/);
+  await page.getByLabel("검색어").fill("밤하");
+  await page.getByRole("button", { name: "검색" }).click();
+  await expect(page.getByRole("link", { name: "밤하늘지뢰" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "쿼카" })).toHaveCount(0);
+  expect(page.url()).not.toContain("밤하");
+  await shot(page, "15-search");
+
+  await open(page, "데일리");
+  await page.getByRole("button", { name: /기록 보기/ }).click();
+  await expect(page.getByRole("row", { name: /1:23\.456/ })).toContainText(
+    "밤하늘지뢰",
+  );
+  await clean();
+  await shot(page, "16-daily");
+
+  await open(page, "작업 현황");
+  await expect(page.getByRole("region", { name: "권리 원장" })).toContainText(
+    "최근 90일 동안 기록이 없습니다",
+  );
+  await expect(page.getByRole("region", { name: "지표 집계" })).toContainText(
+    "pg_timeout",
+  );
+  await shot(page, "17-jobs");
+
+  // Each opened player and match left one audit record, the searches none.
+  await open(page, "감사 로그");
+  await expect(page.locator("tbody")).toContainText("account.viewed");
+  await expect(page.locator("tbody")).toContainText("match.viewed");
+  await expect(
+    page.locator("tbody .table__id", { hasText: "account.viewed" }),
+  ).toHaveCount(1);
+});
+
 test("a disabled operator is refused exactly like a stranger", async () => {
   const { page } = owner;
+  await open(page, "운영자");
   await row(page, "둘째 운영자")
     .getByRole("button", { name: "비활성화" })
     .click();

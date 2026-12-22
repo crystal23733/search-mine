@@ -93,8 +93,8 @@ describe("signing in", () => {
     expect(services.api.signIn).toHaveBeenCalledWith(
       "answered:assertion-question",
     );
-    await waitFor(() => expect(title()).toBe("내 계정"));
-    expect(services.navigation.current().pathname).toBe("/me");
+    await waitFor(() => expect(title()).toBe("대시보드"));
+    expect(services.navigation.current().pathname).toBe("/dashboard");
   });
 
   it("starts over when the sign-in took too long", async () => {

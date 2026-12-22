@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import { expect, test, vi } from "vitest";
 import { DEFAULT_RULES, type GameView } from "@liar/protocol";
 import { Board } from "./Board";
+import { AttackEffect } from "../atoms/AttackEffect";
 import { Ui, type UiContext } from "../context";
 import { createI18n } from "../../services/i18n";
 import {
@@ -268,4 +269,58 @@ test("render failure releases the adapter immediately and retains DOM commands",
   expect(screen.getByRole("grid").getAttribute("data-renderer")).toBe("dom");
   fireEvent.click(screen.getAllByRole("gridcell")[0]);
   expect(onAction).toHaveBeenCalledExactlyOnceWith({ type: "open", cell: 0 });
+});
+
+test("only a newly revealed public mine plays its effect and reduced motion removes it", async () => {
+  const { view, rerender, tree, ui, container } = await setup();
+  expect(container.querySelector("[data-effect]")).toBeNull();
+  const revealed: GameView = {
+    ...view,
+    revision: 2,
+    own: {
+      ...view.own,
+      cells: view.own.cells.map((cell) =>
+        cell.cell === 0 ? { ...cell, state: "mine" } : cell,
+      ),
+      stun_ms: 3000,
+    },
+  };
+  rerender(tree(revealed));
+  await waitFor(() =>
+    expect(container.querySelector('[data-effect="explosion"]')).not.toBeNull(),
+  );
+  expect(screen.getByRole("gridcell", { name: "A1, mine" })).toBeTruthy();
+  ui.preferences = { ...ui.preferences, motion: "reduce" };
+  rerender(tree(revealed));
+  await waitFor(() =>
+    expect(container.querySelector("[data-effect]")).toBeNull(),
+  );
+  ui.preferences = { ...ui.preferences, motion: "system" };
+  rerender(tree(revealed));
+  await waitFor(() =>
+    expect(container.querySelector("[data-effect]")).toBeNull(),
+  );
+});
+
+test("own attack motion is one-shot and never replays a mounted confirmation", async () => {
+  const board = await setup();
+  const { ui } = board;
+  board.unmount();
+  const tree = (confirmed: number) => (
+    <Ui.Provider value={ui}>
+      <AttackEffect confirmed={confirmed} />
+    </Ui.Provider>
+  );
+  const { container, rerender, unmount } = render(tree(1));
+  expect(container.querySelector("[data-effect]")).toBeNull();
+  rerender(tree(2));
+  await waitFor(() =>
+    expect(container.querySelector('[data-effect="attack"]')).not.toBeNull(),
+  );
+  ui.preferences = { ...ui.preferences, motion: "reduce" };
+  rerender(tree(2));
+  await waitFor(() =>
+    expect(container.querySelector("[data-effect]")).toBeNull(),
+  );
+  unmount();
 });

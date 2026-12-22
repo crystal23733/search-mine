@@ -287,6 +287,13 @@ class Smoke:
             width, height = map(int, icon["sizes"].split("x"))
             require(code == 200 and "image/png" in icon_headers["content-type"][0] and png[:8] == bytes.fromhex("89504e470d0a1a0a"), "PWA icon is missing or HTML")
             require(int.from_bytes(png[16:20], "big") == width and int.from_bytes(png[20:24], "big") == height, "PWA icon dimensions mismatch")
+        for name in ["tile-closed", "tile-open", "flag-yellow", "mine", "fx-explosion", "fx-attack", "fx-reflect", "key-art"]:
+            code, art_headers, raw = self.request(f"/art/signal-mines/{name}.webp")
+            require(code == 200 and "image/webp" in art_headers["content-type"][0] and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP", "Game artwork is missing or HTML")
+            require(art_headers["cache-control"] == ["no-cache"], "Versioned worker assets must revalidate over HTTP")
+        code, art_headers, _ = self.request("/art/signal-mines/absent-fixture.webp")
+        require(code == 404 and art_headers["cache-control"] == ["no-store"], "Missing game art must fail without caching")
+        self.results["signal_art"] = True
         require("manifest-src 'self'" in headers["content-security-policy"][0], "PWA manifest CSP absent")
         self.results["pwa_manifest_and_icons"] = True
         self.results["public_documents"] = 32

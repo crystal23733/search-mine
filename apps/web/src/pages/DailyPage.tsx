@@ -8,6 +8,7 @@ import { dailyShare, shareMosaic, shareText } from "../services/daily-share";
 import { Board } from "../ui/organisms/Board";
 import { MatchLayout } from "../ui/templates/MatchLayout";
 import { Card } from "../ui/atoms/Card";
+import { ResultArtwork } from "../ui/atoms/ResultArtwork";
 import { Button } from "../ui/atoms/Button";
 import { NavLink } from "../ui/molecules/NavLink";
 export function DailyPage() {
@@ -163,6 +164,10 @@ export function DailyPage() {
               </Card>
               {view.phase === "finished" && (
                 <Card>
+                  <ResultArtwork
+                    outcome={view.completed ? "win" : "loss"}
+                    compact
+                  />
                   <h2 aria-live="polite">
                     {t(view.completed ? "daily.complete" : "daily.incomplete")}
                   </h2>

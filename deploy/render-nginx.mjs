@@ -45,7 +45,7 @@ ${LOCALES.flatMap(locale => indexable.map(route => `    "200:/${locale}${route =
 map "$status:$uri" $response_cache {
     default $document_cache;
     ~^200:/assets/[a-zA-Z0-9_/-]+-[a-zA-Z0-9_-]+\\.(?:js|css|wasm)$ "public, max-age=31536000, immutable";
-    ~^200:/(?:core/|icons/|manifest\\.webmanifest|service-worker\\.js|robots\\.txt|sitemap\\.xml) "no-cache";
+    ~^200:/(?:core/|icons/|art/signal-mines/|manifest\\.webmanifest|service-worker\\.js|robots\\.txt|sitemap\\.xml) "no-cache";
     ~^[0-9]+:/(?:api/|health/) "no-store";
 }
 map $http_upgrade $connection_upgrade {

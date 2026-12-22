@@ -8,6 +8,8 @@ import { MatchSummary } from "../ui/organisms/MatchSummary";
 import { MatchLayout } from "../ui/templates/MatchLayout";
 import { Button } from "../ui/atoms/Button";
 import { Card } from "../ui/atoms/Card";
+import { ArtIcon } from "../ui/atoms/ArtIcon";
+import { AttackEffect } from "../ui/atoms/AttackEffect";
 import { PlayBasics } from "../ui/molecules/PlayBasics";
 import { coordinate } from "../board/presentation";
 const returnPaths = new Set([
@@ -82,7 +84,16 @@ export function TutorialPage() {
         <div class="tutorial-layout">
           <MatchLayout
             guide={
-              <Card class="lesson-card">
+              <Card class="lesson-card attack-feedback">
+                <AttackEffect confirmed={state.confirmedAttack} />
+                <ArtIcon
+                  name={
+                    view.stage === "complete"
+                      ? "mascot-happy"
+                      : "mascot-default"
+                  }
+                  class="tutorial-mascot"
+                />
                 <h2 aria-live="polite">{t(`tutorial.${view.stage}.title`)}</h2>
                 <p>{t(`tutorial.${view.stage}.hint`, { cell })}</p>
                 {targetCell !== undefined && (
@@ -103,6 +114,9 @@ export function TutorialPage() {
                       void controller.submit(expected);
                     }}
                   >
+                    {expected.type === "attack" && (
+                      <ArtIcon name="icon-attack" />
+                    )}
                     {t(`tutorial.${view.stage}.action`, { cell })}
                   </Button>
                 )}

@@ -2,6 +2,7 @@
 import type { JSX } from "preact";
 import type { PublicCell } from "@liar/protocol";
 import { cellText } from "../../board/presentation";
+import { BoardSymbol } from "./BoardSymbol";
 export function Cell({
   cell,
   label,
@@ -34,7 +35,15 @@ export function Cell({
       aria-disabled={locked}
       tabIndex={selected ? 0 : -1}
     >
-      <span aria-hidden="true">{cellText(cell)}</span>
+      {cell.flagged || cell.state === "mine" ? (
+        <BoardSymbol
+          key={cell.flagged ? "flag" : "mine"}
+          kind={cell.flagged ? "flag" : "mine"}
+          fallback={cellText(cell)}
+        />
+      ) : (
+        <span aria-hidden="true">{cellText(cell)}</span>
+      )}
     </td>
   );
 }

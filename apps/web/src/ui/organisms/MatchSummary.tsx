@@ -1,6 +1,8 @@
 import type { GameView } from "@liar/protocol";
 import { useUi } from "../context";
 import { Card } from "../atoms/Card";
+import { ArtIcon } from "../atoms/ArtIcon";
+import { ResultArtwork } from "../atoms/ResultArtwork";
 export function MatchSummary({
   view,
   opponent,
@@ -41,14 +43,16 @@ export function MatchSummary({
             })}
           </output>
         )}
-        <p>
+        <p class="player-label">
+          <ArtIcon name="avatar-scout" class="player-portrait" />
           {ownName ?? t("match.you")}{" "}
           <strong data-testid="own-progress">
             {number(safe)} / {number(total)}
           </strong>
         </p>
         <progress aria-label={t("match.you")} value={safe} max={total} />
-        <p>
+        <p class="player-label">
+          <ArtIcon name="avatar-striker" class="player-portrait" />
           {opponent}{" "}
           <strong data-testid="bot-progress">
             {number(view.opponent.opened_safe)} / {number(total)}
@@ -68,7 +72,10 @@ export function MatchSummary({
         )}
       </Card>
       <Card>
-        <h2>{t("match.gauge")}</h2>
+        <h2 class="art-heading">
+          <ArtIcon name="icon-attack" />
+          {t("match.gauge")}
+        </h2>
         <p>
           <strong data-testid="gauge">
             {number(view.own.gauge)} / {number(rules.gauge_capacity)}
@@ -90,6 +97,7 @@ export function MatchSummary({
       </Card>
       {view.result && (
         <Card>
+          <ResultArtwork outcome={view.result.outcome} compact />
           <h2 aria-live="polite">{t(`match.result.${view.result.outcome}`)}</h2>
           <p>{t(`match.reason.${view.result.reason}`)}</p>
         </Card>

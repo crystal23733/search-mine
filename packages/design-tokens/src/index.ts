@@ -1,13 +1,13 @@
 // Generated from tokens.json; do not edit.
 export const COLORS = {
-  "background": 725013,
-  "surface": 1383716,
-  "raised": 2108470,
-  "border": 3425108,
-  "text": 16052454,
-  "muted": 10924989,
-  "accent": 16038726,
-  "on-accent": 1512202,
+  "background": 529182,
+  "surface": 1057329,
+  "raised": 1585988,
+  "border": 3561322,
+  "text": 15857660,
+  "muted": 11585237,
+  "accent": 5825781,
+  "on-accent": 529182,
   "success": 4772784,
   "danger": 16022138,
   "number1": 7387391,
@@ -18,7 +18,7 @@ export const COLORS = {
   "number6": 4772784,
   "number7": 16052454,
   "number8": 10924989,
-  "closed": 2634819
+  "closed": 3293004
 } as const;
 export const HIGH_CONTRAST_COLORS = {
   "background": 0,
@@ -27,8 +27,8 @@ export const HIGH_CONTRAST_COLORS = {
   "border": 10924989,
   "text": 16777215,
   "muted": 14411247,
-  "accent": 16038726,
-  "on-accent": 1512202,
+  "accent": 5825781,
+  "on-accent": 529182,
   "success": 4772784,
   "danger": 16022138,
   "number1": 7387391,
@@ -39,5 +39,5 @@ export const HIGH_CONTRAST_COLORS = {
   "number6": 4772784,
   "number7": 16052454,
   "number8": 10924989,
-  "closed": 2634819
+  "closed": 3293004
 } as const;

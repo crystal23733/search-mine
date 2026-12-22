@@ -1,13 +1,13 @@
 /* Generated from tokens.json; do not edit. */
 :root {
-  --color-background: #0b1015;
-  --color-surface: #151d24;
-  --color-raised: #202c36;
-  --color-border: #344354;
-  --color-text: #f4f0e6;
-  --color-muted: #a6b3bd;
-  --color-accent: #f4bb46;
-  --color-on-accent: #17130a;
+  --color-background: #08131e;
+  --color-surface: #102231;
+  --color-raised: #183344;
+  --color-border: #36576a;
+  --color-text: #f1f7fc;
+  --color-muted: #b0c6d5;
+  --color-accent: #58e4f5;
+  --color-on-accent: #08131e;
   --color-success: #48d3b0;
   --color-danger: #f47a7a;
   --color-number1: #70b8ff;
@@ -18,7 +18,7 @@
   --color-number6: #48d3b0;
   --color-number7: #f4f0e6;
   --color-number8: #a6b3bd;
-  --color-closed: #283443;
+  --color-closed: #323f4c;
   --space-xs: 4px;
   --space-sm: 8px;
   --space-md: 12px;

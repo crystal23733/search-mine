@@ -5,7 +5,7 @@ import { Card } from "../ui/atoms/Card";
 import { NavLink } from "../ui/molecules/NavLink";
 import { ModeCard } from "../ui/molecules/ModeCard";
 import { AccountCard } from "../ui/organisms/AccountCard";
-import { DecorativeBoard } from "../ui/organisms/DecorativeBoard";
+import { art } from "../board/art";
 import { useSnapshot } from "../ui/useSnapshot";
 export function HomePage() {
   const { t, locale, services } = useUi();
@@ -52,7 +52,9 @@ export function HomePage() {
             <NavLink path="/results">{t("result.latest")}</NavLink>
           )}
         </div>
-        <DecorativeBoard />
+        <div class="hero-art" aria-hidden="true">
+          <img src={art("key-art")} width={1200} height={675} alt="" />
+        </div>
       </section>
       <section class="mode-grid">
         <ModeCard
@@ -69,14 +71,14 @@ export function HomePage() {
         />
         <div class="desktop-rule">
           <Card>
-            <span class="step-number">1</span>
+            <img class="step-art" src={art("icon-scan")} alt="" />
             <h2>{t("home.open")}</h2>
             <p>{t("home.openHint")}</p>
           </Card>
         </div>
         <div class="desktop-rule">
           <Card>
-            <span class="step-number amber">2</span>
+            <img class="step-art" src={art("icon-attack")} alt="" />
             <h2>{t("home.attack")}</h2>
             <p>{t("home.attackHint")}</p>
           </Card>

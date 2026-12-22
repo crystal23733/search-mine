@@ -84,6 +84,7 @@ export default defineConfig(({ mode }) => {
           rollupFormat: "iife",
           globPatterns: [
             "**/*.{js,css,html,wasm,png,webmanifest}",
+            "art/signal-mines/*.webp",
             ...(site ? ["policies/*.json"] : []),
           ],
           globIgnores: ["**/.vite/**"],

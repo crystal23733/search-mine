@@ -894,3 +894,39 @@ test("does not connect or report cancel success when the reservation committed d
   expect(s.port.connect).not.toHaveBeenCalled();
   s.controller.dispose();
 });
+
+test("own attack confirmation comes from the live applied ACK, not submission or duplicate", async () => {
+  const s = setup();
+  vi.mocked(s.port.lobby).mockResolvedValueOnce(matched);
+  await s.controller.start();
+  s.event({
+    type: "snapshot",
+    last_client_seq: 0,
+    session_epoch: 1,
+    view: { ...view(), phase: "playing" },
+  });
+  s.controller.submit({ type: "attack" });
+  const command = vi.mocked(s.connection.send).mock.calls.at(-1)![0];
+  expect(s.controller.read().confirmedAttack).toBeUndefined();
+  s.event({
+    type: "ack",
+    command_id: command.command_id,
+    revision: 1,
+    status: "applied",
+    duplicate: false,
+    error: null,
+  });
+  expect(s.controller.read().confirmedAttack).toBe(command.command_id);
+  s.controller.submit({ type: "attack" });
+  const duplicate = vi.mocked(s.connection.send).mock.calls.at(-1)![0];
+  s.event({
+    type: "ack",
+    command_id: duplicate.command_id,
+    revision: 1,
+    status: "applied",
+    duplicate: true,
+    error: null,
+  });
+  expect(s.controller.read().confirmedAttack).toBe(command.command_id);
+  s.controller.dispose();
+});

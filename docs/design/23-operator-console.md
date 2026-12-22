@@ -565,6 +565,11 @@ stateDiagram-v2
 | 내 정보·동의·로그아웃·계정 삭제 | 없음 | 항상 허용(권리 보존) |
 
 - 판정은 `SanctionGate` 포트 하나로 모은다. 기존 admission composition이 이 포트를 필수 의존성으로 받으므로 새 진입점이 검사를 빠뜨리면 컴파일·조립 단계에서 드러난다. 검사는 매 입장 시 인덱스 조회로 하고 캐시하지 않는다.
+- **진입 거절 계약 ([#286](https://github.com/crystal23733/search-mine/issues/286), P3-2)**: 거절 내용은 공개 프로토콜 `AccountRestriction {kind: "play_suspension", ends_at: 초 또는 null(영구), reason: 조치 사유 코드}` 하나다. 응답은 각 경로의 기존 모양을 따른다. 로비 `403 {"error":"account_restricted","restriction":…}`, 방 `403 {v, server_time_ms, payload:{type:"restricted", restriction}}`, 데일리 `403 {"code":"account_restricted","restriction":…}`.
+  - 검사하는 명령: 로비 `queue_join`·`room_create`·`room_join`·`ready(true)`, 방 `create`·`join`·`ready(true)`·`start`, 데일리 `start`·`submit`·`submit-timed`. 상태 조회·취소·준비 해제·나가기·방 설정·내보내기·데일리 정의·내 기록·heartbeat는 검사하지 않는다.
+  - 검사 시점은 세션과 권위를 확인한 뒤, 명령을 실행하기 전이다. 활성 정지(`lifted_at IS NULL`이고 끝나지 않음)가 여럿이면 가장 늦게 끝나는 것(영구 우선)을 돌려준다. 조회는 부분 인덱스 한 번이고 1초 상한이며, 실패하면 `unavailable`로 거절한다(fail closed).
+  - `lobby_router`·`daily_router`는 `SanctionGate`를 필수 인자로 받는다. 기본 구현이나 생략 경로는 없다.
+  - 공개 데일리 순위는 복원되지 않은 무효화 기록과, 순위를 읽는 시각에 활성인 `ranking_exclusion` 계정의 기록을 뺀다. 원본 기록·replay·보존 기한은 그대로라 복원·기간 종료 뒤 같은 자리로 돌아온다.
 - 진행 중인 판은 정지 후에도 끝까지 진행한다. 상대의 공정한 결과를 위해서다. 즉시 끝내야 하면 owner가 `MatchVoid`를 따로 실행한다.
 - 이용자는 8언어 안내에서 제재 종류·종료 시각·사유를 본다. 운영자 신원과 내부 메모는 보이지 않는다.
 

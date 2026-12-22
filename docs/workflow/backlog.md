@@ -40,7 +40,7 @@
 | 이슈 | 내용 | 상태 |
 |---|---|---|
 | [#285](https://github.com/crystal23733/search-mine/issues/285) | 제재·기록 무효화 명령과 receipt | [검증](../verification/285-ops-commands.md) |
-| [#286](https://github.com/crystal23733/search-mine/issues/286) | SanctionGate와 공개 순위 제외 | 대기 |
+| [#286](https://github.com/crystal23733/search-mine/issues/286) | SanctionGate와 공개 순위 제외 | [검증](../verification/286-sanction-gate.md) |
 | [#287](https://github.com/crystal23733/search-mine/issues/287) | 제재·무효화 명령 API와 콘솔 화면 | 대기 |
 | [#288](https://github.com/crystal23733/search-mine/issues/288) | 제한 안내 8언어와 정책 반영 전 비활성 | 대기 |
 

@@ -13,6 +13,7 @@ pub mod recovery;
 pub mod results;
 pub mod room_code;
 pub mod rooms;
+pub mod sanctions;
 use axum::{
     Json, Router,
     extract::State,

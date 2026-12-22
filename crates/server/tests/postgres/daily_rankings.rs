@@ -214,3 +214,82 @@ async fn public_reader_pool_wait_is_bounded_and_read_only_never_creates_a_defini
     drop(held);
     close_auth_pool(pool).await;
 }
+
+#[tokio::test]
+#[ignore = "actual PostgreSQL; executed in database CI"]
+async fn invalidated_records_and_excluded_accounts_leave_the_public_rankings_until_restored() {
+    let pool = auth_pool().await;
+    let clock = Arc::new(Clock(AtomicI64::new(START + 60)));
+    let store = PgDailyRepository::new(pool.clone(), clock.clone());
+    store.publish(definition()).await.unwrap();
+    let clean = evidence();
+    let first = timed(&store, &pool, "First", &clean, 90000).await;
+    let second = timed(&store, &pool, "Second", &clean, 120000).await;
+    timed(&store, &pool, "Third", &clean, 150000).await;
+    let names = |ranked: &liar_protocol::daily::DailyRankingsResponse| {
+        (
+            ranked
+                .time
+                .entries
+                .iter()
+                .map(|r| r.nickname.clone())
+                .collect::<Vec<_>>(),
+            ranked.completion.entries.len(),
+        )
+    };
+    let all = (vec!["First".into(), "Second".into(), "Third".into()], 3);
+    assert_eq!(names(&read(&store, START + 60).await), all);
+    let completion: Uuid =
+        sqlx::query_scalar("SELECT id FROM daily_completions WHERE account_id=$1")
+            .bind(first.account)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    sqlx::query("INSERT INTO daily_completion_invalidations(completion_id,reason_code,invalidated_at,invalidated_by_operator,command_key) VALUES($1,'cheating_suspected',to_timestamp($2),gen_random_uuid(),gen_random_uuid())")
+        .bind(completion)
+        .bind((START + 60) as f64)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // A week-long exclusion that started a minute ago, and one that already ended.
+    for (account, starts, ends) in [
+        (second.account, START, START + 7 * 86400),
+        (second.account, START - 86400 * 9, START - 86400 * 2),
+    ] {
+        sqlx::query("INSERT INTO account_sanctions(account_id,kind,reason_code,starts_at,ends_at,issued_by_operator,issued_at,command_key) VALUES($1,'ranking_exclusion','abusive_play',to_timestamp($2),to_timestamp($3),gen_random_uuid(),to_timestamp($2),gen_random_uuid())")
+            .bind(account)
+            .bind(starts as f64)
+            .bind(ends as f64)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        names(&read(&store, START + 60).await),
+        (vec!["Third".into()], 1)
+    );
+    // The records themselves are untouched; restoring and the end of the period bring them back.
+    let kept: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM daily_completions WHERE replay_json IS NOT NULL OR replay_json IS NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, 3);
+    sqlx::query("UPDATE daily_completion_invalidations SET restored_at=invalidated_at,restored_by_operator=gen_random_uuid(),restore_reason_code='issued_in_error'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    clock.0.store(START + 7 * 86400 + 1, Ordering::SeqCst);
+    let later = read(&store, START + 7 * 86400 + 1).await;
+    assert_eq!(names(&later), all);
+    // A lifted exclusion stops at once, whatever its end.
+    sqlx::query("INSERT INTO account_sanctions(account_id,kind,reason_code,starts_at,ends_at,issued_by_operator,issued_at,command_key,lifted_at,lifted_by_operator,lift_reason_code) VALUES($1,'ranking_exclusion','abusive_play',to_timestamp($2),NULL,gen_random_uuid(),to_timestamp($2),gen_random_uuid(),to_timestamp($2),gen_random_uuid(),'early_release')")
+        .bind(first.account)
+        .bind(START as f64)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(names(&read(&store, START + 7 * 86400 + 1).await), all);
+    close_auth_pool(pool).await;
+}

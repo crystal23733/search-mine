@@ -29,6 +29,7 @@ pub enum LobbyErrorCode {
     NotFound,
     Full,
     Stale,
+    AccountRestricted,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -129,6 +130,12 @@ pub fn decode_lobby(source: &[u8]) -> Result<LobbyInput, LobbyErrorCode> {
     }
     Ok(input)
 }
+/// The lobby's 403 body when an operator measure keeps the account from play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+pub struct LobbyRestricted {
+    pub error: LobbyErrorCode,
+    pub restriction: crate::sanctions::AccountRestriction,
+}
 pub fn declarations(config: &ts_rs::Config) -> Vec<String> {
     vec![
         LobbyDifficulty::decl(config),
@@ -139,5 +146,6 @@ pub fn declarations(config: &ts_rs::Config) -> Vec<String> {
         LobbyInput::decl(config),
         LobbyState::decl(config),
         LobbyResponse::decl(config),
+        LobbyRestricted::decl(config),
     ]
 }

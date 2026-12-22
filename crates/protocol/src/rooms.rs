@@ -180,9 +180,19 @@ pub struct RoomView {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RoomPayload {
-    List { page: RoomList },
-    Current { room: Option<RoomView> },
-    Error { error: RoomWireError },
+    List {
+        page: RoomList,
+    },
+    Current {
+        room: Option<RoomView>,
+    },
+    Error {
+        error: RoomWireError,
+    },
+    /// An operator measure keeps the account from creating, joining, readying or starting.
+    Restricted {
+        restriction: crate::sanctions::AccountRestriction,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]

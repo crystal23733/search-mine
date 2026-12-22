@@ -88,6 +88,17 @@ fn authority(error: OnlineError) -> Failure {
     })
 }
 
+/// Intents that move an account toward a round. Status, settings, kicks and leaving do not.
+fn starts_play(intent: &RoomIntent) -> bool {
+    matches!(
+        intent,
+        RoomIntent::Create { .. }
+            | RoomIntent::Join { .. }
+            | RoomIntent::Ready { ready: true, .. }
+            | RoomIntent::Start { .. }
+    )
+}
+
 pub(super) async fn handle(
     State(ctx): State<Arc<Context>>,
     uri: Uri,
@@ -193,6 +204,13 @@ pub(super) async fn handle(
                 now,
             )
             .map_err(rate)?;
+        if starts_play(&input.intent)
+            && let Some(restriction) = super::restriction(ctx.gate.as_ref(), session.account.id)
+                .await
+                .map_err(|_| failure(RoomWireError::Unavailable))?
+        {
+            return Ok(RoomPayload::Restricted { restriction });
+        }
         let room = ctx
             .service
             .room_command(&owner, nickname, input.intent)
@@ -203,6 +221,7 @@ pub(super) async fn handle(
         .await
         .unwrap_or_else(|_| Err(failure(RoomWireError::Unavailable)));
     let (status, payload) = match result {
+        Ok(payload @ RoomPayload::Restricted { .. }) => (StatusCode::FORBIDDEN, payload),
         Ok(payload) => (StatusCode::OK, payload),
         Err((status, error)) => (status, RoomPayload::Error { error }),
     };

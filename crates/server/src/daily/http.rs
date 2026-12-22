@@ -3,6 +3,7 @@ use crate::{
     auth::{AuthClock, AuthError, BrowserCookies, BrowserSecurity},
     online::{AuthorityRegistry, SessionReader},
     results::ResultRate,
+    sanctions::SanctionGate,
 };
 use axum::{
     Json, Router,
@@ -13,7 +14,12 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use liar_protocol::{daily::MAX_DAILY_REPLAY_BYTES, online::OnlineError, results::ResultError};
+use liar_protocol::{
+    daily::MAX_DAILY_REPLAY_BYTES,
+    online::OnlineError,
+    results::ResultError,
+    sanctions::{DailyRestricted, RestrictedCode},
+};
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -40,6 +46,7 @@ struct Context {
     sessions: Arc<dyn SessionReader>,
     security: Arc<BrowserSecurity>,
     authentication: DailyAuthentication,
+    gate: Arc<dyn SanctionGate>,
     requests: Arc<Semaphore>,
     rate: Mutex<ResultRate>,
 }
@@ -87,6 +94,7 @@ pub fn daily_router(
     sessions: Arc<dyn SessionReader>,
     security: Arc<BrowserSecurity>,
     authentication: DailyAuthentication,
+    gate: Arc<dyn SanctionGate>,
     requests: usize,
 ) -> Result<Router, OnlineError> {
     if !(1..=64).contains(&requests) {
@@ -111,6 +119,7 @@ pub fn daily_router(
             sessions,
             security,
             authentication,
+            gate,
             requests: Arc::new(Semaphore::new(requests)),
             rate: Mutex::new(ResultRate::new(4096)),
         })))
@@ -202,6 +211,13 @@ async fn respond(
             let first = ctx.sessions.read(token.hash()).await.map_err(|_| Failure::Unavailable)?.ok_or(Failure::Unauthorized)?;
             valid(&first, observe(ctx.authentication.clock.as_ref(), &mut watermark)?)?;
             ctx.rate.lock().map_err(|_| Failure::Unavailable)?.account(first.account.id, watermark).map_err(rate)?;
+            // An official attempt starts or counts only for an account no measure keeps from play.
+            if matches!(operation, Operation::Start | Operation::Submit | Operation::TimedSubmit)
+                && let Some(restriction) = ctx.gate.play_restriction(first.account.id).await.map_err(|_| Failure::Unavailable)?
+            {
+                let body = DailyRestricted { code: RestrictedCode::AccountRestricted, restriction };
+                return Ok((StatusCode::FORBIDDEN, Json(body)).into_response());
+            }
             let source = body.to_vec();
             let expected = Arc::new(ctx.service.verifier.run(move || decode(source, operation)).await.map_err(Failure::from)?);
             proof(&first, &expected, observe(ctx.authentication.clock.as_ref(), &mut watermark)?)?;

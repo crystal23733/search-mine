@@ -6,11 +6,15 @@ use tower::ServiceExt;
 
 use axum::{Router, body::to_bytes, http::header};
 use liar_core::rules::RulesSnapshot;
-use liar_protocol::online::OnlineError;
+use liar_protocol::{
+    online::OnlineError,
+    sanctions::{AccountRestriction, RestrictionKind, RestrictionReason},
+};
 use liar_server::{
     auth::*,
     daily::*,
     online::{AuthorityRegistry, PortFuture, SessionReader},
+    sanctions::{GateFuture, GateUnavailable, SanctionGate},
 };
 use serde_json::{Value, json};
 use std::{
@@ -176,8 +180,25 @@ impl DailyRepository for Records {
         })
     }
 }
+#[derive(Default)]
+struct Gate {
+    restricted: Mutex<Option<AccountRestriction>>,
+    broken: AtomicBool,
+}
+impl SanctionGate for Gate {
+    fn play_restriction(&self, _: Uuid) -> GateFuture<'_> {
+        let answer = if self.broken.load(Ordering::SeqCst) {
+            Err(GateUnavailable)
+        } else {
+            Ok(*self.restricted.lock().unwrap())
+        };
+        Box::pin(async move { answer })
+    }
+}
+
 struct Fixture {
     app: Router,
+    gate: Arc<Gate>,
     records: Arc<Records>,
     sessions: Arc<Sessions>,
     clock: Arc<Clock>,
@@ -244,6 +265,7 @@ impl Fixture {
         let authorities = AuthorityRegistry::new(64).unwrap();
         let security = Arc::new(BrowserSecurity::new("https://game.example", [5; 32]).unwrap());
         let workers = BoundedReplayVerifier::new(verifier);
+        let gate = Arc::new(Gate::default());
         let app = daily_router(
             records.clone(),
             workers.clone(),
@@ -253,6 +275,7 @@ impl Fixture {
                 Arc::new(DailyTicketRegistry::new(64, authorities.clone(), clock.clone()).unwrap()),
                 clock.clone(),
             ),
+            gate.clone(),
             requests,
         )
         .unwrap()
@@ -264,6 +287,7 @@ impl Fixture {
         ));
         Self {
             app,
+            gate,
             records,
             sessions,
             clock,
@@ -649,6 +673,7 @@ async fn bounded_requests_timeout_and_twenty_per_second_rate_do_not_wait_unbound
                 Arc::new(DailyTicketRegistry::new(64, f.authorities, f.clock.clone()).unwrap()),
                 f.clock
             ),
+            f.gate,
             0
         )
         .is_err()
@@ -793,4 +818,46 @@ async fn utc_midnight_during_snapshot_io_requires_a_fresh_start_without_creating
     *f.records.accepted.lock().unwrap() = None;
     assert_eq!(f.call("start", input).await.0, StatusCode::OK);
     assert_eq!(f.records.writes.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_suspended_account_cannot_start_or_submit_an_official_daily() {
+    let f = Fixture::new(4);
+    *f.gate.restricted.lock().unwrap() = Some(AccountRestriction {
+        kind: RestrictionKind::PlaySuspension,
+        ends_at: None,
+        reason: RestrictionReason::CheatingSuspected,
+    });
+    let refused = json!({"code": "account_restricted", "restriction":
+                         {"kind": "play_suspension", "ends_at": null, "reason": "cheating_suspected"}});
+    let mut start = f.body("definition");
+    start.as_object_mut().unwrap().remove("date");
+    start.as_object_mut().unwrap().remove("seed_version");
+    start["attempt_id"] = json!(Uuid::new_v4().to_string());
+    for (operation, body) in [
+        ("start", start.clone()),
+        ("submit", f.body("submit")),
+        ("submit-timed", f.body("submit")),
+    ] {
+        assert_eq!(
+            f.call(operation, body).await,
+            (StatusCode::FORBIDDEN, refused.clone()),
+            "{operation}"
+        );
+    }
+    assert!(f.records.saved.lock().unwrap().is_none());
+    // The puzzle and the player's own records stay readable.
+    for operation in ["definition", "own"] {
+        assert_eq!(f.call(operation, f.body(operation)).await.0, StatusCode::OK);
+    }
+    *f.gate.restricted.lock().unwrap() = None;
+    assert_eq!(f.call("start", start.clone()).await.0, StatusCode::OK);
+    f.gate.broken.store(true, Ordering::SeqCst);
+    assert_eq!(
+        f.call("submit", f.body("submit")).await,
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"code": "daily_unavailable"})
+        )
+    );
 }

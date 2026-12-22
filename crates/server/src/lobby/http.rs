@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     auth::{AuthError, BrowserCookies, BrowserSecurity},
     online::{ConnectionAuthority, SessionReader},
+    sanctions::SanctionGate,
 };
 use axum::{
     Json, Router,
@@ -12,7 +13,9 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use liar_protocol::{game::PROTOCOL_VERSION, lobby::*, online::OnlineError};
+use liar_protocol::{
+    game::PROTOCOL_VERSION, lobby::*, online::OnlineError, sanctions::AccountRestriction,
+};
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -26,6 +29,7 @@ struct Context {
     authentication: LobbyAuthentication,
     sessions: Arc<dyn SessionReader>,
     security: Arc<BrowserSecurity>,
+    gate: Arc<dyn SanctionGate>,
     requests: Arc<Semaphore>,
     public_requests: Arc<Semaphore>,
     rate: Mutex<super::http_rate::LobbyRate>,
@@ -39,6 +43,7 @@ fn status(code: LobbyErrorCode) -> StatusCode {
         LobbyErrorCode::RateLimited => StatusCode::TOO_MANY_REQUESTS,
         LobbyErrorCode::NotFound => StatusCode::NOT_FOUND,
         LobbyErrorCode::Busy | LobbyErrorCode::Full | LobbyErrorCode::Stale => StatusCode::CONFLICT,
+        LobbyErrorCode::AccountRestricted => StatusCode::FORBIDDEN,
     }
 }
 fn failure(error: Failure) -> Response {
@@ -72,6 +77,7 @@ pub fn lobby_router(
     service: Arc<LobbyService>,
     sessions: Arc<dyn SessionReader>,
     security: Arc<BrowserSecurity>,
+    gate: Arc<dyn SanctionGate>,
     requests: usize,
 ) -> Result<Router, OnlineError> {
     if !(1..=256).contains(&requests) {
@@ -82,6 +88,7 @@ pub fn lobby_router(
         service,
         sessions,
         security,
+        gate,
         requests: Arc::new(Semaphore::new(requests)),
         public_requests: Arc::new(Semaphore::new(requests.min(8))),
         rate: Mutex::new(super::http_rate::LobbyRate::new(4096)),
@@ -178,6 +185,13 @@ async fn handle(
                 ctx.authentication.clock.now(),
             )
             .map_err(error)?;
+        if starts_play(&input.command)
+            && let Some(restriction) = restriction(ctx.gate.as_ref(), session.account.id)
+                .await
+                .map_err(error)?
+        {
+            return Ok(restricted(restriction));
+        }
         let view = dispatch(&ctx.service, &authority, input.command)
             .map_err(|cause| error(super::http_projection::code(cause)))?;
         Ok::<_, Failure>(
@@ -191,6 +205,35 @@ async fn handle(
     }
     .await;
     result.unwrap_or_else(failure)
+}
+/// Commands that move an account toward a match. Looking, cancelling and unreadying do not.
+fn starts_play(command: &LobbyCommand) -> bool {
+    matches!(
+        command,
+        LobbyCommand::QueueJoin { .. }
+            | LobbyCommand::RoomCreate
+            | LobbyCommand::RoomJoin { .. }
+            | LobbyCommand::Ready { ready: true, .. }
+    )
+}
+/// Asked once per request; an answer that cannot be read keeps play from starting.
+async fn restriction(
+    gate: &dyn SanctionGate,
+    account: Uuid,
+) -> Result<Option<AccountRestriction>, LobbyErrorCode> {
+    gate.play_restriction(account)
+        .await
+        .map_err(|_| LobbyErrorCode::Unavailable)
+}
+fn restricted(restriction: AccountRestriction) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(LobbyRestricted {
+            error: LobbyErrorCode::AccountRestricted,
+            restriction,
+        }),
+    )
+        .into_response()
 }
 fn dispatch(
     service: &LobbyService,

@@ -19,6 +19,7 @@ use liar_server::events::{
 };
 use liar_server::me::*;
 use liar_server::results::{PgResultReader, ResultAuthentication, result_router};
+use liar_server::sanctions::PgSanctionGate;
 use liar_server::{lobby::*, online::*};
 use sqlx::postgres::PgPoolOptions;
 use std::sync::{
@@ -227,7 +228,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let router = account_auth_router(service, Providers, security.clone(), clock.clone())
         .merge(
-            lobby_router(lobby, sessions.clone(), security.clone(), 16)
+            lobby_router(lobby, sessions.clone(), security.clone(), Arc::new(PgSanctionGate::new(pool.clone())), 16)
                 .map_err(|_| "fixture lobby HTTP")?,
         )
         .merge(
@@ -246,7 +247,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(me_router(Arc::new(PgMeReader::with_workers(pool.clone(),clock.clone(),me_workers.clone())),sessions.clone(),security.clone(),MeAuthentication{authorities:me_authorities.clone(),clock:clock.clone(),workers:me_workers},4).map_err(|_| "fixture my info HTTP")?)
         .merge(consent_router(Arc::new(PgConsentStore::new(pool.clone(),clock.clone())),Arc::new(DisabledConsentVerifier),sessions.clone(),security.clone(),ConsentAuthentication{authorities:me_authorities.clone(),clock:clock.clone()},4).map_err(|_| "fixture consent HTTP")?)
         .merge(optional_event_router(Arc::new(PgOptionalEventStore::new(pool.clone(),clock.clone())),sessions.clone(),security.clone(),OptionalEventAuthentication{authorities:me_authorities,clock:clock.clone()},4).map_err(|_| "fixture optional event HTTP")?)
-        .merge(daily_router(daily_repository,daily_workers,sessions.clone(),security,DailyAuthentication::new(daily_tickets,clock.clone()),4).map_err(|_| "fixture daily HTTP")?)
+        .merge(daily_router(daily_repository,daily_workers,sessions.clone(),security,DailyAuthentication::new(daily_tickets,clock.clone()),Arc::new(PgSanctionGate::new(pool.clone())),4).map_err(|_| "fixture daily HTTP")?)
         .merge(rankings)
         .merge(websocket_router_with_slots(ORIGIN, sessions, registry, connection_slots).map_err(|_| "fixture WebSocket")?)
         .merge(

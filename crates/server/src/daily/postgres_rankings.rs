@@ -13,7 +13,14 @@ async fn page(
         .push_bind(accepted.definition.metadata().id())
         .push(" AND c.record_expires_at>to_timestamp(")
         .push_bind(now)
-        .push("::double precision) AND a.nickname IS NOT NULL");
+        .push("::double precision) AND a.nickname IS NOT NULL")
+        // Operator measures: an invalidated record, or an account excluded at this moment.
+        .push(" AND NOT EXISTS (SELECT 1 FROM daily_completion_invalidations i WHERE i.completion_id=c.id AND i.restored_at IS NULL)")
+        .push(" AND NOT EXISTS (SELECT 1 FROM account_sanctions s WHERE s.account_id=c.account_id AND s.kind='ranking_exclusion' AND s.lifted_at IS NULL AND s.starts_at<=to_timestamp(")
+        .push_bind(now)
+        .push("::double precision) AND (s.ends_at IS NULL OR s.ends_at>to_timestamp(")
+        .push_bind(now)
+        .push("::double precision)))");
     if timed {
         query.push(" AND c.verified_elapsed_ms IS NOT NULL ORDER BY c.verified_elapsed_ms,c.mistakes,c.completed_at,c.id");
     } else {

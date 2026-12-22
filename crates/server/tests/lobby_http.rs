@@ -9,7 +9,8 @@ use liar_core::{
     generator::{BoardGenerator, GenerationBudget},
     rules::RulesSnapshot,
 };
-use liar_server::{auth::*, lobby::*, online::*};
+use liar_protocol::sanctions::{AccountRestriction, RestrictionKind, RestrictionReason};
+use liar_server::{auth::*, lobby::*, online::*, sanctions::*};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -112,8 +113,28 @@ struct User {
     browser: SecretToken,
     token: SecretToken,
 }
+/// Answers from a table the test fills, like the index lookup it stands in for.
+#[derive(Default)]
+struct Gate {
+    restricted: Mutex<HashMap<Uuid, AccountRestriction>>,
+    broken: AtomicBool,
+    checks: AtomicUsize,
+}
+impl SanctionGate for Gate {
+    fn play_restriction(&self, account: Uuid) -> GateFuture<'_> {
+        self.checks.fetch_add(1, Ordering::SeqCst);
+        let answer = if self.broken.load(Ordering::SeqCst) {
+            Err(GateUnavailable)
+        } else {
+            Ok(self.restricted.lock().unwrap().get(&account).copied())
+        };
+        Box::pin(async move { answer })
+    }
+}
+
 struct Fixture {
     app: Router,
+    gate: Arc<Gate>,
     sessions: Arc<Sessions>,
     clock: Arc<Clock>,
     registry: Arc<MatchRegistry>,
@@ -255,19 +276,27 @@ impl Fixture {
             released: Notify::new(),
         });
         let security = Arc::new(BrowserSecurity::new("https://game.example", [5; 32]).unwrap());
-        let app = lobby_router(service, sessions.clone(), security.clone(), requests)
-            .unwrap()
-            .merge(
-                websocket_router(
-                    "https://game.example",
-                    sessions.clone(),
-                    registry.clone(),
-                    16,
-                )
-                .unwrap(),
-            );
+        let gate = Arc::new(Gate::default());
+        let app = lobby_router(
+            service,
+            sessions.clone(),
+            security.clone(),
+            gate.clone(),
+            requests,
+        )
+        .unwrap()
+        .merge(
+            websocket_router(
+                "https://game.example",
+                sessions.clone(),
+                registry.clone(),
+                16,
+            )
+            .unwrap(),
+        );
         Self {
             app,
+            gate,
             sessions,
             clock,
             registry,
@@ -773,4 +802,115 @@ async fn queued_difficulty_rejects_changes_and_backfill_uses_effective_state() {
     })
     .await
     .unwrap();
+}
+
+impl Fixture {
+    async fn room(&self, user: &User, intent: Value) -> (StatusCode, Value) {
+        let mut request = self.request(user, json!({"type":"status"}));
+        *request.body_mut() = Body::from(json!({"v": 2, "intent": intent}).to_string());
+        *request.uri_mut() = "/api/v2/rooms".parse().unwrap();
+        response(self.app.clone(), request).await
+    }
+}
+
+#[tokio::test]
+async fn a_suspended_account_is_turned_away_from_every_way_into_play() {
+    let f = Fixture::new(8, false);
+    let user = f.user(None);
+    let restriction = AccountRestriction {
+        kind: RestrictionKind::PlaySuspension,
+        ends_at: Some(19000),
+        reason: RestrictionReason::AbusivePlay,
+    };
+    let told = json!({"kind": "play_suspension", "ends_at": 19000, "reason": "abusive_play"});
+    f.gate
+        .restricted
+        .lock()
+        .unwrap()
+        .insert(user.account, restriction);
+    let room = Uuid::new_v4().to_string();
+    for command in [
+        json!({"type": "queue_join", "difficulty": "normal"}),
+        json!({"type": "room_create"}),
+        json!({"type": "room_join", "code": "ABCD2345"}),
+        json!({"type": "ready", "room_id": room, "ready": true}),
+    ] {
+        assert_eq!(
+            f.call(&user, command.clone()).await,
+            (
+                StatusCode::FORBIDDEN,
+                json!({"error": "account_restricted", "restriction": told})
+            ),
+            "{command}"
+        );
+    }
+    let id = || Uuid::new_v4().to_string();
+    for intent in [
+        json!({"type": "create", "request_id": id(),
+               "options": {"title": "Race", "visibility": "public", "capacity": 4}}),
+        json!({"type": "join", "request_id": id(), "entrance": {"kind": "public", "room_id": room}}),
+        json!({"type": "ready", "request_id": id(), "room_id": room, "revision": "1", "ready": true}),
+        json!({"type": "start", "request_id": id(), "room_id": room, "revision": "1"}),
+    ] {
+        let (status, body) = f.room(&user, intent.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{intent}");
+        assert_eq!(
+            body["payload"],
+            json!({"type": "restricted", "restriction": told}),
+            "{intent}"
+        );
+    }
+    // Looking, stepping back and leaving stay open.
+    let checks = f.gate.checks.load(Ordering::SeqCst);
+    assert_eq!(
+        f.call(&user, json!({"type": "status"})).await.0,
+        StatusCode::OK
+    );
+    for command in [
+        json!({"type": "ready", "room_id": room, "ready": false}),
+        json!({"type": "cancel", "identity": {"kind": "room", "room_id": room}}),
+    ] {
+        assert_ne!(f.call(&user, command).await.0, StatusCode::FORBIDDEN);
+    }
+    for intent in [
+        json!({"type": "status"}),
+        json!({"type": "ready", "request_id": id(), "room_id": room, "revision": "1", "ready": false}),
+        json!({"type": "leave", "request_id": id(), "room_id": room, "revision": "1"}),
+    ] {
+        assert_ne!(f.room(&user, intent).await.0, StatusCode::FORBIDDEN);
+    }
+    assert_eq!(f.gate.checks.load(Ordering::SeqCst), checks);
+    // Each request asks again, so a lifted measure applies from the next one.
+    f.gate.restricted.lock().unwrap().clear();
+    let (status, body) = f
+        .call(&user, json!({"type": "queue_join", "difficulty": "normal"}))
+        .await;
+    assert_eq!(
+        (status, &body["state"]["type"]),
+        (StatusCode::OK, &json!("queued"))
+    );
+    // When the measures cannot be read, play does not start.
+    f.gate.broken.store(true, Ordering::SeqCst);
+    let other = f.user(None);
+    assert_eq!(
+        f.call(&other, json!({"type": "room_create"})).await,
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": "unavailable"})
+        )
+    );
+    let (status, body) = f
+        .room(
+            &other,
+            json!({"type": "create", "request_id": id(),
+                   "options": {"title": "Race", "visibility": "public", "capacity": 4}}),
+        )
+        .await;
+    assert_eq!(
+        (status, &body["payload"]),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            &json!({"type": "error", "error": "unavailable"})
+        )
+    );
 }

@@ -181,6 +181,7 @@ async fn authenticated_lobby_http_reads_real_nickname_and_logout_cancels_an_init
             Arc::new(SystemAuthClock),
         )),
         runtime.security.clone(),
+        Arc::new(liar_server::sanctions::PgSanctionGate::new(pool.clone())),
         2,
     )
     .unwrap();

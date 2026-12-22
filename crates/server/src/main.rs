@@ -15,6 +15,7 @@ use liar_server::operations::{
     PgJobRuns, RuntimeLive, load_ops_config, ops_router, ops_router_with_commands,
 };
 use liar_server::results::*;
+use liar_server::sanctions::{PgSanctionGate, SanctionGate};
 use sqlx::postgres::PgPoolOptions;
 use std::sync::Arc;
 use std::{env, time::Duration};
@@ -113,6 +114,8 @@ async fn serve() -> ServerResult {
         );
         let origin = config.security.origin().to_string();
         let auth_pool = pool.clone().ok_or("Authentication requires a database")?;
+        // Every way into play asks this one gate; there is no path without it.
+        let gate: Arc<dyn SanctionGate> = Arc::new(PgSanctionGate::new(auth_pool.clone()));
         let writer = PgJournalRuntime::claim(auth_pool.clone(), auth_clock.clone())
             .await
             .map_err(|_| "Online storage ownership unavailable")?;
@@ -271,6 +274,7 @@ async fn serve() -> ServerResult {
             service,
             sessions.clone(),
             runtime.security.clone(),
+            gate.clone(),
             lobby_config.requests,
         )
         .map_err(|_| "Lobby HTTP initialization failed")?;
@@ -344,6 +348,7 @@ async fn serve() -> ServerResult {
             sessions.clone(),
             runtime.security.clone(),
             DailyAuthentication::new(daily_tickets, auth_clock),
+            gate,
             daily_config.requests,
         )
         .map_err(|_| "Daily HTTP initialization failed")?;

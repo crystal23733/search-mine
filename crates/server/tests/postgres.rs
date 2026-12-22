@@ -204,6 +204,8 @@ mod result_owner;
 mod results;
 #[path = "postgres/rights.rs"]
 mod rights;
+#[path = "postgres/sanction_gate.rs"]
+mod sanction_gate;
 impl AuthClock for HttpClock {
     fn now(&self) -> i64 {
         1100

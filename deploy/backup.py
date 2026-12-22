@@ -30,11 +30,16 @@ def regular(path):
     return path
 
 
+# A restore must not reopen the service, an operator's session, a sign-in or an invitation.
+EXCLUDED_DATA = ('service_recovery_control', 'ops_admin.operator_sessions',
+                 'ops_admin.operator_auth_transactions', 'ops_admin.operator_invitations')
+
+
 def encrypt_dump(output, recipient, env):
     processes = []
     try:
         dump = subprocess.Popen(['pg_dump', '--format=custom', '--no-password', '--lock-wait-timeout=5s',
-                                 '--exclude-table-data=service_recovery_control'],
+                                 *('--exclude-table-data=' + table for table in EXCLUDED_DATA)],
                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         processes.append(dump)
         age = subprocess.Popen(['age', '--encrypt', '--recipients-file', str(regular(recipient))],

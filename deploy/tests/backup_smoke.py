@@ -85,6 +85,13 @@ INSERT INTO auth_deletion_tombstones VALUES('33333333-3333-4333-8333-33333333333
 INSERT INTO metric_collection VALUES(true,1700000000,1700000060);
 INSERT INTO product_metric_aggregates(metric,period,computed_at,observed_through,expires_at,complete,sample_size,retained)
 VALUES('d7','2026-10-01',1791417600,1791417600,1825545600,true,2,1);
+INSERT INTO ops_admin.operators(id,display_name,role,status,created_at) VALUES('44444444-4444-4444-8444-444444444444','Backup operator','owner','active',1700000000);
+INSERT INTO ops_admin.operator_identities VALUES('55555555-5555-4555-8555-555555555555','44444444-4444-4444-8444-444444444444','google',decode(repeat('ef',32),'hex'),1,1700000000);
+INSERT INTO ops_admin.operator_passkeys VALUES('66666666-6666-4666-8666-666666666666','44444444-4444-4444-8444-444444444444','\\x01','{}','Backup key',1700000000,NULL);
+INSERT INTO ops_admin.operator_audit_events(id,occurred_at,operator_id,request_id,action,outcome) VALUES('77777777-7777-4777-8777-777777777777',1700000000,'44444444-4444-4444-8444-444444444444',gen_random_uuid(),'login.succeeded','succeeded');
+INSERT INTO ops_admin.operator_invitations(id,code_hash,role,created_by,created_at,expires_at) VALUES('88888888-8888-4888-8888-888888888888',decode(repeat('12',32),'hex'),'viewer','44444444-4444-4444-8444-444444444444',1700000000,4102444800);
+INSERT INTO ops_admin.operator_sessions(id,operator_id,token_hash,created_at,last_seen_at,idle_expires_at,absolute_expires_at) VALUES(gen_random_uuid(),'44444444-4444-4444-8444-444444444444',decode(repeat('34',32),'hex'),1700000000,1700000000,4102444800,4102444800);
+INSERT INTO ops_admin.operator_auth_transactions(id,browser_hash,state_hash,stage,invitation_id,expires_at) VALUES(gen_random_uuid(),decode(repeat('56',32),'hex'),decode(repeat('78',32),'hex'),'oauth','88888888-8888-4888-8888-888888888888',4102444800);
 """)
         self.stage('Streaming encrypted dump and full offline verification')
         name = json.loads(self.tool('backup').stdout)['name']
@@ -119,6 +126,10 @@ SELECT row_to_json(i)::text FROM auth_identities i ORDER BY id;
 SELECT row_to_json(t)::text FROM auth_deletion_tombstones t ORDER BY account_id;
 SELECT row_to_json(m)::text FROM metric_collection m;
 SELECT row_to_json(g)::text FROM product_metric_aggregates g ORDER BY metric,period;
+SELECT row_to_json(o)::text FROM ops_admin.operators o;
+SELECT row_to_json(i)::text FROM ops_admin.operator_identities i;
+SELECT row_to_json(p)::text FROM ops_admin.operator_passkeys p;
+SELECT row_to_json(e)::text FROM ops_admin.operator_audit_events e;
 SELECT count(*) FROM pg_constraint WHERE contype='f';"""
         require(self.fixture_sql(snapshot).stdout == self.fixture_sql(snapshot, 'restored_fixture').stdout, 'Restored schema/rows/retention anchors changed')
         require(self.fixture_sql("INSERT INTO auth_identities(id,account_id,provider,issuer,subject_digest,digest_key_version,linked_at) VALUES(gen_random_uuid(),gen_random_uuid(),'google','https://accounts.google.com',decode(repeat('cd',32),'hex'),1,now());", 'restored_fixture', okay=False).returncode != 0, 'Restored FK was not enforced')
@@ -126,6 +137,9 @@ SELECT count(*) FROM pg_constraint WHERE contype='f';"""
         require(self.fixture_sql('UPDATE metric_collection SET coverage_since=started_at;', 'restored_fixture', okay=False).returncode != 0, 'Restored metric coverage regressed')
         require(self.fixture_sql('SELECT count(*) FROM service_recovery_control;', 'restored_fixture').stdout.strip()==b'0', 'Managed backup must never restore an active runtime gate')
         require(self.fixture_sql('SELECT count(*) FROM service_recovery_origin;', 'restored_fixture').stdout.strip()==b'1', 'Managed backup must retain source origin')
+        one_time = "SELECT (SELECT count(*) FROM ops_admin.operator_sessions),(SELECT count(*) FROM ops_admin.operator_auth_transactions),(SELECT count(*) FROM ops_admin.operator_invitations);"
+        require(self.fixture_sql(one_time).stdout.strip() == b'1|1|1' and self.fixture_sql(one_time, 'restored_fixture').stdout.strip() == b'0|0|0', 'A restore must not revive operator sessions or invitations')
+        self.results['restored_operators_without_sessions'] = True
         self.results['restored_source_origin'] = True
         self.results['restored_gate_is_blocked'] = True
         self.results['empty_database_round_trip'] = True

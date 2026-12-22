@@ -24,7 +24,7 @@ Tunnel은 origin에 공개 IP를 부여하지 않고 outbound 연결을 만든�
 
 [ADR0111](../adr/0111-operator-network-and-service.md)에 따라 Edge(DMZ 역할)·게임 서비스망·데이터망·운영자 전용망을 구분한다. Edge에는 Tunnel connector와 게임 Nginx, 게임 서비스망에는 권위 Rust 서버, 데이터망에는 PostgreSQL/전용 유지보수 작업, 운영망에는 별도 운영자 웹/API를 배치한다. 운영자 접근은 VPN 등 사설 HTTPS 경로와 별도 운영자 인증을 거친다. 게임 서버에는 공개 inbound 포트를 열지 않으며 DB는 지정된 게임/관리 서비스 역할만 접근한다. 목표 통신 허용표·독립 배포·권한과 검증은 [설계22](22-operator-service.md)를 따른다. #260에서 사설 접근은 Tailscale `serve`(Funnel 금지·ACL 운영자 기기 제한·outbound 전용으로 포트포워딩 없음)로 정했다. 서비스별 망 배치와 ops 망은 [설계23 배포 구성](23-operator-console.md#배포-구성)을 따른다.
 
-아래 네트워크 표는 현재 `deploy/compose.yml`의 구현 상태다. 기존 Edge/app/db/outbound의 Docker 논리 격리를 바탕으로 운영자 구역과 필요한 포트·방향별 통제를 후속 구현한다. 실제 VLAN/물리 DMZ는 미구성이고 단일 호스트 검수는 #24에서 수행한다.
+아래 네트워크 표는 현재 `deploy/compose.yml`의 구현 상태다. 운영자 구역은 별도 `deploy/admin/admin.compose.yml`로 구성하며 [설치 절차](../workflow/operator-console.md)와 [#266 검증](../verification/266-operator-deployment.md)에서 확인한다. 실제 VLAN/물리 DMZ는 미구성이고 단일 호스트 검수는 #24에서 수행한다.
 
 ## 네트워크와 포트
 
@@ -33,8 +33,10 @@ Tunnel은 origin에 공개 IP를 부여하지 않고 outbound 연결을 만든�
 | edge | cloudflared, nginx | 없음 |
 | app: internal | nginx, server | 없음 |
 | db: internal | server, postgres, migration/grant, 백업 작업 | 없음 |
+| admin_db: internal | postgres, 운영자 API·운영자 DB 설정 작업 | 없음 |
 | outbound | server의 OAuth/JWKS/Apple 외부 요청 | 없음 |
-| 운영 접근 | 로컬 SSH 또는 사용자 VPN | 게임 배포에서 추가 공개하지 않음 |
+| 운영자 스택: mgmt(internal)·admin_outbound·ts_outbound | tailscale, admin-web, admin-server | 없음. Tailscale 사설 HTTPS로만 접근 |
+| 호스트 운영 접근 | 로컬 SSH 또는 사용자 VPN | 게임 배포에서 추가 공개하지 않음 |
 
 nginx는 정적 자산을 제공하고 `/api/`(WS는 `/api/v1/ws`)와 최소 `/health/live`, `/health/ready`만 고정 server로 프록시한다. 실제 client IP는 trusted proxy 경로에서만 해석하며 사용자가 보낸 헤더를 신뢰하지 않는다. CDN은 hash 자산만 장기 캐시, WS/API/닉네임·순위 응답은 cache bypass, HTML은 짧은 재검증을 사용한다. cloudflared egress는 공식 Tunnel 연결 요구사항을 운영 환경에서 확인한다. WAF 기능과 무료 한도는 사용 중 플랜에서 검증하며 유료 플랜을 전제로 하지 않는다.
 

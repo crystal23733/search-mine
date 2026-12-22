@@ -18,8 +18,8 @@
 | 이슈 | 내용 | 상태 |
 |---|---|---|
 | [#264](https://github.com/crystal23733/search-mine/issues/264) | 인증·역할·감사 서버, `ops_admin` DB, 권한·DTO 계약 | 병합·[검증](../verification/264-operator-access-server.md) |
-| [#265](https://github.com/crystal23733/search-mine/issues/265) | 로그인·운영자 관리·내 계정·감사 화면 | [검증](../verification/265-operator-access-web.md) |
-| [#266](https://github.com/crystal23733/search-mine/issues/266) | 독립 배포·Tailscale·DB 역할·runbook | #265 다음 |
+| [#265](https://github.com/crystal23733/search-mine/issues/265) | 로그인·운영자 관리·내 계정·감사 화면 | 병합·[검증](../verification/265-operator-access-web.md) |
+| [#266](https://github.com/crystal23733/search-mine/issues/266) | 독립 배포·Tailscale·DB 역할·runbook | [검증](../verification/266-operator-deployment.md)·[절차](operator-console.md) |
 
 단계 이슈는 설계 기록 병합과 #260 종료 뒤 사용자 구현 지시에 따라 만든다. P3/P5는 8언어 개인정보 처리방침·약관에 제재·신고 처리를 반영하기 전 운영 환경에서 켜지 않는다. 이 기록의 병합은 기능 구현이나 실제 망 분리의 증거가 아니다.
 

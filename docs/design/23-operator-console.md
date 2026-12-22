@@ -114,12 +114,12 @@ search-mine/
     admin-protocol/                 # 신규: 생성 TS, 직접 수정 금지
   migrations/                       # 단일 forward 체인에 운영 migration 추가
   deploy/
-    compose.yml                     # 기존 게임 스택 + ops 망·server 내부 listener
+    compose.yml                     # 기존 게임 스택 + 운영자 전용 DB 망, P2부터 ops 망·server 내부 listener
     admin/                          # 신규
       admin.compose.yml             # tailscale · admin-web · admin-server
-      admin-web.Dockerfile
-      admin-server.Dockerfile
-      admin-nginx.conf
+      Dockerfile                    # admin-server·admin-web 이미지. 전용 .dockerignore로 게임 소스와 분리
+      admin-nginx.conf              # 정적 화면·API 프록시·CSP 원본
+      setup-db.sh                   # 운영자 DB 계정 생성·권한 부여 (호스트가 직접 실행)
       admin-grants.sql              # liar_admin_auth · liar_admin_read 권한
       tailscale-serve.json
       tailscale-acl.example.hujson
@@ -843,11 +843,19 @@ STRIDE 요약은 [보안 설계](12-security.md#운영자-서비스-위협-경�
 
 | 서비스 | 망 | 비고 |
 |---|---|---|
-| `server` | edge 비접속, app, db, outbound, **ops** | ops listener는 ops 망 주소에만 bind |
+| `server` | edge 비접속, app, db, outbound, **ops**(P2) | ops listener는 ops 망 주소에만 bind |
 | `tailscale` | mgmt, ts_outbound | `tailscale serve`로 HTTPS 종료 후 admin-web 프록시. **Funnel 비활성**. ACL `group:liar-operators` → `tag:liar-admin:443`, 기기 승인·키 만료 사용 |
 | `admin-web` | mgmt | 정적 SPA, `/api`만 admin-server로 프록시, 엄격 CSP |
-| `admin-server` | mgmt, db, ops, admin_outbound | API는 mgmt 주소에만 bind. 외부 연결은 Google OIDC/JWKS만 필요 |
-| `postgres` | db | 기존과 같이 host 공개 포트 0 |
+| `admin-server` | mgmt, **admin_db**, ops(P2), admin_outbound | 게임의 `db` 망에는 넣지 않는다. 외부 연결은 Google OIDC/JWKS만 필요 |
+| `postgres` | db, **admin_db** | 기존과 같이 host 공개 포트 0. 두 망 모두 internal |
+| `db-setup`, `bootstrap-owner` | admin_db | 호스트 관리자가 직접 실행하는 1회성 작업. 기본으로 시작하지 않는다 |
+
+- **DB 망을 나눈다**: `db` 망에는 게임 서버도 있다. 운영자 API를 같은 망에 넣으면 두 서버가 서로 접속할 수 있게 되므로, PostgreSQL만 두 망에 걸치고 게임 서버와 운영자 API는 만나지 않게 한다. P2의 ops listener도 별도 `ops` 망으로만 연결한다.
+- **운영자 DB 계정은 자동으로 만들지 않는다**: PostgreSQL 관리자 암호가 필요한 작업이라 `db-setup`을 호스트가 직접 실행한다. 연결 수를 8개로 제한해 게임의 연결을 뺏지 못하게 한다.
+- **접속자 구분**: `tailscale serve`가 `X-Forwarded-For`를 접속 기기의 주소로 항상 덮어쓴다. nginx는 이 값을 `X-Real-IP`로 넘기고 클라이언트가 보낸 값은 버린다. 로그인 상한은 이 주소로 센다. 주소는 저장하거나 로그에 남기지 않는다.
+- **로그**: callback 주소에 1회용 코드가 있으므로 운영자 nginx는 요청 로그를 남기지 않는다.
+- **Tailscale 컨테이너**: 관리자 권한·커널 장치 없이 userspace 모드로 실행하고 Tailscale로 보내는 진단 로그를 끈다. 상태 디렉터리에는 기기 신분 키가 있으므로 호스트의 제한 디렉터리에 둔다.
+- **백업**: 운영자 계정·패스키·감사는 백업하고, 세션·진행 중 로그인·초대는 백업하지 않는다. 복구만으로 예전 세션이나 초대가 살아나지 않는다. 다만 백업 이후의 비활성화는 되돌아가므로 [운영 절차](../workflow/operator-console.md#7-백업과-복구)로 다시 확인한다.
 
 새 호스트 공개 포트는 없다. Tailscale은 바깥으로 나가는 연결만 쓰므로 공유기 포트포워딩 금지 원칙(NFR07)을 유지한다. 운영 스택은 별도 compose 파일로 게임 스택과 독립적으로 올리고 내린다. 비밀값(ops HMAC 키, 운영 digest 키, 세션 키, Google client secret, Tailscale auth key)은 파일 secret으로 두고 저장소·이슈에 넣지 않는다.
 

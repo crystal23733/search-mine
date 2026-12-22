@@ -20,10 +20,14 @@ const TYPES = {
   ".woff2": "font/woff2",
   ".woff": "font/woff",
 };
+// The policy that is deployed, so a page that needs more fails here first.
+const [, POLICY] = readFileSync(
+  join(root, "deploy/admin/admin-nginx.conf"),
+  "utf8",
+).match(/add_header Content-Security-Policy "([^"]+)" always;/);
 const HEADERS = {
   "cache-control": "no-store",
-  "content-security-policy":
-    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
+  "content-security-policy": POLICY,
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
 };

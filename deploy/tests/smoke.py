@@ -82,14 +82,15 @@ class Smoke:
     def inspect(self, service):
         return json.loads(self.run(["docker", "inspect", self.cid(service)]).stdout)[0]
 
-    def request(self, path, method="GET", headers=None, body=None):
+    def http(self, compose, service, url, method="GET", headers=None, body=None):
+        """Sends one request with curl from inside a running service."""
         lines = ["silent", "show-error", 'noproxy = "*"', 'max-time = "5"', "include", "path-as-is"]
-        lines += ["url = " + json.dumps("http://web:8080" + path), "request = " + json.dumps(method)]
+        lines += ["url = " + json.dumps(url), "request = " + json.dumps(method)]
         for key, value in (headers or {}).items():
             lines.append("header = " + json.dumps(f"{key}: {value}"))
         if body is not None:
             lines.append("data-binary = " + json.dumps(body))
-        result = self.compose_run("exec", "-T", "server", "curl", "--config", "-", data=("\n".join(lines) + "\n").encode(), okay=False)
+        result = self.run(compose + ["exec", "-T", service, "curl", "--config", "-"], data=("\n".join(lines) + "\n").encode(), okay=False)
         require(result.returncode == 0, "Internal HTTP request failed")
         header, payload = result.stdout.split(b"\r\n\r\n", 1)
         lines = header.decode().split("\r\n")
@@ -100,6 +101,9 @@ class Smoke:
             fields.setdefault(key.lower(), []).append(value.strip())
         return status, fields, payload
 
+    def request(self, path, method="GET", headers=None, body=None):
+        return self.http(self.compose, "server", "http://web:8080" + path, method, headers, body)
+
     def sql(self, query, app=False, okay=True):
         password = "db_serving_password" if app else "db_admin_password"
         user = "liar_app" if app else "postgres"
@@ -107,8 +111,27 @@ class Smoke:
         script = f'PGPASSWORD=$(cat /run/secrets/{password}); export PGPASSWORD; exec psql --no-psqlrc -h 127.0.0.1 -U {user} -d liar -At -v ON_ERROR_STOP=1'
         return self.compose_run("exec", "-T", "postgres", "sh", "-c", script, data=query.encode(), okay=okay)
 
+    def check_context(self, ignore, manifest_only):
+        """Lists what a build under this ignore file really receives, then drops the copy."""
+        probe = self.folder / "context"
+        files = probe / "files"
+        probe.mkdir()
+        try:
+            (probe / "Dockerfile").write_text("FROM scratch\nCOPY . /\n")
+            shutil.copy(ROOT / ignore, probe / "Dockerfile.dockerignore")
+            # Like every build here, on Docker's own builder and not one the developer selected.
+            self.run(["docker", "image", "build", "--file", str(probe / "Dockerfile"), "--output", f"type=local,dest={files}", "."])
+            names = {path.relative_to(files).as_posix() for path in files.rglob("*") if path.is_file()}
+        finally:
+            shutil.rmtree(probe)
+        extra = [name for name in names if re.search(r"(?:^|/)(?:tests?|dist|node_modules|__pycache__|\.[^/]*)/", name)
+                 or name.startswith(manifest_only + "/") and name != manifest_only + "/package.json"]
+        require("Cargo.lock" in names and not extra, f"The build context holds {len(extra)} unexpected files, such as {sorted(extra)[:3]}")
+        return len(names)
+
     def build(self):
         self.stage("Building restricted source images")
+        self.results["context_files"] = self.check_context(".dockerignore", manifest_only="apps/admin-web")
         suffix = uuid.uuid4().hex
         for parent in [ROOT, ROOT / "apps/web/src", ROOT / "crates/server/src"]:
             marker = parent / (".env.deploy-probe-" + suffix)
@@ -154,7 +177,7 @@ class Smoke:
         for service in config["services"].values():
             require(not service.get("ports"), "Production configuration must publish no port")
             require(not service.get("privileged", False), "No privileged service")
-        require(config["networks"]["app"]["internal"] and config["networks"]["db"]["internal"], "App and DB must be internal")
+        require(all(config["networks"][name].get("internal") for name in ["app", "db", "admin_db"]), "App and DB must be internal")
         require("outbound" in config["services"]["server"]["networks"], "OAuth needs explicit egress")
         require(config["services"]["cloudflared"]["profiles"] == ["tunnel"], "Tunnel must require an explicit profile")
         grace = config["services"]["server"]["stop_grace_period"]
@@ -178,11 +201,11 @@ class Smoke:
             require(not info["HostConfig"]["PortBindings"], "No running production port may be published")
             require(info["HostConfig"]["ReadonlyRootfs"], "Runtime root must be read-only")
             require(info["Config"]["User"] not in ["", "0", "root"], "Runtime must not run as root")
-        expected_networks = {"postgres": {"db"}, "server": {"app", "db", "outbound"}, "web": {"app", "edge"}}
+        expected_networks = {"postgres": {"db", "admin_db"}, "server": {"app", "db", "outbound"}, "web": {"app", "edge"}}
         for service, networks in expected_networks.items():
             actual = set(self.inspect(service)["NetworkSettings"]["Networks"])
             require(actual == {self.project + "_" + network for network in networks}, "Runtime network attachments differ from the reviewed boundary")
-        for network in ["app", "db"]:
+        for network in ["app", "db", "admin_db"]:
             actual = json.loads(self.run(["docker", "network", "inspect", self.project + "_" + network]).stdout)[0]
             require(actual["Internal"], "Docker did not isolate the app/DB network")
         gate = self.sql("SELECT has_table_privilege('liar_app','service_recovery_control','SELECT'),has_table_privilege('liar_app','service_recovery_control','UPDATE'),has_table_privilege('liar_app','auth_identity_tombstones','UPDATE'),has_table_privilege('liar_app','service_recovery_origin','SELECT'),has_table_privilege('liar_app','service_recovery_origin','UPDATE');", app=True).stdout.strip()

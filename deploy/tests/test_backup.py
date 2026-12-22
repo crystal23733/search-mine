@@ -41,6 +41,21 @@ class BackupContracts(unittest.TestCase):
         name, _ = self.archive()
         self.store.validate(name)
 
+    def test_one_time_operator_state_is_never_dumped(self):
+        seen = []
+
+        def spawn(command, **_):
+            seen.append(command)
+            raise OSError
+
+        with patch.object(backup.subprocess, 'Popen', side_effect=spawn), self.assertRaises(OSError):
+            backup.encrypt_dump(None, Path('unused'), {})
+        excluded = {part.split('=', 1)[1] for part in seen[0] if part.startswith('--exclude-table-data=')}
+        self.assertEqual(excluded, {
+            'service_recovery_control', 'ops_admin.operator_sessions',
+            'ops_admin.operator_auth_transactions', 'ops_admin.operator_invitations',
+        })
+
     def test_tampering_is_rejected(self):
         name, folder = self.archive()
         (folder / 'database.dump.age').write_bytes(b'changed')

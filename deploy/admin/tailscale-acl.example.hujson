@@ -1,0 +1,31 @@
+// Merge into the tailnet policy file (Tailscale admin console > Access controls).
+// Replace the address with the operators' own Tailscale logins. Remove any rule that
+// lets every member reach every device ("*"), or this one restricts nothing.
+{
+  "groups": {
+    "group:liar-operators": ["operator@example.com"],
+  },
+  "tagOwners": {
+    "tag:liar-admin": ["autogroup:admin"],
+  },
+  "grants": [
+    {
+      "src": ["group:liar-operators"],
+      "dst": ["tag:liar-admin"],
+      "ip": ["tcp:443"],
+    },
+  ],
+  // Saving the policy fails when these do not hold.
+  "tests": [
+    {
+      "src": "operator@example.com",
+      "accept": ["tag:liar-admin:443"],
+      "deny": ["tag:liar-admin:22", "tag:liar-admin:8080"],
+    },
+    {
+      "src": "tag:liar-admin",
+      "deny": ["tag:liar-admin:443"],
+    },
+  ],
+  // Do not add a "funnel" attribute: the console must never be reachable from the internet.
+}

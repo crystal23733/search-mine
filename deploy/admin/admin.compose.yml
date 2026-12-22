@@ -1,0 +1,123 @@
+# Operator console. It starts, stops and updates without touching the game's containers.
+# Everything here is reached through Tailscale only; no service may ever publish a port.
+name: liar-admin
+x-service: &service
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: '3'}
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: ['/tmp:size=32m,mode=1777']
+  restart: unless-stopped
+x-admin-server: &admin-server
+  <<: *service
+  image: ${LIAR_ADMIN_SERVER_IMAGE:-liar-admin-server:local}
+  user: '10001:10001'
+services:
+  admin-server:
+    <<: *admin-server
+    build:
+      context: ../..
+      dockerfile: deploy/admin/Dockerfile
+      target: admin-server
+    environment:
+      LIAR_ADMIN_ORIGIN: ${LIAR_ADMIN_ORIGIN:?Set the private https://<name>.<tailnet>.ts.net origin}
+      LIAR_ADMIN_ENVIRONMENT: ${LIAR_ADMIN_ENVIRONMENT:?Set production or staging}
+      LIAR_ADMIN_GOOGLE_CLIENT_ID: ${LIAR_ADMIN_GOOGLE_CLIENT_ID:?Set the operator Google client ID}
+      LIAR_ADMIN_DATABASE_URL_FILE: /run/secrets/admin_database_url
+      LIAR_ADMIN_DIGEST_KEYS_FILE: /run/secrets/admin_digest_keys
+      LIAR_ADMIN_GOOGLE_CLIENT_SECRET_FILE: /run/secrets/admin_google_client_secret
+    secrets: [admin_database_url, admin_digest_keys, admin_google_client_secret]
+    networks: [mgmt, admin_db, admin_outbound]
+    stop_signal: SIGTERM
+    stop_grace_period: 20s
+    mem_limit: 256m
+    cpus: 0.5
+  admin-web:
+    <<: *service
+    image: ${LIAR_ADMIN_WEB_IMAGE:-liar-admin-web:local}
+    build:
+      context: ../..
+      dockerfile: deploy/admin/Dockerfile
+      target: admin-web
+    user: '101:101'
+    networks: [mgmt]
+    depends_on:
+      admin-server: {condition: service_healthy}
+    stop_grace_period: 10s
+    mem_limit: 64m
+    cpus: 0.5
+  tailscale:
+    <<: *service
+    image: ${LIAR_TAILSCALE_IMAGE:-tailscale/tailscale:stable}
+    # Needs the operator's own Tailscale account, so it never starts by default.
+    profiles: [tailnet]
+    user: '10001:10001'
+    environment:
+      TS_AUTHKEY: file:/run/secrets/tailscale_authkey
+      TS_AUTH_ONCE: 'true'
+      TS_HOSTNAME: ${LIAR_ADMIN_HOSTNAME:-liar-admin}
+      TS_EXTRA_ARGS: --advertise-tags=tag:liar-admin
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/tailscale-serve.json
+      # No kernel device or network capability is needed, and nothing else is routed.
+      TS_USERSPACE: 'true'
+      TS_NO_LOGS_NO_SUPPORT: 'true'
+      TS_ENABLE_HEALTH_CHECK: 'true'
+      TS_LOCAL_ADDR_PORT: 127.0.0.1:9002
+    volumes:
+      - ${LIAR_TAILSCALE_STATE_DIR:?Set the restricted Tailscale state directory}:/var/lib/tailscale
+      - ./tailscale-serve.json:/config/tailscale-serve.json:ro
+    secrets: [tailscale_authkey]
+    networks: [mgmt, ts_outbound]
+    depends_on:
+      admin-web: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:9002/healthz']
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+    mem_limit: 256m
+    cpus: 0.5
+  # Host-run steps: `docker compose ... run --rm db-setup`, then `run --rm bootstrap-owner`.
+  db-setup:
+    <<: *service
+    image: ${LIAR_POSTGRES_IMAGE:-postgres:18-alpine}
+    profiles: [setup]
+    user: postgres
+    entrypoint: [sh, /scripts/setup-db.sh]
+    volumes:
+      - ./setup-db.sh:/scripts/setup-db.sh:ro
+      - ./admin-grants.sql:/scripts/admin-grants.sql:ro
+    secrets: [db_admin_password, db_owner_password, admin_db_password]
+    networks: [admin_db]
+    restart: 'no'
+  bootstrap-owner:
+    <<: *admin-server
+    profiles: [setup]
+    command: [/app/bin/bootstrap_owner]
+    environment:
+      LIAR_ADMIN_DATABASE_URL_FILE: /run/secrets/admin_database_url
+    secrets: [admin_database_url]
+    networks: [admin_db]
+    healthcheck: {disable: true}
+    restart: 'no'
+networks:
+  mgmt: {internal: true}
+  admin_outbound: {}
+  ts_outbound: {}
+  # Created by deploy/compose.yml; only its PostgreSQL is on it.
+  admin_db:
+    external: true
+    name: ${LIAR_GAME_PROJECT:-liar-sweeper}_admin_db
+secrets:
+  admin_database_url: {file: '${LIAR_ADMIN_SECRETS_DIR:?Set the operator secret directory}/admin_database_url'}
+  admin_db_password: {file: '${LIAR_ADMIN_SECRETS_DIR:?Set the operator secret directory}/admin_db_password'}
+  admin_digest_keys: {file: '${LIAR_ADMIN_SECRETS_DIR:?Set the operator secret directory}/admin_digest_keys'}
+  admin_google_client_secret: {file: '${LIAR_ADMIN_SECRETS_DIR:?Set the operator secret directory}/admin_google_client_secret'}
+  tailscale_authkey: {file: '${LIAR_ADMIN_SECRETS_DIR:?Set the operator secret directory}/tailscale_authkey'}
+  # The game's own secrets, read by db-setup only.
+  db_admin_password: {file: '${LIAR_SECRETS_DIR:?Set the game secret directory}/db_admin_password'}
+  db_owner_password: {file: '${LIAR_SECRETS_DIR:?Set the game secret directory}/db_owner_password'}

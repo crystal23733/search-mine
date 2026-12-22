@@ -1,4 +1,5 @@
 import type {
+  AccountDetail,
   AddPasskey,
   AdminErrorCode,
   AuditAction,
@@ -6,13 +7,21 @@ import type {
   AuditPage,
   AuthorizationView,
   ChangeRole,
+  DailyDay,
+  DailyRecord,
+  DashboardView,
   EnrollOperator,
   EntryView,
   InvitationView,
+  JobsView,
+  LiveMatchesView,
+  LiveRooms,
+  MatchDetail,
   OperatorView,
   OwnSessionView,
   PasskeyView,
   Role,
+  SearchResults,
   SessionView,
 } from "@liar/admin-protocol";
 
@@ -63,4 +72,20 @@ export interface OperatorsApi {
 export interface AuditApi {
   audit(filter: AuditFilter): Promise<AuditPage>;
 }
-export type AdminApi = SignInApi & AccountApi & OperatorsApi & AuditApi;
+/** Reads of the game: `background` marks the automatic refresh, which never extends the idle limit. */
+export interface ReadsApi {
+  dashboard(background?: boolean): Promise<DashboardView>;
+  jobs(): Promise<JobsView>;
+  search(query: string, after?: string): Promise<SearchResults>;
+  account(id: string): Promise<AccountDetail>;
+  matchDetail(id: string): Promise<MatchDetail>;
+  dailies(): Promise<DailyDay[]>;
+  dailyRecords(id: string): Promise<DailyRecord[]>;
+  liveRooms(cursor?: string, background?: boolean): Promise<LiveRooms>;
+  liveMatches(cursor?: string, background?: boolean): Promise<LiveMatchesView>;
+}
+export type AdminApi = SignInApi &
+  AccountApi &
+  OperatorsApi &
+  AuditApi &
+  ReadsApi;

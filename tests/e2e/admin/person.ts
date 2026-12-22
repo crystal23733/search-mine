@@ -106,7 +106,7 @@ export async function register(
   await page.getByLabel("이 기기의 이름").fill(device);
   await page.getByRole("button", { name: "패스키 등록" }).click();
   await expect(
-    page.getByRole("heading", { name: "내 계정", level: 1 }),
+    page.getByRole("heading", { name: "대시보드", level: 1 }),
   ).toBeVisible();
 }
 

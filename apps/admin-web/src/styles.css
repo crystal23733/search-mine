@@ -725,6 +725,220 @@ th .badge {
   overflow-wrap: anywhere;
 }
 
+/* Reads of the game */
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  align-items: start;
+  gap: 20px;
+}
+.columns--wide {
+  grid-template-columns: minmax(0, 2fr) minmax(min(100%, 280px), 1fr);
+}
+.card h3 {
+  padding: 4px 18px 8px;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.card > p.caption {
+  padding: 0 18px 16px;
+}
+.card__link {
+  color: var(--color-link);
+  font-size: 13px;
+}
+.card__note {
+  padding: 16px 18px 0;
+}
+.card--dashed {
+  padding: 18px;
+  border-style: dashed;
+  background: transparent;
+}
+.card--dashed h2 {
+  margin-bottom: var(--space-sm);
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  gap: var(--space-md);
+}
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.tile__label {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+.tile__value {
+  font-family: var(--font-mono);
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+.tiles--status .tile__value {
+  font-family: var(--font-text);
+  font-size: 16px;
+}
+.tile__value small {
+  color: var(--color-muted);
+  font-size: 14px;
+  font-weight: 400;
+}
+.tile--good .tile__value {
+  color: var(--color-success);
+}
+.tile--warning .tile__value {
+  color: var(--color-link);
+}
+.tile--danger .tile__value {
+  color: var(--color-danger);
+}
+.observed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: 8px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.observed__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+.observed--ok {
+  color: var(--color-success);
+  border-color: var(--color-success-border);
+}
+.observed--late {
+  color: var(--color-link);
+  border-color: var(--color-accent-border);
+  background: var(--color-accent-surface);
+}
+.observed--down {
+  color: var(--color-danger);
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-surface);
+}
+.metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 18px 18px;
+}
+.metric__value {
+  font-family: var(--font-mono);
+  font-size: 28px;
+  font-weight: 700;
+}
+.match-id {
+  white-space: nowrap;
+}
+.match-id__head {
+  color: var(--color-muted);
+  font-weight: 400;
+}
+.match-id mark {
+  margin-left: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--color-accent-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-link);
+  background: var(--color-accent-surface);
+  font-weight: 700;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-panel);
+  white-space: nowrap;
+}
+.chip--bot {
+  color: var(--color-muted);
+}
+a.chip,
+.page-body td a,
+.page-body th a,
+.card__note a {
+  color: var(--color-link);
+}
+.phase--playing,
+.phase--countdown {
+  color: var(--color-success);
+}
+.phase--waiting,
+.phase--preparing {
+  color: var(--color-info);
+}
+td.strong {
+  font-weight: 600;
+}
+.job-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.job-state__mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+.job-state--succeeded {
+  color: var(--color-success);
+}
+.job-state--failed {
+  color: var(--color-danger);
+}
+.outcome-game--win {
+  color: var(--color-success);
+  font-weight: 600;
+}
+.audited {
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-panel);
+}
+.back-link {
+  color: var(--color-link);
+  font-size: 13px;
+}
+tr[aria-current] > * {
+  background: var(--color-selected);
+}
+@media (max-width: 720px) {
+  .columns--wide {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Dialogs */
 .dialog {
   width: min(600px, calc(100vw - 32px));

@@ -1,11 +1,18 @@
 import type { ComponentType } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { Audit } from "./pages/Audit";
+import { Dailies } from "./pages/Dailies";
+import { Dashboard } from "./pages/Dashboard";
+import { Jobs } from "./pages/Jobs";
+import { Live } from "./pages/Live";
 import { Login } from "./pages/Login";
+import { Match } from "./pages/Match";
 import { Me } from "./pages/Me";
 import { Operators } from "./pages/Operators";
+import { Player } from "./pages/Player";
+import { Players } from "./pages/Players";
 import { Unavailable } from "./pages/Unavailable";
-import { HOME, MENU } from "./routes";
+import { HOME, resolve, type Screen } from "./routes";
 import type { Locale } from "./services/i18n";
 import { Button } from "./ui/atoms/Button";
 import { Notice } from "./ui/atoms/Notice";
@@ -19,10 +26,17 @@ import {
 import { ConsoleLayout } from "./ui/templates/ConsoleLayout";
 import { SignInLayout } from "./ui/templates/SignInLayout";
 
-const PAGES: Record<string, ComponentType> = {
-  "/audit": Audit,
-  "/operators": Operators,
-  "/me": Me,
+const PAGES: Record<Screen, ComponentType<{ id: string }>> = {
+  dashboard: Dashboard,
+  live: Live,
+  players: Players,
+  player: Player,
+  match: Match,
+  dailies: Dailies,
+  jobs: Jobs,
+  audit: Audit,
+  operators: Operators,
+  me: Me,
 };
 
 function Console() {
@@ -33,16 +47,14 @@ function Console() {
     () => services.navigation.current().pathname,
   );
   const path = address === "/" || address === "/login" ? HOME : address;
-  const route = MENU.flatMap((group) => group.routes).find(
-    (item) => item.path === path,
-  );
-  const Page = route && PAGES[route.path];
+  const found = resolve(path);
+  const Page = found && PAGES[found.screen];
   return (
-    <ConsoleLayout path={path}>
-      {!route || !Page ? (
+    <ConsoleLayout path={found?.route.path ?? path}>
+      {!found || !Page ? (
         <Unavailable title="app.not_found" />
-      ) : permissions.includes(route.permission) ? (
-        <Page key={path} />
+      ) : permissions.includes(found.route.permission) ? (
+        <Page key={path} id={found.id ?? ""} />
       ) : (
         <Unavailable title="app.no_access" hint="app.no_access_hint" />
       )}

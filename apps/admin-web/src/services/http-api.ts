@@ -115,6 +115,8 @@ export function createHttpApi(options: HttpApiOptions): AdminApi {
   const ceremony = async (path: string, body?: unknown) =>
     (await json<PasskeyOptions>(await patient("POST", path, body))).options;
   const id = encodeURIComponent;
+  const page = (cursor?: string) =>
+    cursor === undefined ? "" : `?${new URLSearchParams({ cursor })}`;
 
   return {
     entry: () => read("/entry"),
@@ -155,5 +157,21 @@ export function createHttpApi(options: HttpApiOptions): AdminApi {
         if (value !== undefined) query.set(name, String(value));
       return read(`/audit${query.size ? `?${query}` : ""}`);
     },
+
+    dashboard: (background) => read("/dashboard", background),
+    jobs: () => read("/jobs"),
+    search: (q, after) => {
+      const query = new URLSearchParams({ q });
+      if (after !== undefined) query.set("after", after);
+      return read(`/search?${query}`);
+    },
+    account: (account) => read(`/accounts/${id(account)}`),
+    matchDetail: (match) => read(`/matches/${id(match)}`),
+    dailies: () => read("/dailies"),
+    dailyRecords: (daily) => read(`/dailies/${id(daily)}/records`),
+    liveRooms: (cursor, background) =>
+      read(`/live/rooms${page(cursor)}`, background),
+    liveMatches: (cursor, background) =>
+      read(`/live/matches${page(cursor)}`, background),
   };
 }

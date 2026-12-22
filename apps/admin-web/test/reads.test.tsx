@@ -210,6 +210,41 @@ describe("live rooms and matches", () => {
     expect(services.api.liveRooms).toHaveBeenLastCalledWith(undefined, true);
   });
 
+  it("shows each seat's progress and whether it is away, as its opponents see it", async () => {
+    await show({}, "/live");
+    const seats = within(screen.getByRole("list", { name: /4b7d93/ }));
+    expect(
+      seats.getAllByRole("listitem").map((seat) => seat.textContent),
+    ).toEqual([
+      "밤하늘지뢰 · 열린 안전 칸 186 / 381",
+      "닉네임 없음 · 열린 안전 칸 143 / 381 · 재연결 중",
+      "봇 · 열린 안전 칸 90 / 381 · 나감",
+    ]);
+    expect(seats.getByText("재연결 중").className).toContain("warning");
+  });
+
+  it("shows no number when the game server sent no progress", async () => {
+    const older = liveMatches();
+    older.matches[0] = {
+      ...older.matches[0]!,
+      safe_cells: null,
+      participants: older.matches[0]!.participants.map((seat) => ({
+        ...seat,
+        opened_safe: null,
+        connection: null,
+      })),
+    };
+    await show({ liveMatches: async () => older }, "/live");
+    const seats = within(screen.getByRole("list", { name: /4b7d93/ }));
+    expect(
+      seats.getAllByRole("listitem").map((seat) => seat.textContent),
+    ).toEqual([
+      "밤하늘지뢰 · 열린 안전 칸 —",
+      "닉네임 없음 · 열린 안전 칸 —",
+      "봇 · 열린 안전 칸 —",
+    ]);
+  });
+
   it("pages through fifty at a time and keeps the page while refreshing", async () => {
     const pages = vi.fn<AdminApi["liveMatches"]>(async (cursor) =>
       liveMatches({ next: cursor ? null : MATCH }),

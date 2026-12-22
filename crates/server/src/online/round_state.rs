@@ -7,6 +7,7 @@ use liar_core::{
         multiplayer::{MAX_RACE_PLAYERS, MIN_RACE_PLAYERS, RaceEngine},
     },
 };
+use liar_ops_protocol::live::{LiveSeat, SeatConnection};
 use liar_protocol::{
     game::{AckStatus, PublicAction, PublicError},
     online::OnlineError,
@@ -28,6 +29,7 @@ pub struct RoundState {
     accounts: Vec<Uuid>,
     nicknames: Vec<Option<String>>,
     epochs: Vec<u32>,
+    safe_cells: u16,
 }
 
 impl RoundState {
@@ -57,6 +59,12 @@ impl RoundState {
             .into_iter()
             .map(|member| (member.account, Some(member.nickname.as_str().to_owned())))
             .unzip();
+        let spec = engine
+            .projection(0)
+            .ok_or(OnlineError::Malformed)?
+            .rules
+            .rules
+            .board_spec();
         Ok(Self {
             key,
             engine,
@@ -64,6 +72,7 @@ impl RoundState {
             accounts,
             nicknames,
             epochs: vec![1; count],
+            safe_cells: u16::try_from(spec.safe_total()).unwrap_or(u16::MAX),
         })
     }
 
@@ -89,6 +98,26 @@ impl RoundState {
 
     pub(super) fn key(&self) -> RoundKey {
         self.key
+    }
+    /// Every seat as the other seats were shown it; a seat that gave up has left.
+    pub fn live_seats(&self) -> Vec<LiveSeat> {
+        self.engine
+            .public_progress()
+            .into_iter()
+            .map(|seat| LiveSeat {
+                opened_safe: seat.progress.opened_safe,
+                connection: if seat.forfeited {
+                    SeatConnection::Left
+                } else if seat.progress.reconnect_ms.is_some() {
+                    SeatConnection::Reconnecting
+                } else {
+                    SeatConnection::Connected
+                },
+            })
+            .collect()
+    }
+    pub fn safe_cells(&self) -> u16 {
+        self.safe_cells
     }
     pub(super) fn accounts(&self) -> &[Uuid] {
         &self.accounts

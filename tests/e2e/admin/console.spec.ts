@@ -363,6 +363,13 @@ test("the owner reads the game without any secret reaching a page", async () => 
 
   await open(page, "실시간 방·매치");
   await expect(page.locator("mark", { hasText: "4b7d93" })).toBeVisible();
+  // Each seat shows what its opponents already see, nothing of its board.
+  await expect(
+    page.getByRole("list", { name: /4b7d93/ }).getByRole("listitem"),
+  ).toHaveText([
+    "밤하늘지뢰 · 열린 안전 칸 186 / 381",
+    "봇 · 열린 안전 칸 143 / 381 · 재연결 중",
+  ]);
   // A room name is shown as the text a player typed, never as markup.
   await expect(
     page.getByRole("cell", { name: "<b>주말 지뢰 모임</b>" }),

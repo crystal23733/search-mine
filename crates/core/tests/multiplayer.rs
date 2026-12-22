@@ -449,3 +449,36 @@ fn recognized_start_tick_and_original_rules_hash_come_from_the_prepared_round() 
         ActionStatus::Rejected(Rejection::NotStarted)
     );
 }
+
+/// Operators read one summary per seat; it must be exactly what every other seat is shown.
+fn assert_progress_matches_what_others_see(game: &liar_core::game::multiplayer::RaceEngine) {
+    let progress = game.public_progress();
+    for (seat, summary) in progress.iter().enumerate() {
+        assert_eq!(summary.seat, seat);
+        for viewer in (0..progress.len()).filter(|&viewer| viewer != seat) {
+            let seen = game.projection(viewer).unwrap();
+            let shown = seen.opponents.iter().find(|o| o.seat == seat).unwrap();
+            assert_eq!(shown, summary, "seat {seat} as seen by {viewer}");
+        }
+    }
+}
+
+#[test]
+fn public_progress_is_what_the_other_seats_already_see() {
+    let (mut game, _) = game(3, []);
+    assert_eq!(game.public_progress().len(), 3);
+    assert_progress_matches_what_others_see(&game);
+    let before = game.public_progress();
+    let applied = game.apply(command(0, 1, 3000, Action::Open(CellId(8))));
+    assert_eq!(applied.status, ActionStatus::Applied);
+    let after = game.public_progress();
+    assert!(after[0].progress.opened_safe > before[0].progress.opened_safe);
+    assert_eq!(after[1].progress, before[1].progress);
+    assert_progress_matches_what_others_see(&game);
+    game.disconnect(1, 3100).unwrap();
+    assert!(game.public_progress()[1].progress.reconnect_ms.is_some());
+    assert_progress_matches_what_others_see(&game);
+    game.forfeit(2, 3200).unwrap();
+    assert!(game.public_progress()[2].forfeited);
+    assert_progress_matches_what_others_see(&game);
+}

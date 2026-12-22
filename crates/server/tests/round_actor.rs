@@ -77,8 +77,18 @@ impl RoundLifecycle for Room {
     fn complete(&self, _: RoundKey, _: u64, _: Option<liar_protocol::rooms::RoomResultSummary>) {}
 }
 
-#[tokio::test]
-async fn race_actor_starts_after_all_four_initial_sockets_and_saves_the_first_clear_once() {
+struct Race {
+    clock: Arc<Clock>,
+    writer: Arc<Stored>,
+    registry: Arc<MatchRegistry>,
+    round: RoundHandle,
+    connections: Vec<RoundConnection>,
+    accounts: [Uuid; 4],
+    key: RoundKey,
+}
+
+/// Four seats admitted and connected, waiting for the start at 3000 ms.
+async fn four_player_race(lifecycle: Arc<dyn RoundLifecycle>) -> Race {
     let clock = Arc::new(Clock(AtomicU64::new(0)));
     let writer = Arc::new(Stored::default());
     let sockets = AuthorityRegistry::new(8).unwrap();
@@ -144,7 +154,7 @@ async fn race_actor_starts_after_all_four_initial_sockets_and_saves_the_first_cl
                     clock: clock.clone(),
                 },
                 leases,
-                lifecycle: Arc::new(Room),
+                lifecycle,
                 journal: writer.clone(),
             },
         )
@@ -161,6 +171,28 @@ async fn race_actor_starts_after_all_four_initial_sockets_and_saves_the_first_cl
         );
         connections.push(connection);
     }
+    Race {
+        clock,
+        writer,
+        registry,
+        round,
+        connections,
+        accounts,
+        key,
+    }
+}
+
+#[tokio::test]
+async fn race_actor_starts_after_all_four_initial_sockets_and_saves_the_first_clear_once() {
+    let Race {
+        clock,
+        writer,
+        registry,
+        round: _round,
+        mut connections,
+        accounts,
+        key,
+    } = four_player_race(Arc::new(Room)).await;
     assert!(writer.starts.lock().unwrap().is_empty());
     clock.0.store(3000, Ordering::SeqCst);
     let winner = &mut connections[3];
@@ -220,4 +252,101 @@ async fn race_actor_starts_after_all_four_initial_sockets_and_saves_the_first_cl
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].players[0].account, accounts[0]);
     assert_eq!(saved[0].players[0].rank, Some(1));
+}
+
+/// A room whose members can leave during the round.
+#[derive(Default)]
+struct LeavingRoom(Mutex<Vec<Uuid>>);
+impl RoundLifecycle for LeavingRoom {
+    fn contains(&self, _: RoundKey, account: Uuid) -> bool {
+        !self.0.lock().unwrap().contains(&account)
+    }
+    fn begin(&self, _: RoundKey, _: u64, _: &[ConnectionAuthority]) -> bool {
+        true
+    }
+    fn complete(&self, _: RoundKey, _: u64, _: Option<liar_protocol::rooms::RoomResultSummary>) {}
+}
+
+#[tokio::test]
+async fn operators_see_every_seat_of_a_race_as_the_other_seats_do() {
+    use liar_ops_protocol::live::{
+        LiveSeat,
+        SeatConnection::{Connected, Left, Reconnecting},
+    };
+    let room = Arc::new(LeavingRoom::default());
+    let Race {
+        clock,
+        registry,
+        mut connections,
+        accounts,
+        ..
+    } = four_player_race(room.clone()).await;
+    let seats = |registry: &MatchRegistry| registry.live_matches(None).unwrap().matches[0].clone();
+    let waiting = seats(&registry);
+    assert_eq!(waiting.safe_cells, Some(7));
+    assert_eq!(waiting.seats.len(), 4);
+    assert!(
+        waiting
+            .seats
+            .iter()
+            .all(|seat| seat.connection == Connected)
+    );
+    clock.0.store(3000, Ordering::SeqCst);
+    let mut playing = None;
+    let observer = &mut connections[3];
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(event) = observer.next().await {
+            if let RoundPayload::Delta { view } = event.payload
+                && view.phase == GamePhase::Playing
+            {
+                playing = Some(view);
+                return;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let shown = |view: &liar_protocol::rounds::RoundView, seat: u8| {
+        let opponent = view.opponents.iter().find(|o| o.seat == seat).unwrap();
+        LiveSeat {
+            opened_safe: opponent.progress.opened_safe,
+            connection: if opponent.forfeited {
+                Left
+            } else if opponent.progress.reconnect_ms.is_some() {
+                Reconnecting
+            } else {
+                Connected
+            },
+        }
+    };
+    let playing = playing.unwrap();
+    assert_eq!(
+        seats(&registry).seats[..3],
+        [0, 1, 2].map(|seat| shown(&playing, seat))
+    );
+
+    // Seat 1 loses its socket and seat 2 leaves the room; seat 3 is told both.
+    clock.0.store(4000, Ordering::SeqCst);
+    connections.remove(1);
+    room.0.lock().unwrap().push(accounts[2]);
+    let observer = &mut connections[2];
+    let told = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let RoundPayload::Delta { view } = observer.next().await.unwrap().payload
+                && shown(&view, 1).connection == Reconnecting
+                && shown(&view, 2).connection == Left
+            {
+                return view;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while seats(&registry).seats[1..3] != [1, 2].map(|seat| shown(&told, seat)) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
 }

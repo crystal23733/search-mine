@@ -631,7 +631,7 @@ TS15/16/18/19/20/21/26/28/31/35/36: 허용context source/locked빌드·secret제
 ## TS48: 운영 조회와 최소 정보 (US21/US22)
 
 - 목적/전제: 활성 1:1·4인 매치, 대기열, 공개/비공개 방, 90일 전후 결과, 삭제 계정, 익명 집계, 작업 결과, 복구 격리 on/off. 우선도 Critical.
-- 행동/결과: ① 대시보드 → ops listener snapshot과 view 값, 관측 시각. ② 게임 서버 중지 → 실시간 unavailable·마지막 관측 시각, 집계는 계속. ③ 이용자 검색(ID·접두·매치 ID) → 20개 cursor, 최소 필드. ④ 이용자/매치 상세 열람 → 감사 기록. ⑤ 격리 on → 이용자 조회 거절, 격리 상태만 표시.
+- 행동/결과: ① 대시보드 → ops listener snapshot과 view 값, 관측 시각. 실시간 매치 → 자리별 연 안전 칸/총수와 연결 상태(재연결 중·나감), 상대가 이미 보는 값과 같음. ② 게임 서버 중지 → 실시간 unavailable·마지막 관측 시각, 집계는 계속. ③ 이용자 검색(ID·접두·매치 ID) → 20개 cursor, 최소 필드. ④ 이용자/매치 상세 열람 → 감사 기록. ⑤ 격리 on → 이용자 조회 거절, 격리 상태만 표시.
 - 예외/경계: 응답 JSON·DOM·로그·감사 detail에 seed·지뢰·보드·lie·게이지·초대 코드·identity·digest·credential·세션·동의·IP가 0건. 90일 지난 결과·삭제 계정은 없음. 닉네임 접두 1자는 거절. `liar_admin_read`로 원본 테이블 SELECT 시도 → 권한 오류.
 - 테스트 경계: LookupService/ReadModel/ops listener · 실PG·HTTP·DTO 검사.
 

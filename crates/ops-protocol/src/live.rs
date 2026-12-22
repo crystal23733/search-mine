@@ -78,6 +78,24 @@ pub enum LiveMatchKind {
     Race,
 }
 
+/// Whether a seat is still in its match, as the other seats are told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SeatConnection {
+    Connected,
+    /// Lost its socket and is inside the reconnect grace.
+    Reconnecting,
+    /// Gave up a multiplayer round; the others play on.
+    Left,
+}
+
+/// One seat's progress, built only from what its opponents already receive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LiveSeat {
+    pub opened_safe: u16,
+    pub connection: SeatConnection,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct LiveMatch {
     pub match_id: String,
@@ -85,6 +103,12 @@ pub struct LiveMatch {
     pub elapsed_seconds: u32,
     /// Account IDs by seat; a bot's seat is null.
     pub accounts: Vec<Option<String>>,
+    /// Safe cells on each board, from the public rules. Absent from older game servers.
+    #[serde(default)]
+    pub safe_cells: Option<u16>,
+    /// By seat, in the order of `accounts`. Empty from older game servers.
+    #[serde(default)]
+    pub seats: Vec<LiveSeat>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -119,11 +143,31 @@ mod tests {
             kind: LiveMatchKind::Bot,
             elapsed_seconds: 61,
             accounts: vec![Some("a".into()), None],
+            safe_cells: Some(381),
+            seats: vec![
+                LiveSeat {
+                    opened_safe: 12,
+                    connection: SeatConnection::Reconnecting,
+                },
+                LiveSeat {
+                    opened_safe: 0,
+                    connection: SeatConnection::Left,
+                },
+            ],
         };
         assert_eq!(
             serde_json::to_value(&game).unwrap(),
-            json!({"match_id": "m", "kind": "bot", "elapsed_seconds": 61, "accounts": ["a", null]})
+            json!({"match_id": "m", "kind": "bot", "elapsed_seconds": 61, "accounts": ["a", null],
+                   "safe_cells": 381,
+                   "seats": [{"opened_safe": 12, "connection": "reconnecting"},
+                             {"opened_safe": 0, "connection": "left"}]})
         );
+        // A game server deployed before #278 sends neither field; the console still reads it.
+        let older: LiveMatch = serde_json::from_value(
+            json!({"match_id": "m", "kind": "duel", "elapsed_seconds": 1, "accounts": [null, null]}),
+        )
+        .unwrap();
+        assert_eq!((older.safe_cells, older.seats.len()), (None, 0));
         assert_eq!(
             serde_json::to_value(Admission::Draining).unwrap(),
             json!("draining")

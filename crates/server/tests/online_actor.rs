@@ -578,3 +578,112 @@ async fn draining_preserves_actor_input_reconnect_and_waits_for_observed_result_
         );
     }
 }
+
+/// Waits until the operators' page shows what `check` expects; it never asks the actor.
+async fn live_seats(
+    registry: &MatchRegistry,
+    check: impl Fn(&[liar_ops_protocol::live::LiveSeat]) -> bool,
+) -> Vec<liar_ops_protocol::live::LiveSeat> {
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let page = registry.live_matches(None).unwrap();
+            let seats = page.matches[0].seats.clone();
+            if check(&seats) {
+                break seats;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn operators_see_each_seat_exactly_as_its_opponent_does() {
+    use liar_ops_protocol::live::SeatConnection::{Connected, Reconnecting};
+    let clock = Arc::new(Clock(AtomicU64::new(3000)));
+    let authority = AuthorityRegistry::new(2).unwrap();
+    let registry = MatchRegistry::new(
+        MatchLimits {
+            matches: 1,
+            mailbox: 16,
+            outgoing: 16,
+            proof_workers: 1,
+        },
+        clock.clone(),
+        clock.clone(),
+        authority.clone(),
+        Arc::new(Results(AtomicUsize::new(0))),
+    )
+    .unwrap();
+    let accounts = [Uuid::new_v4(), Uuid::new_v4()];
+    let id = Uuid::new_v4();
+    let handle = registry.create(state(id, accounts.map(Some))).unwrap();
+    // The handle holds a summary from the start: a page never waits for the first event.
+    let first = registry.live_matches(None).unwrap().matches.remove(0);
+    assert_eq!(first.safe_cells, Some(7));
+    assert_eq!(first.seats.len(), 2);
+    assert!(first.seats.iter().all(|seat| seat.connection == Connected));
+    let bind = |index: usize| {
+        authority
+            .bind(
+                authority.generation().unwrap(),
+                accounts[index],
+                [index as u8 + 1; 32],
+                20000,
+                18000,
+            )
+            .unwrap()
+    };
+    let mut one = handle.connect(bind(0)).await.unwrap();
+    let mut two = handle.connect(bind(1)).await.unwrap();
+    let seen_by_two = grace_view(&mut two, None).await;
+    let epoch = loop {
+        if let OnlinePayload::Snapshot { session_epoch, .. } = one.next().await.unwrap().payload {
+            break session_epoch;
+        }
+    };
+    one.send(OnlineInput {
+        v: 1,
+        match_id: id.to_string(),
+        command_id: Uuid::new_v4().to_string(),
+        client_seq: 1,
+        session_epoch: epoch,
+        known_revision: 0,
+        action: PublicAction::Open { cell: 8 },
+    })
+    .unwrap();
+    let opened = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let view = grace_view(&mut two, None).await;
+            if view.opponent.opened_safe > seen_by_two.opponent.opened_safe {
+                break view;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let seats = live_seats(&registry, |seats| {
+        seats[0].opened_safe == opened.opponent.opened_safe
+    })
+    .await;
+    assert_eq!(
+        seats[1].opened_safe,
+        seen_by_two
+            .own
+            .cells
+            .iter()
+            .filter(|c| c.state == liar_protocol::game::CellState::Safe)
+            .count() as u16
+    );
+
+    clock.0.store(4000, Ordering::SeqCst);
+    drop(one);
+    let lost = grace_view(&mut two, Some(30000)).await;
+    let seats = live_seats(&registry, |seats| seats[0].connection == Reconnecting).await;
+    assert_eq!(seats[0].opened_safe, lost.opponent.opened_safe);
+    assert_eq!(seats[1].connection, Connected);
+    let mut resumed = handle.connect(bind(0)).await.unwrap();
+    grace_view(&mut resumed, None).await;
+    live_seats(&registry, |seats| seats[0].connection == Connected).await;
+}

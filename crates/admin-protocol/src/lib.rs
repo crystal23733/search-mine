@@ -309,6 +309,7 @@ pub fn public_types() -> String {
         LiveRoom,
         LiveRooms,
         LiveMatchKind,
+        SeatConnection,
         LiveParticipant,
         LiveMatchView,
         LiveMatchesView,

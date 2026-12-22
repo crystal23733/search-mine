@@ -3,7 +3,7 @@ use liar_admin_protocol::{
     JobName, JobRunView, JobStatus, LiveMatchView, LiveMatchesView, LiveParticipant, MatchPlayer,
     PlayerKind, RunOutcome,
 };
-use liar_ops_protocol::live::{LIVE_PAGE_SIZE, LiveMatches};
+use liar_ops_protocol::live::{LIVE_PAGE_SIZE, LiveMatch, LiveMatches};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -118,8 +118,22 @@ pub fn live_accounts(page: &LiveMatches) -> Result<Vec<Uuid>, AdminError> {
     Ok(accounts)
 }
 
+/// Progress must describe exactly these seats on a board of this size, or nothing at all.
+fn progress_fits(found: &LiveMatch) -> bool {
+    match found.safe_cells {
+        Some(0) => false,
+        Some(total) => {
+            found.seats.is_empty()
+                || (found.seats.len() == found.accounts.len()
+                    && found.seats.iter().all(|seat| seat.opened_safe <= total))
+        }
+        None => found.seats.is_empty(),
+    }
+}
+
 /// Seats with the names the read model still has. What the game server sent is checked, not
-/// trusted: anything but IDs makes the whole page unavailable.
+/// trusted: anything but IDs, or progress that does not fit the seats, makes the whole page
+/// unavailable.
 pub fn name_seats(
     page: LiveMatches,
     names: &HashMap<Uuid, String>,
@@ -129,14 +143,21 @@ pub fn name_seats(
         .matches
         .into_iter()
         .map(|found| {
+            if !progress_fits(&found) {
+                return Err(AdminError::LiveUnavailable);
+            }
             let participants = found
                 .accounts
                 .iter()
-                .map(|account| {
+                .enumerate()
+                .map(|(index, account)| {
                     let account_id = account.as_deref().map(id).transpose()?;
+                    let seat = found.seats.get(index);
                     Ok(LiveParticipant {
                         nickname: account_id.and_then(|account| names.get(&account).cloned()),
                         account_id,
+                        opened_safe: seat.map(|seat| seat.opened_safe),
+                        connection: seat.map(|seat| seat.connection),
                     })
                 })
                 .collect::<Result<_, AdminError>>()?;
@@ -144,6 +165,7 @@ pub fn name_seats(
                 match_id: id(&found.match_id)?,
                 kind: found.kind,
                 elapsed_seconds: found.elapsed_seconds,
+                safe_cells: found.safe_cells,
                 participants,
             })
         })

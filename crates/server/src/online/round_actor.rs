@@ -1,6 +1,7 @@
 use super::*;
 use crate::{lobby::LobbyAuthentication, rooms::RoundKey};
 use liar_core::game::{AnalysisResult, Rejection};
+use liar_ops_protocol::live::{LiveMatchKind, LiveSeat};
 use liar_protocol::{
     game::{AckStatus, PublicAction, PublicError},
     online::{OnlineError, RecordingStatus},
@@ -8,7 +9,7 @@ use liar_protocol::{
     rounds::{RoundEvent, RoundInput, RoundPayload},
 };
 use std::{
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, PoisonError, Weak},
     time::Duration,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
@@ -43,6 +44,9 @@ struct Endpoint {
     lifecycle: Arc<dyn RoundLifecycle>,
     _socket_slots: Arc<OwnedSemaphorePermit>,
     started_ms: u64,
+    safe_cells: u16,
+    /// Written by the actor when it changes, read by operators without its mailbox.
+    live_seats: Mutex<Vec<LiveSeat>>,
 }
 
 #[derive(Clone)]
@@ -91,10 +95,20 @@ impl Event {
 }
 
 impl RoundHandle {
-    /// Seat accounts in order and the admission time, for operators.
-    pub(super) fn live(&self) -> (Vec<Uuid>, u64) {
-        let seats = self.0.seats.iter().map(|seat| seat.account).collect();
-        (seats, self.0.started_ms)
+    /// Seat accounts in order, the admission time and the last shared summary, for operators.
+    pub(super) fn live(&self) -> RunningMatch {
+        RunningMatch {
+            kind: LiveMatchKind::Race,
+            started_ms: self.0.started_ms,
+            accounts: self.0.seats.iter().map(|seat| Some(seat.account)).collect(),
+            safe_cells: self.0.safe_cells,
+            seats: self
+                .0
+                .live_seats
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+        }
     }
 }
 
@@ -235,6 +249,9 @@ struct Actor {
     registry: Weak<MatchRegistry>,
     playing: bool,
     established: bool,
+    endpoint: Weak<Endpoint>,
+    /// The summary last written to the endpoint for operators.
+    shared: Vec<LiveSeat>,
 }
 
 pub(super) fn spawn(
@@ -262,6 +279,8 @@ pub(super) fn spawn(
         sender,
         ingress_at: Mutex::new(0),
         started_ms: registry.clock.now_ms(),
+        safe_cells: state.safe_cells(),
+        live_seats: Mutex::new(state.live_seats()),
         clock: registry.clock.clone(),
         lifecycle: admission.lifecycle.clone(),
         _socket_slots: sockets,
@@ -281,8 +300,12 @@ pub(super) fn spawn(
             let _ = handle.send(Event::Tick);
         }
     });
+    let shared = state.live_seats();
+    let endpoint = Arc::downgrade(&handle.0);
     let actor = Actor {
         state,
+        endpoint,
+        shared,
         admission,
         registry: Arc::downgrade(registry),
         playing: false,
@@ -364,8 +387,25 @@ impl Actor {
             return true;
         }
         self.publish(at);
+        self.share();
         self.proofs(registry);
         false
+    }
+
+    /// After judging and sending: a changed summary goes to the endpoint, nothing waits.
+    fn share(&mut self) {
+        let seats = self.state.live_seats();
+        if seats == self.shared {
+            return;
+        }
+        if let Some(endpoint) = self.endpoint.upgrade() {
+            endpoint
+                .live_seats
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone_from(&seats);
+        }
+        self.shared = seats;
     }
 
     fn all_connected(&self) -> bool {

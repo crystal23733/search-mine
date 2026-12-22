@@ -2,8 +2,10 @@
 //! the change does not happen.
 mod audit;
 mod operators;
+mod reads;
 mod sessions;
 mod sign_in;
+pub use reads::*;
 
 use crate::{
     domain::AdminError,
@@ -16,14 +18,33 @@ use sqlx::{
 use std::{str::FromStr, time::Duration};
 use uuid::Uuid;
 
-/// Connects on first use, so a database restart does not stop the service from starting.
+/// The operators' own data.
 pub fn connect(url: &str) -> Result<PgPool, AdminError> {
+    pool(
+        url,
+        4,
+        &[("statement_timeout", "5s"), ("lock_timeout", "3s")],
+    )
+}
+
+/// Game data. Few connections and a short limit, so looking never competes with playing.
+pub fn connect_reads(url: &str) -> Result<PgPool, AdminError> {
+    let options = [
+        ("default_transaction_read_only", "on"),
+        ("statement_timeout", "2s"),
+        ("lock_timeout", "1s"),
+    ];
+    pool(url, 3, &options)
+}
+
+/// Connects on first use, so a database restart does not stop the service from starting.
+fn pool(url: &str, connections: u32, options: &[(&str, &str)]) -> Result<PgPool, AdminError> {
     let options = PgConnectOptions::from_str(url)
         .map_err(|_| AdminError::Invalid)?
         .application_name("liar-admin")
-        .options([("statement_timeout", "5s"), ("lock_timeout", "3s")]);
+        .options(options.iter().copied());
     Ok(PgPoolOptions::new()
-        .max_connections(4)
+        .max_connections(connections)
         .acquire_timeout(Duration::from_secs(3))
         .connect_lazy_with(options))
 }

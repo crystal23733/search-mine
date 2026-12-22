@@ -1,7 +1,9 @@
 //! Boundaries the operator use cases depend on. Adapters live in `infra`.
-use crate::domain::{AdminError, AuditRecord, SessionTimes, SubjectDigest};
+use crate::domain::{AdminError, AuditRecord, SearchCursor, SessionTimes, SubjectDigest};
 use liar_admin_protocol::{
-    AuditEventView, AuditOutcome, OperatorView, OwnSessionView, PasskeyView,
+    AccountMatch, AccountSummary, AuditEventView, AuditOutcome, DailyDay, DailyRecord, MatchDetail,
+    MatchPlayer, OperatorView, OwnSessionView, PasskeyView, RecentActivity, RecoveryState,
+    ReturnMetric, WeeklyMetric,
 };
 use liar_ops_protocol::Role;
 use serde_json::Value;
@@ -227,6 +229,30 @@ pub trait AuditStore: Send + Sync {
     fn append(&self, record: AuditRecord, now: i64) -> PortFuture<'_, ()>;
     /// Newest first, at most `limit` rows.
     fn page(&self, query: AuditQuery, limit: i64) -> PortFuture<'_, Vec<AuditEventView>>;
+}
+
+/// Game data as operators may see it. It has its own connection, which cannot write.
+pub trait ReadModel: Send + Sync {
+    fn recovery(&self) -> PortFuture<'_, RecoveryState>;
+    fn account(&self, id: Uuid) -> PortFuture<'_, Option<AccountSummary>>;
+    /// Ordered by name; each row carries the cursor that continues after it.
+    fn accounts(
+        &self,
+        prefix: String,
+        after: Option<SearchCursor>,
+        limit: i64,
+    ) -> PortFuture<'_, Vec<(AccountSummary, SearchCursor)>>;
+    fn account_matches(&self, id: Uuid) -> PortFuture<'_, Vec<AccountMatch>>;
+    fn account_dailies(&self, id: Uuid) -> PortFuture<'_, i32>;
+    /// Without the players, which `match_players` returns.
+    fn match_detail(&self, id: Uuid) -> PortFuture<'_, Option<MatchDetail>>;
+    fn match_players(&self, id: Uuid) -> PortFuture<'_, Vec<MatchPlayer>>;
+    fn dailies(&self) -> PortFuture<'_, Vec<DailyDay>>;
+    fn daily_records(&self, daily: String) -> PortFuture<'_, Vec<DailyRecord>>;
+    /// None while a recovery hides it.
+    fn recent_activity(&self) -> PortFuture<'_, Option<RecentActivity>>;
+    fn weekly(&self) -> PortFuture<'_, Vec<WeeklyMetric>>;
+    fn returning(&self) -> PortFuture<'_, Option<ReturnMetric>>;
 }
 
 pub trait Readiness: Send + Sync {

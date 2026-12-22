@@ -40,16 +40,22 @@ pub enum Permission {
     ReadOwnAccess,
     ManageOwnSessions,
     ManageOwnPasskeys,
+    /// Service state and anonymous totals.
+    ReadOperations,
+    /// Accounts, finished matches and daily records, in the few fields operators need.
+    ReadPlayers,
     ReadOwnAudit,
     ReadAllAudit,
     ReadOperators,
     ManageOperators,
 }
 impl Permission {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::ReadOwnAccess,
         Self::ManageOwnSessions,
         Self::ManageOwnPasskeys,
+        Self::ReadOperations,
+        Self::ReadPlayers,
         Self::ReadOwnAudit,
         Self::ReadAllAudit,
         Self::ReadOperators,
@@ -57,7 +63,11 @@ impl Permission {
     ];
     pub const fn required_role(self) -> Role {
         match self {
-            Self::ReadOwnAccess | Self::ManageOwnSessions | Self::ManageOwnPasskeys => Role::Viewer,
+            Self::ReadOwnAccess
+            | Self::ManageOwnSessions
+            | Self::ManageOwnPasskeys
+            | Self::ReadOperations
+            | Self::ReadPlayers => Role::Viewer,
             Self::ReadOwnAudit => Role::Moderator,
             Self::ReadAllAudit | Self::ReadOperators | Self::ManageOperators => Role::Owner,
         }
@@ -71,6 +81,8 @@ impl Permission {
             Self::ReadOwnAccess => "read_own_access",
             Self::ManageOwnSessions => "manage_own_sessions",
             Self::ManageOwnPasskeys => "manage_own_passkeys",
+            Self::ReadOperations => "read_operations",
+            Self::ReadPlayers => "read_players",
             Self::ReadOwnAudit => "read_own_audit",
             Self::ReadAllAudit => "read_all_audit",
             Self::ReadOperators => "read_operators",
@@ -88,7 +100,13 @@ mod tests {
         use Permission::*;
         assert_eq!(
             Role::Viewer.permissions(),
-            [ReadOwnAccess, ManageOwnSessions, ManageOwnPasskeys]
+            [
+                ReadOwnAccess,
+                ManageOwnSessions,
+                ManageOwnPasskeys,
+                ReadOperations,
+                ReadPlayers
+            ]
         );
         assert_eq!(
             Role::Moderator.permissions(),
@@ -96,6 +114,8 @@ mod tests {
                 ReadOwnAccess,
                 ManageOwnSessions,
                 ManageOwnPasskeys,
+                ReadOperations,
+                ReadPlayers,
                 ReadOwnAudit
             ]
         );

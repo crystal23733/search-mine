@@ -12,7 +12,7 @@ use liar_admin_protocol::{BACKGROUND_HEADER, Environment, REQUEST_HEADER};
 use liar_admin_server::{
     domain::{AdminError, DigestKeys, InvitationCode, pkce_challenge},
     http::{self, AdminConfig},
-    infra::{PgStore, WebauthnPasskeys},
+    infra::{PgReadModel, PgStore, WebauthnPasskeys},
     ports::{Clock, OidcVerifier, OperatorStore, PortFuture},
 };
 use serde_json::{Value, json};
@@ -81,6 +81,7 @@ pub struct Harness {
     pub app: Router,
     pub clock: Arc<TestClock>,
     pub store: Arc<PgStore>,
+    reads: Arc<PgReadModel>,
     /// Superuser connection for assertions; the application never uses it.
     pub root: PgPool,
     database: String,
@@ -91,11 +92,14 @@ impl Harness {
             name,
             root,
             serving,
+            reads,
         } = Database::create("admin_test").await;
         let clock = Arc::new(TestClock(AtomicI64::new(START)));
         let store = Arc::new(PgStore::new(serving));
+        let reads = Arc::new(PgReadModel::new(reads));
         let app = http::router(
             store.clone(),
+            reads.clone(),
             Arc::new(FakeOidc),
             Arc::new(WebauthnPasskeys::new(&Url::parse(ORIGIN).unwrap()).unwrap()),
             clock.clone(),
@@ -109,6 +113,7 @@ impl Harness {
             app,
             clock,
             store,
+            reads,
             root,
             database: name,
         }
@@ -119,6 +124,7 @@ impl Harness {
     pub async fn close(self) {
         drop(self.app);
         self.store.close().await;
+        self.reads.close().await;
         self.root.close().await;
         database::drop(&self.database).await;
     }

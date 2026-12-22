@@ -97,6 +97,13 @@ describe("operator API requests", () => {
     expect(onSignedOut).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a recovery check apart from an outage", async () => {
+    const { api, onSignedOut } = connect(reply(423, { error: "quarantined" }));
+    const error = await api.operators().catch((reason: unknown) => reason);
+    expect(error).toMatchObject({ code: "quarantined" });
+    expect(onSignedOut).not.toHaveBeenCalled();
+  });
+
   it("treats anything it cannot understand as an outage", async () => {
     for (const answer of [
       new TypeError("offline"),

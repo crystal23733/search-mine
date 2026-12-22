@@ -2,11 +2,12 @@
 mod access;
 mod administration;
 mod browser;
+mod lookup;
 
 use crate::{
-    application::{AccessService, AdministrationService, Gate, RequestKind},
+    application::{AccessService, AdministrationService, Gate, LookupService, RequestKind},
     domain::{AdminError, DigestKeys},
-    ports::{At, Clock, CurrentSession, OidcVerifier, PasskeyVerifier, Store},
+    ports::{At, Clock, CurrentSession, OidcVerifier, PasskeyVerifier, ReadModel, Store},
 };
 use axum::{
     Json, Router,
@@ -35,6 +36,7 @@ struct App {
     gate: Gate,
     access: AccessService,
     administration: AdministrationService,
+    lookup: LookupService,
     store: Arc<dyn Store>,
     config: AdminConfig,
 }
@@ -64,6 +66,7 @@ impl App {
 
 pub fn router(
     store: Arc<dyn Store>,
+    reads: Arc<dyn ReadModel>,
     oidc: Arc<dyn OidcVerifier>,
     passkeys: Arc<dyn PasskeyVerifier>,
     clock: Arc<dyn Clock>,
@@ -74,6 +77,7 @@ pub fn router(
         gate: Gate::new(store.clone(), clock),
         access: AccessService::new(store.clone(), oidc, passkeys, digests),
         administration: AdministrationService::new(store.clone()),
+        lookup: LookupService::new(reads, store.clone()),
         store,
         config,
     });
@@ -108,6 +112,12 @@ pub fn router(
         .route("/operators/{id}/role", post(administration::change_role))
         .route("/operators/{id}/disable", post(administration::disable))
         .route("/audit", get(administration::audit))
+        .route("/dashboard", get(lookup::dashboard))
+        .route("/search", get(lookup::search))
+        .route("/accounts/{id}", get(lookup::account))
+        .route("/matches/{id}", get(lookup::match_detail))
+        .route("/dailies", get(lookup::dailies))
+        .route("/dailies/{id}/records", get(lookup::daily_records))
         .fallback(async || Failure(AdminError::NotFound))
         .layer(middleware::from_fn_with_state(app.clone(), require_origin));
     Router::new()
@@ -175,6 +185,7 @@ impl IntoResponse for Failure {
             }
             AdminError::ReauthRequired => StatusCode::PRECONDITION_REQUIRED,
             AdminError::RateLimited => StatusCode::TOO_MANY_REQUESTS,
+            AdminError::Quarantined => StatusCode::LOCKED,
             AdminError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
         };
         (status, Json(AdminErrorView { error: self.0 })).into_response()

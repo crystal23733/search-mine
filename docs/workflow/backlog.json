@@ -1386,6 +1386,56 @@
         "operator-access-web"
       ],
       "acceptance": "admin compose/이미지/nginx·DB 역할·Tailscale serve/ACL 예시·runbook, 공개 포트 0, 망·역할 교차 거부, 운영 스택 중지 중 게임 지속, 백업/복구 호환과 복구 뒤 운영자 세션 철회"
+    },
+    {
+      "key": "operator-read-models",
+      "issue": 270,
+      "milestone": "M8",
+      "title": "feat(admin): 운영 조회 view·전용 DB 역할·API",
+      "requirements": "FR20, NFR01/02",
+      "scenarios": "TS48",
+      "deps": [
+        "operator-deployment"
+      ],
+      "acceptance": "ops_read view·liar_admin_read 역할(원본 표 SELECT 거절), 이용자 검색(ID·접두 2자 이상·20개 cursor)·상세·매치·데일리·NSM/D7·격리 상태 API, 비밀 필드 0, 90일·삭제·격리(view와 서버), 상세 열람 감사"
+    },
+    {
+      "key": "operator-job-runs",
+      "issue": 271,
+      "milestone": "M8",
+      "title": "feat(ops): 백업·정리·집계 작업 결과 기록과 조회",
+      "requirements": "FR20, NFR02/05",
+      "scenarios": "TS48",
+      "deps": [
+        "operator-read-models"
+      ],
+      "acceptance": "ops_job_runs INSERT 전용 권한·90일 보존, 네 작업의 성공·실패 기록(기록 실패가 작업 결과를 바꾸지 않음), 경로·키·용량·개인정보 없음, 기록 없음과 실패 구분 조회"
+    },
+    {
+      "key": "operator-live-listener",
+      "issue": 272,
+      "milestone": "M8",
+      "title": "feat(server): 실시간 운영 현황 내부 listener",
+      "requirements": "FR20, NFR01/05/07",
+      "scenarios": "TS48/55",
+      "deps": [
+        "operator-read-models"
+      ],
+      "acceptance": "공개 주소와 분리된 listener·HMAC·±30초·상한, 현황·방·진행 매치(보드·게이지·lie·초대 코드 없음), 무응답 시 unavailable+마지막 관측 시각, 운영망 허용/거부 검사, 조회 폭주 중 대전 정상"
+    },
+    {
+      "key": "operator-read-web",
+      "issue": 273,
+      "milestone": "M8",
+      "title": "feat(admin-web): 대시보드·이용자·매치·실시간·작업 화면",
+      "requirements": "FR20, NFR06/08",
+      "scenarios": "TS48",
+      "deps": [
+        "operator-read-models",
+        "operator-job-runs",
+        "operator-live-listener"
+      ],
+      "acceptance": "대시보드 10초 갱신·관측 시각·지연 표시, 이용자·매치·실시간·데일리·작업 화면, 자료 없음과 0 구분·격리 안내·ko/en·키보드/낭독기, 실API·PG 브라우저 시험, 없는 기능 미표시"
     }
   ]
 }

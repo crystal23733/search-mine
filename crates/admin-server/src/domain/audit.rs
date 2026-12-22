@@ -11,6 +11,8 @@ pub enum AuditTarget {
     Invitation(Uuid),
     Passkey(Uuid),
     Session(Uuid),
+    Account(Uuid),
+    Match(Uuid),
     Permission(&'static str),
 }
 impl AuditTarget {
@@ -20,6 +22,8 @@ impl AuditTarget {
             Self::Invitation(id) => ("invitation", id.to_string()),
             Self::Passkey(id) => ("passkey", id.to_string()),
             Self::Session(id) => ("session", id.to_string()),
+            Self::Account(id) => ("account", id.to_string()),
+            Self::Match(id) => ("match", id.to_string()),
             Self::Permission(name) => ("permission", (*name).into()),
         }
     }

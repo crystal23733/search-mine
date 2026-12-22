@@ -49,8 +49,11 @@ fn read_secret(path: &Path) -> Option<Zeroizing<String>> {
 }
 
 pub fn database_url(settings: &impl Settings) -> Result<Zeroizing<String>, ConfigError> {
-    const NAME: &str = "LIAR_ADMIN_DATABASE_URL";
-    settings.secret(NAME).ok_or(ConfigError(NAME))
+    secret(settings, "LIAR_ADMIN_DATABASE_URL")
+}
+
+fn secret(settings: &impl Settings, name: &'static str) -> Result<Zeroizing<String>, ConfigError> {
+    settings.secret(name).ok_or(ConfigError(name))
 }
 
 pub struct ServerConfig {
@@ -58,6 +61,8 @@ pub struct ServerConfig {
     pub origin: Url,
     pub http: AdminConfig,
     pub database_url: Zeroizing<String>,
+    /// A second role that can only read the `ops_read` views.
+    pub read_database_url: Zeroizing<String>,
     pub digests: DigestKeys,
     pub google_client_id: String,
     pub google_client_secret: Zeroizing<String>,
@@ -91,11 +96,10 @@ impl ServerConfig {
                 environment,
             },
             database_url: database_url(settings)?,
+            read_database_url: secret(settings, "LIAR_ADMIN_READ_DATABASE_URL")?,
             digests,
             google_client_id,
-            google_client_secret: settings
-                .secret("LIAR_ADMIN_GOOGLE_CLIENT_SECRET")
-                .ok_or(ConfigError("LIAR_ADMIN_GOOGLE_CLIENT_SECRET"))?,
+            google_client_secret: secret(settings, "LIAR_ADMIN_GOOGLE_CLIENT_SECRET")?,
         })
     }
     pub fn callback(&self) -> Result<Url, AdminError> {
@@ -164,6 +168,7 @@ mod tests {
             ("LIAR_ADMIN_ORIGIN", "https://admin.example.test".into()),
             ("LIAR_ADMIN_ENVIRONMENT", "production".into()),
             ("LIAR_ADMIN_DATABASE_URL", "postgres://x".into()),
+            ("LIAR_ADMIN_READ_DATABASE_URL", "postgres://y".into()),
             (
                 "LIAR_ADMIN_DIGEST_KEYS",
                 format!(r#"{{"current":1,"keys":[{{"version":1,"key":"{key}"}}]}}"#),

@@ -10,6 +10,11 @@ pub fn passkey_label(value: &str) -> Result<String, AdminError> {
     bounded(value, 1, 32)
 }
 
+/// The start of a player's name. One letter would match too many people to be a search.
+pub fn nickname_prefix(value: &str) -> Result<String, AdminError> {
+    bounded(value, 2, 16)
+}
+
 fn bounded(value: &str, min: usize, max: usize) -> Result<String, AdminError> {
     if value.len() > 1024 {
         return Err(AdminError::Invalid);

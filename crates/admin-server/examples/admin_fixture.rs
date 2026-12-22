@@ -16,7 +16,7 @@ use liar_admin_protocol::Environment;
 use liar_admin_server::{
     domain::{DigestKeys, InvitationCode, pkce_challenge},
     http::{self, AdminConfig},
-    infra::{GoogleEndpoints, GoogleOidc, PgStore, WebauthnPasskeys},
+    infra::{GoogleEndpoints, GoogleOidc, PgReadModel, PgStore, WebauthnPasskeys},
     ports::{Clock, OperatorStore},
 };
 use serde::{Deserialize, Serialize};
@@ -160,10 +160,12 @@ async fn main() {
         name,
         root,
         serving,
+        reads,
     } = Database::create("admin_browser").await;
     root.close().await;
     let clock = Arc::new(FixtureClock::default());
     let store = Arc::new(PgStore::new(serving));
+    let reads = Arc::new(PgReadModel::new(reads));
     let provider = Url::parse(&format!("http://{LISTEN}")).unwrap();
     let oidc = GoogleOidc::new(
         CLIENT.into(),
@@ -178,6 +180,7 @@ async fn main() {
     .unwrap();
     let api = http::router(
         store.clone(),
+        reads.clone(),
         Arc::new(oidc),
         Arc::new(WebauthnPasskeys::new(&Url::parse(ORIGIN).unwrap()).unwrap()),
         clock.clone(),
@@ -221,5 +224,6 @@ async fn main() {
         .await
         .unwrap();
     store.close().await;
+    reads.close().await;
     database::drop(&name).await;
 }

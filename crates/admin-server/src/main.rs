@@ -2,7 +2,10 @@
 use liar_admin_server::{
     config::{ProcessSettings, ServerConfig},
     http,
-    infra::{GoogleEndpoints, GoogleOidc, PgStore, SystemClock, WebauthnPasskeys, connect},
+    infra::{
+        GoogleEndpoints, GoogleOidc, PgReadModel, PgStore, SystemClock, WebauthnPasskeys, connect,
+        connect_reads,
+    },
 };
 use std::sync::Arc;
 
@@ -13,6 +16,9 @@ async fn main() -> Result<(), Failure> {
     let config = ServerConfig::load(&ProcessSettings)?;
     let store = Arc::new(PgStore::new(
         connect(&config.database_url).map_err(|_| "Operator database URL is invalid")?,
+    ));
+    let reads = Arc::new(PgReadModel::new(
+        connect_reads(&config.read_database_url).map_err(|_| "Read database URL is invalid")?,
     ));
     let endpoints = GoogleEndpoints::production().map_err(|_| "Google endpoints are invalid")?;
     let oidc = GoogleOidc::new(
@@ -30,6 +36,7 @@ async fn main() -> Result<(), Failure> {
         .map_err(|_| "Operator API could not bind its address")?;
     let app = http::router(
         store.clone(),
+        reads.clone(),
         Arc::new(oidc),
         Arc::new(passkeys),
         Arc::new(SystemClock),
@@ -39,6 +46,7 @@ async fn main() -> Result<(), Failure> {
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown)
         .await?;
+    reads.close().await;
     store.close().await;
     Ok(())
 }

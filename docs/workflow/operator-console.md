@@ -34,6 +34,8 @@ Google이 `ts.net` 주소를 받아 주지 않으면 여기서 멈추고 알려 
 |---|---|---|
 | `admin_db_password` | 새로 만든 긴 무작위 암호. 게임 DB 암호와 다르게 한다 | 70 (postgres) |
 | `admin_database_url` | `postgres://liar_admin_auth:<URL 인코딩한 위 암호>@postgres:5432/liar` | 10001 |
+| `admin_read_db_password` | 게임 데이터 조회 전용 계정의 암호. 위 암호와 다르게 새로 만든다 | 70 (postgres) |
+| `admin_read_database_url` | `postgres://liar_admin_read:<URL 인코딩한 위 암호>@postgres:5432/liar` | 10001 |
 | `admin_digest_keys` | `{"current":1,"keys":[{"version":1,"key":"<32바이트 base64url, = 없이>"}]}` | 10001 |
 | `admin_google_client_secret` | Google 클라이언트 보안 비밀번호 | 10001 |
 | `tailscale_authkey` | 위에서 만든 auth key | 10001 |
@@ -45,6 +47,7 @@ Google이 `ts.net` 주소를 받아 주지 않으면 여기서 멈추고 알려 
 ```sh
 umask 077
 python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" > admin_db_password
+python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" > admin_read_db_password
 python3 -c "import base64,json,secrets; print(json.dumps({'current':1,'keys':[{'version':1,'key':base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip('=')}]}), end='')" > admin_digest_keys
 ```
 
@@ -63,7 +66,7 @@ docker compose --env-file /secure/liar/runtime.env -f deploy/compose.yml up -d -
 admin() { docker compose --env-file /secure/liar/admin.env -f deploy/admin/admin.compose.yml "$@"; }
 admin build --pull
 
-# 2) 운영자 전용 DB 계정 (여러 번 실행해도 된다)
+# 2) 운영자 전용 DB 계정 두 개: 운영자 자신의 기록용과 게임 데이터 조회용 (여러 번 실행해도 된다)
 admin run --rm db-setup
 
 # 3) 콘솔을 사설망에 연결해 시작한다
@@ -96,13 +99,13 @@ admin run --rm bootstrap-owner
 admin build --pull && admin --profile tailnet up -d --wait
 ```
 
-콘솔만 다시 시작하며 게임 연결은 끊기지 않는다. DB 변경이 있는 버전은 0)의 게임 스택을 먼저 올린다. 되돌릴 때는 이전 이미지를 `LIAR_ADMIN_SERVER_IMAGE`/`LIAR_ADMIN_WEB_IMAGE`에 지정한다. 운영자 콘솔을 잠시 닫으려면 `admin --profile tailnet stop`만 하면 된다.
+콘솔만 다시 시작하며 게임 연결은 끊기지 않는다. DB 변경이 있는 버전은 0)의 게임 스택을 먼저 올리고 **`admin run --rm db-setup`을 다시 실행한다.** 새로 생긴 조회 view의 권한은 이 단계에서만 주어지므로, 건너뛰면 해당 화면이 오류를 낸다. 되돌릴 때는 이전 이미지를 `LIAR_ADMIN_SERVER_IMAGE`/`LIAR_ADMIN_WEB_IMAGE`에 지정한다. 운영자 콘솔을 잠시 닫으려면 `admin --profile tailnet stop`만 하면 된다.
 
 ## 6. 비밀값 교체
 
 | 대상 | 방법 |
 |---|---|
-| DB 암호 | 두 파일을 함께 바꾸고 `run --rm db-setup` → `up -d --force-recreate admin-server` |
+| DB 암호 | 계정마다 암호와 URL 두 파일을 함께 바꾸고 `run --rm db-setup` → `up -d --force-recreate admin-server` |
 | Google 비밀 | Google에서 새 값을 추가하고 파일을 바꿔 `admin-server`를 다시 만든 뒤 옛 값을 지운다 |
 | digest 키 | 새 version을 `keys`에 **추가**하고 `current`를 바꾼다. 각 운영자가 다음 로그인 때 새 키로 옮겨진다. 모두 옮기기 전에 옛 키를 지우면 그 사람은 로그인할 수 없다 |
 | Tailscale | 관리 화면에서 기기를 지우고 상태 디렉터리를 비운 뒤 새 auth key로 시작한다 |
@@ -118,3 +121,4 @@ admin build --pull && admin --profile tailnet up -d --wait
 3. 권한은 백업에 들어가지 않으므로 `admin run --rm db-setup`을 다시 실행한다.
 4. **백업 이후에 비활성화했거나 역할을 낮춘 운영자는 예전 상태로 돌아온다.** Tailscale 그룹에 그 사람이 없는지 먼저 확인하고 콘솔을 켠 다음, 관리자가 운영자 목록을 다시 정리한다.
 5. 백업 이후의 감사 기록은 남지 않는다. 필요하면 별도로 적어 둔다.
+6. 게임 복구 절차가 끝나기 전에는 콘솔의 이용자·매치·데일리 조회가 "복구 확인 중"으로 닫혀 있다. 대시보드는 열리지만 최근 활동 수는 표시하지 않는다.

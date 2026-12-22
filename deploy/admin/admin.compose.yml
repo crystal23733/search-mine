@@ -26,9 +26,10 @@ services:
       LIAR_ADMIN_ENVIRONMENT: ${LIAR_ADMIN_ENVIRONMENT:?Set production or staging}
       LIAR_ADMIN_GOOGLE_CLIENT_ID: ${LIAR_ADMIN_GOOGLE_CLIENT_ID:?Set the operator Google client ID}
       LIAR_ADMIN_DATABASE_URL_FILE: /run/secrets/admin_database_url
+      LIAR_ADMIN_READ_DATABASE_URL_FILE: /run/secrets/admin_read_database_url
       LIAR_ADMIN_DIGEST_KEYS_FILE: /run/secrets/admin_digest_keys
       LIAR_ADMIN_GOOGLE_CLIENT_SECRET_FILE: /run/secrets/admin_google_client_secret
-    secrets: [admin_database_url, admin_digest_keys, admin_google_client_secret]
+    secrets: [admin_database_url, admin_read_database_url, admin_digest_keys, admin_google_client_secret]
     networks: [mgmt, admin_db, admin_outbound]
     stop_signal: SIGTERM
     stop_grace_period: 20s
@@ -91,7 +92,7 @@ services:
     volumes:
       - ./setup-db.sh:/scripts/setup-db.sh:ro
       - ./admin-grants.sql:/scripts/admin-grants.sql:ro
-    secrets: [db_admin_password, db_owner_password, admin_db_password]
+    secrets: [db_admin_password, db_owner_password, admin_db_password, admin_read_db_password]
     networks: [admin_db]
     restart: 'no'
   bootstrap-owner:
@@ -115,6 +116,8 @@ networks:
 secrets:
   admin_database_url: {file: '${LIAR_ADMIN_SECRETS_DIR:?Set the operator secret directory}/admin_database_url'}
   admin_db_password: {file: '${LIAR_ADMIN_SECRETS_DIR:?Set the operator secret directory}/admin_db_password'}
+  admin_read_database_url: {file: '${LIAR_ADMIN_SECRETS_DIR:?Set the operator secret directory}/admin_read_database_url'}
+  admin_read_db_password: {file: '${LIAR_ADMIN_SECRETS_DIR:?Set the operator secret directory}/admin_read_db_password'}
   admin_digest_keys: {file: '${LIAR_ADMIN_SECRETS_DIR:?Set the operator secret directory}/admin_digest_keys'}
   admin_google_client_secret: {file: '${LIAR_ADMIN_SECRETS_DIR:?Set the operator secret directory}/admin_google_client_secret'}
   tailscale_authkey: {file: '${LIAR_ADMIN_SECRETS_DIR:?Set the operator secret directory}/tailscale_authkey'}

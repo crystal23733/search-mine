@@ -79,6 +79,19 @@ activity: RecentActivity | null,
  * Newest first, at most 8. Empty when nothing was computed yet.
  */
 weekly: Array<WeeklyMetric>, returning: ReturnMetric | null, };
+export type JobName = "backup" | "ledger" | "retention" | "metrics";
+export type RunOutcome = "succeeded" | "failed";
+export type JobRunView = { job: JobName, step: string, outcome: RunOutcome, result_code: string, started_at: number, finished_at: number, };
+export type JobStatus = { job: JobName, last_succeeded: JobRunView | null, last_failed: JobRunView | null,
+/**
+ * Newest first, at most 20.
+ */
+recent: Array<JobRunView>, };
+export type JobsView = { now: number,
+/**
+ * Every job, in the order of `JobName::ALL`.
+ */
+jobs: Array<JobStatus>, };
 export type AdminErrorCode = "invalid" | "unauthenticated" | "forbidden" | "reauth_required" | "not_found" | "conflict" | "last_owner" | "limit_reached" | "invitation_invalid" | "passkey_rejected" | "rate_limited" | "quarantined" | "unavailable";
 export type AdminErrorView = { error: AdminErrorCode, };
 export const AUDIT_ACTIONS: readonly AuditAction[] = ["login.succeeded", "login.denied", "login.ended", "reauth.succeeded", "reauth.denied", "request.denied", "operator.enrolled", "operator.invited", "operator.role_changed", "operator.disabled", "passkey.added", "passkey.removed", "session.revoked", "account.viewed", "match.viewed"];

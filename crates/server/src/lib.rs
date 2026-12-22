@@ -7,6 +7,7 @@ mod game_name;
 pub mod lobby;
 pub mod me;
 pub mod online;
+pub mod operations;
 mod postgres_deadline;
 pub mod recovery;
 pub mod results;

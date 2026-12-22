@@ -5,7 +5,7 @@ use axum::{
     extract::{Path, Query, State, rejection::QueryRejection},
 };
 use liar_admin_protocol::{
-    AccountDetail, DailyDay, DailyRecord, DashboardView, MatchDetail, SearchResults,
+    AccountDetail, DailyDay, DailyRecord, DashboardView, JobsView, MatchDetail, SearchResults,
 };
 use liar_ops_protocol::Permission;
 use serde::Deserialize;
@@ -19,6 +19,13 @@ pub(super) async fn dashboard(
         .admit(&caller, Permission::ReadOperations, RequestKind::Query)
         .await?;
     Ok(Json(app.lookup.dashboard(at.now).await?))
+}
+
+pub(super) async fn jobs(State(app): Shared, caller: Caller) -> Result<Json<JobsView>, Failure> {
+    let (_, at) = app
+        .admit(&caller, Permission::ReadOperations, RequestKind::Query)
+        .await?;
+    Ok(Json(app.lookup.jobs(at.now).await?))
 }
 
 #[derive(Deserialize)]

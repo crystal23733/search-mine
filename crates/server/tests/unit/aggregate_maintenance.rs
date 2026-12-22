@@ -164,3 +164,29 @@ async fn a_report_for_another_period_is_rejected_and_invalid_clock_starts_no_wor
     assert!(job.run_cycle().await.is_err());
     assert!(store.calls.lock().unwrap().is_empty());
 }
+
+#[test]
+fn incomplete_data_is_a_normal_cycle_but_any_other_error_fails_it() {
+    use crate::operations::JobOutcome::*;
+    let incomplete = || Err(MetricReadError::Policy(EventError::Incomplete));
+    let cycle = |current, rotating| Ok(AggregationCycle { current, rotating });
+    assert_eq!(
+        cycle_outcome(&cycle(incomplete(), incomplete())),
+        (Succeeded, "incomplete")
+    );
+    assert_eq!(
+        cycle_outcome(&cycle(incomplete(), Err(MetricReadError::Unavailable))),
+        (Failed, "unavailable")
+    );
+    assert_eq!(
+        cycle_outcome(&cycle(
+            Err(MetricReadError::Policy(EventError::Conflict)),
+            incomplete()
+        )),
+        (Failed, "conflict")
+    );
+    assert_eq!(
+        cycle_outcome(&Err(MetricReadError::Unavailable)),
+        (Failed, "unavailable")
+    );
+}

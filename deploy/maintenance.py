@@ -25,14 +25,18 @@ def run(job,env_file,state_dir,execute=subprocess.run):
                 time.sleep(0.1)
         base=['docker','compose','--env-file',str(env_file),'-f','deploy/compose.yml','-f','deploy/backup.compose.yml','-f','deploy/ledger.compose.yml']
         names={'backup':['backup','backup-prune'],'ledger':['ledger-capture','ledger-prune']}[job]
-        steps={}
+        steps={};recorded={}
         # Prune must still run if creation fails, so expiry never depends on successful capture.
         for name in names:
+            started=int(time.time())
             try:
                 result=execute(base+['run','--rm','--no-deps',name],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=900,check=False)
-                steps[name]='passed' if result.returncode==0 else 'failed'
-            except (OSError,subprocess.SubprocessError): steps[name]='failed'
-        receipt={'version':1,'job':job,'completed_at':datetime.now(timezone.utc).isoformat(),'status':'passed' if all(s=='passed' for s in steps.values()) else 'failed','steps':steps}
+                code='complete' if result.returncode==0 else 'failed'
+            except subprocess.TimeoutExpired: code='timeout'
+            except (OSError,subprocess.SubprocessError): code='unavailable'
+            steps[name]='passed' if code=='complete' else 'failed'
+            recorded[name]=record(execute,base,root,job,name,code,started)
+        receipt={'version':1,'job':job,'completed_at':datetime.now(timezone.utc).isoformat(),'status':'passed' if all(s=='passed' for s in steps.values()) else 'failed','steps':steps,'recorded':recorded}
         temporary=None
         try:
             with tempfile.NamedTemporaryFile(mode='w',dir=state,delete=False) as stream:
@@ -45,6 +49,17 @@ def run(job,env_file,state_dir,execute=subprocess.run):
         finally:
             if temporary and temporary.exists(): temporary.unlink()
         return receipt
+
+
+def record(execute,base,root,job,step,code,started):
+    # Operators see each step in the console. A missing record never changes the job's result.
+    values={'LIAR_JOB':job,'LIAR_JOB_STEP':step.replace('-','_'),'LIAR_JOB_OUTCOME':'succeeded' if code=='complete' else 'failed',
+            'LIAR_JOB_CODE':code,'LIAR_JOB_STARTED':str(started),'LIAR_JOB_FINISHED':str(max(int(time.time()),started))}
+    args=base+['run','--rm','--no-deps']
+    for name,value in values.items(): args+=['-e',name+'='+value]
+    try:
+        return execute(args+['job-record'],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=60,check=False).returncode==0
+    except (OSError,subprocess.SubprocessError): return False
 
 
 def status(state_dir,now=None):

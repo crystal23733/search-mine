@@ -792,23 +792,39 @@ erDiagram
     ops_job_runs {
         uuid id PK
         text job "backup ledger retention metrics"
-        timestamptz started_at
-        timestamptz finished_at
+        text step "backup backup_prune ledger_capture 등"
         text outcome "succeeded failed"
         text result_code
+        timestamptz started_at
+        timestamptz finished_at
     }
 ```
 
 - `unique(reporter_account_id, target_account_id, context_id)`로 중복 신고를 막는다. 활성 제재 조회용 부분 인덱스는 `(account_id, kind) WHERE lifted_at IS NULL`이다.
 - 운영자 ID는 게임 테이블에서 FK 없이 UUID로만 남긴다. 게임 역할이 `ops_admin`을 참조하지 못하게 하기 위해서다.
-- `ops_job_runs`는 각 작업의 전용 역할이 INSERT만 한다.
+- `ops_job_runs`는 게임 서버 역할(`liar_app`)이 INSERT하고, 같은 문장에서 90일이 지난 행을 100개까지 지운다. 그래서 `liar_app`은 이 표에 INSERT·DELETE와 `id`·`finished_at` 열 SELECT만 가진다. UPDATE는 없다. 호스트의 백업·원장 작업도 같은 역할로 한 줄을 기록한다(아래 [작업 결과 기록](#작업-결과-기록-271)).
+
+#### 작업 결과 기록 (#271)
+
+| 작업 | 단계(`step`) | 실행 | 기록 시점 |
+|---|---|---|---|
+| backup | `backup`, `backup_prune` | 호스트 timer → `deploy/maintenance.py` | 각 단계가 끝날 때마다 |
+| ledger | `ledger_capture`, `ledger_prune` | 호스트 timer → `deploy/maintenance.py` | 각 단계가 끝날 때마다 |
+| retention | `event_retention`, `optional_event_retention`, `metric_retention`, `source_retention` | 게임 서버 안에서 1분마다 | 시작 후 첫 결과, 결과(성공/실패)가 바뀔 때, 같은 결과면 1시간마다 |
+| metrics | `aggregation` | 게임 서버 안에서 1분마다 | 위와 같다 |
+
+- 결과 코드는 짧은 영문 코드(`complete`, `failed`, `unavailable`, `invalid_clock` 등)만 쓴다. 파일 경로·키·용량·건수·개인정보는 남기지 않는다.
+- **기록 실패는 작업 결과를 바꾸지 않는다.** 게임 서버는 기록에 실패하면 다음 주기에 다시 시도하고 작업은 그대로 계속한다. `maintenance.py`의 영수증과 종료 코드도 기록 여부와 무관하다.
+- 호스트 작업은 Compose의 `job-record` 단계(PostgreSQL 이미지의 `psql`, `db_serving_password`)로 기록한다. 값은 psql 변수로 넘기고 DB의 CHECK가 다시 검사한다.
+- 조회: `ops_read.job_runs`(90일 이내)와 `GET /api/jobs`(`read_operations`). 작업마다 마지막 성공·마지막 실패와 최근 기록을 보여 주며, 기록이 한 번도 없는 작업은 `null`이라 실패와 구분된다. 개인과 무관해 감사하지 않고 복구 확인 중에도 열린다.
 
 ### 조회 view와 DB 역할
 
 ```mermaid
 flowchart LR
     App["liar_app · 게임 서버"] -->|"DML"| GameT["게임 테이블과 게임 운영 테이블"]
-    Jobs["백업 원장 정리 작업 역할"] -->|"INSERT"| JobT["ops_job_runs"]
+    App -->|"INSERT · 만료 행 DELETE"| JobT["ops_job_runs"]
+    Jobs["호스트 백업·원장 작업 · liar_app으로 기록"] -->|"INSERT"| JobT
     Auth["liar_admin_auth · admin-server 풀1"] -->|"DML · 감사는 INSERT SELECT"| AdminS["ops_admin schema"]
     Read["liar_admin_read · admin-server 풀2"] -->|"SELECT"| Views["ops_read view · security_barrier"]
     Views -->|"view 소유자 권한으로"| GameT
@@ -820,7 +836,7 @@ flowchart LR
     Owner -->|"DDL"| AdminS
 ```
 
-P2-1(#270)에서 만든 view다. 제재·신고·공지·스위치·점검·작업 결과 view는 그 기능의 단계에서 같은 방식으로 추가한다.
+P2-1(#270)과 P2-2(#271)에서 만든 view다. 제재·신고·공지·스위치·점검 view는 그 기능의 단계에서 같은 방식으로 추가한다.
 
 | view | 노출 컬럼 | 제외 |
 |---|---|---|
@@ -831,6 +847,7 @@ P2-1(#270)에서 만든 view다. 제재·신고·공지·스위치·점검·작�
 | `ops_read.daily_records` / `daily_status` | 데일리 ID·날짜, 완료·검증 시간 수, 기록의 계정·닉네임·실수·검증 시간·완료 시각 (보존 기한 안) | replay 원문·digest |
 | `ops_read.recent_activity` | 최근 24시간 완료·중단 매치 수, 새 계정 수 | 개별 행 |
 | `ops_read.metrics` | 익명 집계 표의 값 그대로 (만료 전) | 원시 이벤트 |
+| `ops_read.job_runs` (#271) | 작업·단계·성공/실패·결과 코드·시작/종료 시각 (90일) | 경로·키·용량·건수 |
 
 - 이용자와 연결된 view는 복구 상태가 `active`가 아니면 빈 결과를 낸다. 서버도 같은 상태를 먼저 확인해 423으로 거절한다.
 - 보존 조건(매치 90일, 데일리 기록 만료 시각)은 DB의 `now()`로 판단해 원본에서 논리 만료된 행을 보이지 않는다.

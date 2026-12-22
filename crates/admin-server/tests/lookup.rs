@@ -799,10 +799,14 @@ async fn the_read_role_reaches_views_only_and_changes_nothing() {
         assert!(!allowed, "{role}");
     }
     // Every readable column is named here, so adding one is a deliberate decision.
-    let columns: Vec<String> = sqlx::query_scalar("SELECT table_name||'.'||column_name FROM information_schema.columns WHERE table_schema='ops_read' AND (column_name ~ 'seed|digest|token|replay|hash|locale|consent|identity|provider|room_id|board|code')")
+    let columns: Vec<String> = sqlx::query_scalar("SELECT table_name||'.'||column_name FROM information_schema.columns WHERE table_schema='ops_read' AND (column_name ~ 'seed|digest|token|replay|hash|locale|consent|identity|provider|room_id|board|code') ORDER BY 1")
         .fetch_all(&harness.root)
         .await
         .unwrap();
-    assert_eq!(columns, ["match_summary.rules_hash"]);
+    // Each name here was reviewed: a public rules version and a fixed job result word.
+    assert_eq!(
+        columns,
+        ["job_runs.result_code", "match_summary.rules_hash"]
+    );
     harness.close().await;
 }

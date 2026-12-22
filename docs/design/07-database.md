@@ -131,10 +131,11 @@ erDiagram
 | 원시 분석 이벤트 | 30일, 익명 일별 집계13개월 |
 | 동의 기록 | 정책/목적 최소값180일 제안, 법적 검토 뒤 확정 |
 | 백업 | 일7개·주4개, 암호화와 제한 접근; 삭제 후 최대28일 잔존 고지 |
+| 작업 결과(`ops_job_runs`) | 90일. 다음 기록이 지난 행을 100개씩 지우고 view는 즉시 숨긴다. 코드·시각만 있고 개인 정보 없음(#271) |
 
 ## 운영자 데이터 접근 목표
 
-[설계22](22-operator-service.md)·[ADR0111](../adr/0111-operator-network-and-service.md)에 따라 별도 운영 서버의 게임 데이터 조회는 최소 view/역할로 제한하고 운영자 인증·감사 저장 영역을 게임 serving 권한에서 분리한다. owner·DDL·복구 경계와 기존 삭제/보존/동의는 관리 조회에도 적용한다. 실제 schema/migration·감사 보존·후속 변경 명령은 제품 설계/구현 시 구체화한다. #260의 [설계23 데이터 모델](23-operator-console.md#데이터-모델)이 `ops_admin`(운영자·패스키·세션·초대·append-only 감사), 게임 서버 소유 운영 테이블(제재·신고·데일리 무효화·공지·점검·스위치·receipt·작업 결과), `ops_read` view와 `liar_admin_auth`/`liar_admin_read` 역할, 보존 제안을 정의한다. 게임 데이터 변경은 게임 서버만 수행한다.
+[설계22](22-operator-service.md)·[ADR0111](../adr/0111-operator-network-and-service.md)에 따라 별도 운영 서버의 게임 데이터 조회는 최소 view/역할로 제한하고 운영자 인증·감사 저장 영역을 게임 serving 권한에서 분리한다. owner·DDL·복구 경계와 기존 삭제/보존/동의는 관리 조회에도 적용한다. 실제 schema/migration·감사 보존·후속 변경 명령은 제품 설계/구현 시 구체화한다. #260의 [설계23 데이터 모델](23-operator-console.md#데이터-모델)이 `ops_admin`(운영자·패스키·세션·초대·append-only 감사), 게임 서버 소유 운영 테이블(제재·신고·데일리 무효화·공지·점검·스위치·receipt·작업 결과), `ops_read` view와 `liar_admin_auth`/`liar_admin_read` 역할, 보존 제안을 정의한다. 게임 데이터 변경은 게임 서버만 수행한다. #270이 `ops_read` view 8개와 `liar_admin_read`, #271이 `ops_job_runs`와 `ops_read.job_runs`를 만들었다.
 
 ## Migration과 복구
 

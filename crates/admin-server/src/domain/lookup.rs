@@ -1,5 +1,5 @@
 use super::{AdminError, nickname_prefix};
-use liar_admin_protocol::{MatchPlayer, PlayerKind};
+use liar_admin_protocol::{JobName, JobRunView, JobStatus, MatchPlayer, PlayerKind, RunOutcome};
 use uuid::Uuid;
 
 /// What an operator typed into the search box.
@@ -61,4 +61,27 @@ pub fn fill_seats(participants: i32, mut players: Vec<MatchPlayer>) -> Vec<Match
     }
     players.sort_by_key(|player| player.seat);
     players
+}
+
+pub const RECENT_RUNS: usize = 20;
+
+/// One entry per job, in a fixed order, so a job that never reported shows up empty instead
+/// of disappearing.
+pub fn summarize_jobs(mut runs: Vec<JobRunView>) -> Vec<JobStatus> {
+    runs.sort_by(|a, b| {
+        (b.finished_at, b.started_at, &b.step).cmp(&(a.finished_at, a.started_at, &a.step))
+    });
+    JobName::ALL
+        .into_iter()
+        .map(|job| {
+            let mine = || runs.iter().filter(move |run| run.job == job);
+            let last = |outcome| mine().find(|run| run.outcome == outcome).cloned();
+            JobStatus {
+                job,
+                last_succeeded: last(RunOutcome::Succeeded),
+                last_failed: last(RunOutcome::Failed),
+                recent: mine().take(RECENT_RUNS).cloned().collect(),
+            }
+        })
+        .collect()
 }

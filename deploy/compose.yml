@@ -90,8 +90,15 @@ services:
       LIAR_AUTH_CSRF_KEY_FILE: /run/secrets/csrf_key
       LIAR_AUTH_DIGEST_KEYS_FILE: /run/secrets/digest_keys
       LIAR_AUTH_VAULT_KEYS_FILE: /run/secrets/vault_keys
-    secrets: [database_url, csrf_key, digest_keys, vault_keys]
-    networks: [app, db, outbound]
+      # The private operations listener answers on the ops network's address only.
+      LIAR_OPS_BIND: ops-listener:3100
+      LIAR_OPS_KEYS_FILE: /run/secrets/ops_keys
+    secrets: [database_url, csrf_key, digest_keys, vault_keys, ops_keys]
+    networks:
+      app: {}
+      db: {}
+      outbound: {}
+      ops: {aliases: [ops-listener]}
     depends_on:
       grant: {condition: service_completed_successfully}
     restart: unless-stopped
@@ -152,6 +159,8 @@ networks:
   db: {internal: true}
   # The operator stack meets PostgreSQL here, and never the game server.
   admin_db: {internal: true}
+  # The operator API reaches the game server's private listener here, and nothing else.
+  ops: {internal: true}
   outbound: {}
 volumes:
   pgdata: {}
@@ -164,4 +173,5 @@ secrets:
   csrf_key: {file: '${LIAR_SECRETS_DIR:?Set restricted host secret directory}/csrf_key'}
   digest_keys: {file: '${LIAR_SECRETS_DIR:?Set restricted host secret directory}/digest_keys'}
   vault_keys: {file: '${LIAR_SECRETS_DIR:?Set restricted host secret directory}/vault_keys'}
+  ops_keys: {file: '${LIAR_SECRETS_DIR:?Set restricted host secret directory}/ops_keys'}
   tunnel_token: {file: '${LIAR_SECRETS_DIR:?Set restricted host secret directory}/tunnel_token'}

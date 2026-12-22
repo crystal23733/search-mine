@@ -1,5 +1,8 @@
 //! What operators may read about players and matches. A board, seed, gauge, invitation code,
 //! provider identity, session or address has no field here, so no screen can show one.
+pub use liar_ops_protocol::live::{
+    Admission, LiveMatchKind, LiveRoom, LiveRoomPhase, LiveRooms, LiveSnapshot,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -187,6 +190,46 @@ pub struct DashboardView {
     /// Newest first, at most 8. Empty when nothing was computed yet.
     pub weekly: Vec<WeeklyMetric>,
     pub returning: Option<ReturnMetric>,
+    pub live: LiveStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveState {
+    Available,
+    /// The game server did not answer in time; its last numbers are not shown as current.
+    Unavailable,
+}
+
+/// The game server's own counts, taken from its memory.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LiveStatus {
+    pub state: LiveState,
+    /// When the shown snapshot was taken, or, while unavailable, when the last one was.
+    #[ts(type = "number | null")]
+    pub observed_at: Option<i64>,
+    pub snapshot: Option<LiveSnapshot>,
+}
+
+/// A seat: a bot has neither an account nor a name; a deleted account has no name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LiveParticipant {
+    pub account_id: Option<Uuid>,
+    pub nickname: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LiveMatchView {
+    pub match_id: Uuid,
+    pub kind: LiveMatchKind,
+    pub elapsed_seconds: u32,
+    pub participants: Vec<LiveParticipant>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LiveMatchesView {
+    pub matches: Vec<LiveMatchView>,
+    pub next: Option<String>,
 }
 
 /// The scheduled jobs operators watch. Each has steps of its own, named in `step`.

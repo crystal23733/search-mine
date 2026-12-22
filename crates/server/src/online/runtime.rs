@@ -4,6 +4,7 @@ use liar_core::game::{
     AnalysisResult, Rejection, Seat,
     multiplayer::{MAX_RACE_PLAYERS, MIN_RACE_PLAYERS},
 };
+use liar_ops_protocol::live::{LIVE_PAGE_SIZE, LiveMatch, LiveMatchKind, LiveMatches};
 use liar_protocol::online::{OnlineError, OnlineEvent, OnlineInput};
 use std::{
     collections::{HashMap, HashSet},
@@ -59,6 +60,7 @@ pub(super) struct HandleInner {
     ingress: Mutex<u64>,
     clock: Arc<dyn MatchClock>,
     outgoing: usize,
+    started_ms: u64,
 }
 #[derive(Clone)]
 pub struct MatchHandle(pub(super) Arc<HandleInner>);
@@ -350,6 +352,7 @@ impl MatchRegistry {
             ingress: Mutex::new(0),
             clock: self.clock.clone(),
             outgoing: self.limits.outgoing,
+            started_ms: self.clock.now_ms(),
         }));
         inner.unresolved.insert(id);
         inner.matches.insert(id, handle.clone());
@@ -432,6 +435,83 @@ impl MatchRegistry {
             }
         }
     }
+}
+/// Matches held by the registry, by kind, for operators.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MatchCounts {
+    pub duel: u32,
+    pub bot: u32,
+    pub race: u32,
+    /// Multiplayer rounds whose seats are claimed but whose actor has not started.
+    pub preparing: u32,
+}
+impl MatchRegistry {
+    /// Counts under the registry lock; no match actor is asked anything.
+    pub fn live_counts(&self) -> Result<MatchCounts, OnlineError> {
+        let inner = self.inner.lock().map_err(|_| OnlineError::Unavailable)?;
+        let bot = inner
+            .matches
+            .values()
+            .filter(|handle| handle.0.players.iter().any(Option::is_none))
+            .count();
+        let preparing = inner
+            .race_reservations
+            .iter()
+            .filter(|id| !inner.rounds.contains_key(id))
+            .count();
+        Ok(MatchCounts {
+            duel: count(inner.matches.len() - bot),
+            bot: count(bot),
+            race: count(inner.rounds.len()),
+            preparing: count(preparing),
+        })
+    }
+    /// One page in match ID order. Copies IDs under the lock and formats after it.
+    pub fn live_matches(&self, after: Option<Uuid>) -> Result<LiveMatches, OnlineError> {
+        let now = self.clock.now_ms();
+        let mut found: Vec<(Uuid, LiveMatchKind, u64, Vec<Option<Uuid>>)> = {
+            let inner = self.inner.lock().map_err(|_| OnlineError::Unavailable)?;
+            let duels = inner.matches.iter().map(|(id, handle)| {
+                let players = handle.0.players;
+                let kind = if players.iter().any(Option::is_none) {
+                    LiveMatchKind::Bot
+                } else {
+                    LiveMatchKind::Duel
+                };
+                (*id, kind, handle.0.started_ms, players.to_vec())
+            });
+            let races = inner.rounds.iter().map(|(id, round)| {
+                let (seats, started) = round.live();
+                let seats = seats.into_iter().map(Some).collect();
+                (*id, LiveMatchKind::Race, started, seats)
+            });
+            duels
+                .chain(races)
+                .filter(|(id, ..)| after.is_none_or(|after| *id > after))
+                .collect()
+        };
+        found.sort_unstable_by_key(|(id, ..)| *id);
+        let more = found.len() > LIVE_PAGE_SIZE;
+        found.truncate(LIVE_PAGE_SIZE);
+        let next = more.then(|| found[LIVE_PAGE_SIZE - 1].0.to_string());
+        let matches = found
+            .into_iter()
+            .map(|(id, kind, started, accounts)| LiveMatch {
+                match_id: id.to_string(),
+                kind,
+                elapsed_seconds: u32::try_from(now.saturating_sub(started) / 1000)
+                    .unwrap_or(u32::MAX),
+                accounts: accounts
+                    .into_iter()
+                    .map(|account| account.map(|account| account.to_string()))
+                    .collect(),
+            })
+            .collect();
+        Ok(LiveMatches { matches, next })
+    }
+}
+fn count(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
 }
 impl HandleInner {
     pub(super) fn tx_closed(&self) -> bool {

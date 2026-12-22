@@ -88,6 +88,10 @@ pub struct Harness {
 }
 impl Harness {
     pub async fn new() -> Self {
+        Self::with_live(Arc::new(liar_admin_server::ports::NoLiveFeed)).await
+    }
+    /// With a game server listener to ask, or a stand-in for one.
+    pub async fn with_live(live: Arc<dyn liar_admin_server::ports::LiveFeed>) -> Self {
         let Database {
             name,
             root,
@@ -99,7 +103,10 @@ impl Harness {
         let reads = Arc::new(PgReadModel::new(reads));
         let app = http::router(
             store.clone(),
-            reads.clone(),
+            http::ReadPorts {
+                model: reads.clone(),
+                live,
+            },
             Arc::new(FakeOidc),
             Arc::new(WebauthnPasskeys::new(&Url::parse(ORIGIN).unwrap()).unwrap()),
             clock.clone(),

@@ -24,6 +24,7 @@ const CODES: Record<AdminErrorCode, true> = {
   passkey_rejected: true,
   rate_limited: true,
   quarantined: true,
+  live_unavailable: true,
   unavailable: true,
 };
 

@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 #[path = "rooms.rs"]
 mod rooms;
+pub use rooms::LobbyCounts;
 #[path = "round_admission.rs"]
 mod round_admission;
 

@@ -6,8 +6,8 @@ use crate::{
     ports::{At, CurrentSession, ReadModel, Store},
 };
 use liar_admin_protocol::{
-    AccountDetail, DailyDay, DailyRecord, DashboardView, JobsView, MatchDetail, RecoveryState,
-    SearchResults,
+    AccountDetail, DailyDay, DailyRecord, DashboardView, JobsView, LiveStatus, MatchDetail,
+    RecoveryState, SearchResults,
 };
 use std::sync::Arc;
 use uuid::Uuid;
@@ -143,14 +143,27 @@ impl LookupService {
         })
     }
 
-    /// Works during a recovery too: it is where operators learn about it.
-    pub async fn dashboard(&self, now: i64) -> Result<DashboardView, AdminError> {
+    /// Works during a recovery too: it is where operators learn about it. The game server is
+    /// asked while the views are read, so a slow answer from it adds no time of its own.
+    pub async fn dashboard(
+        &self,
+        now: i64,
+        live: impl Future<Output = LiveStatus>,
+    ) -> Result<DashboardView, AdminError> {
+        let (live, recovery, activity, weekly, returning) = tokio::join!(
+            live,
+            self.reads.recovery(),
+            self.reads.recent_activity(),
+            self.reads.weekly(),
+            self.reads.returning(),
+        );
         Ok(DashboardView {
             now,
-            recovery: self.reads.recovery().await?,
-            activity: self.reads.recent_activity().await?,
-            weekly: self.reads.weekly().await?,
-            returning: self.reads.returning().await?,
+            recovery: recovery?,
+            activity: activity?,
+            weekly: weekly?,
+            returning: returning?,
+            live,
         })
     }
 }

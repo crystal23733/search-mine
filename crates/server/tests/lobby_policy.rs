@@ -291,3 +291,16 @@ fn capacity_counts_waiting_room_and_preparing_members_without_double_counting() 
     lobby.commit(only(&lobby).key, 0).unwrap();
     assert!(lobby.create_room(id(3), id(22), code(), 0).is_ok());
 }
+#[test]
+fn operators_count_waiting_players_and_code_rooms_separately() {
+    let mut lobby = LobbyState::new(8).unwrap();
+    assert_eq!((lobby.queued(), lobby.invite_rooms()), (0, 0));
+    lobby.join(id(1), id(11), Difficulty::Easy, 0).unwrap();
+    lobby.create_room(id(2), id(12), code(), 0).unwrap();
+    assert_eq!((lobby.queued(), lobby.invite_rooms()), (1, 1));
+    lobby.join(id(3), id(13), Difficulty::Hard, 1).unwrap();
+    // A matched pair leaves the queue for a reservation.
+    assert_eq!((lobby.queued(), lobby.invite_rooms()), (0, 1));
+    lobby.cancel(id(2), 2).unwrap();
+    assert_eq!(lobby.invite_rooms(), 0);
+}

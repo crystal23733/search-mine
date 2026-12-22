@@ -5,9 +5,11 @@ mod browser;
 mod lookup;
 
 use crate::{
-    application::{AccessService, AdministrationService, Gate, LookupService, RequestKind},
+    application::{
+        AccessService, AdministrationService, Gate, LiveService, LookupService, RequestKind,
+    },
     domain::{AdminError, DigestKeys},
-    ports::{At, Clock, CurrentSession, OidcVerifier, PasskeyVerifier, ReadModel, Store},
+    ports::{At, Clock, CurrentSession, LiveFeed, OidcVerifier, PasskeyVerifier, ReadModel, Store},
 };
 use axum::{
     Json, Router,
@@ -37,6 +39,7 @@ struct App {
     access: AccessService,
     administration: AdministrationService,
     lookup: LookupService,
+    live: LiveService,
     store: Arc<dyn Store>,
     config: AdminConfig,
 }
@@ -64,9 +67,15 @@ impl App {
     }
 }
 
+/// What the read-only screens are built from: the database views and the game server.
+pub struct ReadPorts {
+    pub model: Arc<dyn ReadModel>,
+    pub live: Arc<dyn LiveFeed>,
+}
+
 pub fn router(
     store: Arc<dyn Store>,
-    reads: Arc<dyn ReadModel>,
+    reads: ReadPorts,
     oidc: Arc<dyn OidcVerifier>,
     passkeys: Arc<dyn PasskeyVerifier>,
     clock: Arc<dyn Clock>,
@@ -77,7 +86,8 @@ pub fn router(
         gate: Gate::new(store.clone(), clock),
         access: AccessService::new(store.clone(), oidc, passkeys, digests),
         administration: AdministrationService::new(store.clone()),
-        lookup: LookupService::new(reads, store.clone()),
+        lookup: LookupService::new(reads.model.clone(), store.clone()),
+        live: LiveService::new(reads.live, reads.model),
         store,
         config,
     });
@@ -119,6 +129,8 @@ pub fn router(
         .route("/matches/{id}", get(lookup::match_detail))
         .route("/dailies", get(lookup::dailies))
         .route("/dailies/{id}/records", get(lookup::daily_records))
+        .route("/live/rooms", get(lookup::live_rooms))
+        .route("/live/matches", get(lookup::live_matches))
         .fallback(async || Failure(AdminError::NotFound))
         .layer(middleware::from_fn_with_state(app.clone(), require_origin));
     Router::new()
@@ -187,7 +199,9 @@ impl IntoResponse for Failure {
             AdminError::ReauthRequired => StatusCode::PRECONDITION_REQUIRED,
             AdminError::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             AdminError::Quarantined => StatusCode::LOCKED,
-            AdminError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+            AdminError::LiveUnavailable | AdminError::Unavailable => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
         };
         (status, Json(AdminErrorView { error: self.0 })).into_response()
     }

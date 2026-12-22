@@ -417,6 +417,14 @@ impl LobbyState {
         );
         Ok(())
     }
+    /// Players waiting for a quick match.
+    pub fn queued(&self) -> usize {
+        self.waiting.len()
+    }
+    /// One-on-one rooms that are entered by code.
+    pub fn invite_rooms(&self) -> usize {
+        self.rooms.len()
+    }
     pub(super) fn used(&self) -> usize {
         self.waiting.len()
             + self

@@ -98,19 +98,24 @@ class AdminSmoke(Smoke):
             require(not any("docker.sock" in volume.get("source", "") for volume in service.get("volumes", [])), "Docker control must stay on the host")
         networks = {name: set(service["networks"]) for name, service in services.items()}
         require(networks == {
-            "admin-server": {"mgmt", "admin_db", "admin_outbound"}, "admin-web": {"mgmt"}, "tailscale": {"mgmt", "ts_outbound"},
+            "admin-server": {"mgmt", "admin_db", "admin_outbound", "ops"}, "admin-web": {"mgmt"}, "tailscale": {"mgmt", "ts_outbound"},
             "db-setup": {"admin_db"}, "bootstrap-owner": {"admin_db"},
         }, "Operator networks differ from the reviewed boundary")
         require(config["networks"]["mgmt"].get("internal"), "The management network must be internal")
         given = {name: {item["source"] for item in service.get("secrets", [])} for name, service in services.items()}
         require(given["tailscale"] == {"tailscale_authkey"} and given["admin-web"] == set(), "The entrance must not hold service secrets")
         require(not given["admin-server"] & {"db_admin_password", "db_owner_password"}, "The API must not hold owner credentials")
+        require("ops_keys" in given["admin-server"] and all("ops_keys" not in given[name] for name in given if name != "admin-server"), "Only the API signs listener requests")
+        require(services["admin-server"]["environment"]["LIAR_ADMIN_BIND"] == "admin-api:3100", "The API must answer on the management network only")
+        require(config["networks"]["ops"].get("external"), "The ops network belongs to the game stack")
         serve = json.loads((ROOT / "deploy/admin/tailscale-serve.json").read_text())
         require(set(serve) == {"TCP", "Web"} and serve["TCP"] == {"443": {"HTTPS": True}}, "Serve must stay private HTTPS, without Funnel")
         require([site["Handlers"] for site in serve["Web"].values()] == [{"/": {"Proxy": CONSOLE}}], "Serve must reach the console only")
         game = json.loads(self.compose_run("--profile", "tunnel", "config", "--format", "json").stdout)
         members = {name for name, service in game["services"].items() if "admin_db" in service["networks"]}
         require(members == {"postgres"} and game["networks"]["admin_db"].get("internal"), "Only PostgreSQL may join the operators' database network")
+        members = {name for name, service in game["services"].items() if "ops" in service["networks"]}
+        require(members == {"server"} and game["networks"]["ops"].get("internal"), "Only the game server may join the ops network")
         self.results["configuration"] = True
 
     def start(self):
@@ -125,9 +130,9 @@ class AdminSmoke(Smoke):
             require(not info["HostConfig"]["PortBindings"] and info["HostConfig"]["ReadonlyRootfs"], "Runtime isolation differs from the file")
         self.results["started"] = True
 
-    def addresses(self, compose, service):
+    def addresses(self, compose, service, network=None):
         found = self.details(compose, service)["NetworkSettings"]["Networks"]
-        return [network["IPAddress"] for network in found.values()]
+        return [value["IPAddress"] for name, value in found.items() if network in (None, name)]
 
     def reaches(self, network, addresses, port):
         checks = "; ".join(f"nc -z -w 2 {address} {port} && echo open" for address in addresses)
@@ -142,6 +147,8 @@ class AdminSmoke(Smoke):
         game, admin = self.project + "_", self.admin_project + "_"
         api, page = self.addresses(self.admin, "admin-server"), self.addresses(self.admin, "admin-web")
         server, database = self.addresses(self.compose, "server"), self.addresses(self.compose, "postgres")
+        listener = self.addresses(self.compose, "server", game + "ops")
+        require(len(listener) == 1, "The game server has no ops address")
         checks = [
             # The probe itself works, so a refusal below means something.
             (True, admin + "mgmt", api, 3100), (True, admin + "mgmt", page, 8080),
@@ -152,12 +159,19 @@ class AdminSmoke(Smoke):
             # The entrance reaches neither the database nor the game, and the API not the game.
             (False, admin + "mgmt", database, 5432), (False, admin + "mgmt", server, 3000),
             (False, game + "admin_db", server, 3000), (False, admin + "admin_outbound", database, 5432),
+            # The private listener is open on the ops network and on no other address.
+            (True, game + "ops", listener, 3100), (False, game + "app", server, 3100),
+            (False, game + "db", server, 3100), (False, game + "outbound", server, 3100),
+            # Sharing the ops network does not let the game side reach the console.
+            (False, game + "ops", api + page, 3100), (False, game + "ops", api + page, 8080),
         ]
         with ThreadPoolExecutor(6) as pool:
             answers = list(pool.map(lambda check: self.reaches(*check[1:]), checks))
         for (expected, network, _, port), actual in zip(checks, answers):
             require(actual == expected, f"Port {port} from {network.removeprefix(self.project)}: expected {'open' if expected else 'closed'}")
         self.results["network_boundary"] = len(checks)
+        # Across the two stacks: the API's own container, the shared key file, a signed read.
+        self.results["ops_listener"] = self.ops_listener(self.admin, "admin-server")
 
     def operator_sql(self, query, okay=True, role="liar_admin_auth", secret="admin_db_password"):
         script = (f"PGPASSWORD=$(cat /run/secrets/{secret}); export PGPASSWORD; "
@@ -251,7 +265,7 @@ class AdminSmoke(Smoke):
         self.admin_run("up", "-d", "--wait", "--wait-timeout", "120", timeout=150)
         require(self.details(self.compose, "server")["State"]["StartedAt"] == before, "Starting the console restarted the game")
         self.compose_run("stop", "server", timeout=60)
-        require(self.api("/entry")[0] == 200 and self.http(self.admin, "admin-server", "http://127.0.0.1:3100/health/ready")[0] == 204, "The console depends on the game server")
+        require(self.api("/entry")[0] == 200 and self.http(self.admin, "admin-server", "http://admin-api:3100/health/ready")[0] == 204, "The console depends on the game server")
         self.results["independent_stacks"] = True
 
     def entrance(self):

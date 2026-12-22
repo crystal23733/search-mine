@@ -70,6 +70,30 @@ export type RecentActivity = { completed_matches: number,
 stopped_matches: number, new_accounts: number, };
 export type WeeklyMetric = { week: string, computed_at: number, complete: boolean, participants: number, repeat_accounts: number, human_participations: number, bot_participations: number, };
 export type ReturnMetric = { cohort: string, computed_at: number, complete: boolean, sample_size: number, retained: number | null, };
+export type Admission = "open" | "draining";
+export type LiveSnapshot = { observed_at: number, ready: boolean, admission: Admission, duel_matches: number, bot_matches: number, race_matches: number,
+/**
+ * Multiplayer rounds whose boards and seats are still being prepared.
+ */
+preparing_races: number, connections: number, connection_limit: number,
+/**
+ * Players waiting for a quick match.
+ */
+queued: number,
+/**
+ * One-on-one rooms entered by code; they have no title or host to list.
+ */
+invite_rooms: number,
+/**
+ * Rooms in any phase but playing.
+ */
+waiting_rooms: number, playing_rooms: number, ready_boards: number, board_limit: number, };
+export type LiveState = "available" | "unavailable";
+export type LiveStatus = { state: LiveState,
+/**
+ * When the shown snapshot was taken, or, while unavailable, when the last one was.
+ */
+observed_at: number | null, snapshot: LiveSnapshot | null, };
 export type DashboardView = { now: number, recovery: RecoveryState,
 /**
  * None while player data is closed, which is not the same as zero.
@@ -78,7 +102,18 @@ activity: RecentActivity | null,
 /**
  * Newest first, at most 8. Empty when nothing was computed yet.
  */
-weekly: Array<WeeklyMetric>, returning: ReturnMetric | null, };
+weekly: Array<WeeklyMetric>, returning: ReturnMetric | null, live: LiveStatus, };
+export type LiveRoomPhase = "waiting" | "preparing" | "countdown" | "playing" | "results";
+export type LiveRoom = { room_id: string, public: boolean, title: string, capacity: number, members: number, phase: LiveRoomPhase, host_nickname: string, };
+export type LiveRooms = { rooms: Array<LiveRoom>,
+/**
+ * The last room ID of this page when more follow.
+ */
+next: string | null, };
+export type LiveMatchKind = "duel" | "bot" | "race";
+export type LiveParticipant = { account_id: string | null, nickname: string | null, };
+export type LiveMatchView = { match_id: string, kind: LiveMatchKind, elapsed_seconds: number, participants: Array<LiveParticipant>, };
+export type LiveMatchesView = { matches: Array<LiveMatchView>, next: string | null, };
 export type JobName = "backup" | "ledger" | "retention" | "metrics";
 export type RunOutcome = "succeeded" | "failed";
 export type JobRunView = { job: JobName, step: string, outcome: RunOutcome, result_code: string, started_at: number, finished_at: number, };
@@ -92,7 +127,7 @@ export type JobsView = { now: number,
  * Every job, in the order of `JobName::ALL`.
  */
 jobs: Array<JobStatus>, };
-export type AdminErrorCode = "invalid" | "unauthenticated" | "forbidden" | "reauth_required" | "not_found" | "conflict" | "last_owner" | "limit_reached" | "invitation_invalid" | "passkey_rejected" | "rate_limited" | "quarantined" | "unavailable";
+export type AdminErrorCode = "invalid" | "unauthenticated" | "forbidden" | "reauth_required" | "not_found" | "conflict" | "last_owner" | "limit_reached" | "invitation_invalid" | "passkey_rejected" | "rate_limited" | "quarantined" | "live_unavailable" | "unavailable";
 export type AdminErrorView = { error: AdminErrorCode, };
 export const AUDIT_ACTIONS: readonly AuditAction[] = ["login.succeeded", "login.denied", "login.ended", "reauth.succeeded", "reauth.denied", "request.denied", "operator.enrolled", "operator.invited", "operator.role_changed", "operator.disabled", "passkey.added", "passkey.removed", "session.revoked", "account.viewed", "match.viewed"];
 export const REQUEST_HEADER = "x-liar-admin";

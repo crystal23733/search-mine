@@ -42,6 +42,7 @@ struct Endpoint {
     clock: Arc<dyn MatchClock>,
     lifecycle: Arc<dyn RoundLifecycle>,
     _socket_slots: Arc<OwnedSemaphorePermit>,
+    started_ms: u64,
 }
 
 #[derive(Clone)]
@@ -86,6 +87,14 @@ impl Event {
             Self::Input { seat, input, .. } => Some((*seat, input.client_seq)),
             _ => None,
         }
+    }
+}
+
+impl RoundHandle {
+    /// Seat accounts in order and the admission time, for operators.
+    pub(super) fn live(&self) -> (Vec<Uuid>, u64) {
+        let seats = self.0.seats.iter().map(|seat| seat.account).collect();
+        (seats, self.0.started_ms)
     }
 }
 
@@ -252,6 +261,7 @@ pub(super) fn spawn(
         outgoing: registry.limits.outgoing,
         sender,
         ingress_at: Mutex::new(0),
+        started_ms: registry.clock.now_ms(),
         clock: registry.clock.clone(),
         lifecycle: admission.lifecycle.clone(),
         _socket_slots: sockets,

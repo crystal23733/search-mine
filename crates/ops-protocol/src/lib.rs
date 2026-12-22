@@ -1,5 +1,8 @@
 //! Contracts shared by the operator service and the game server's private operations listener.
-//! Role requirements live here once so both processes reach the same decision.
+//! Role requirements and request signatures live here once so both processes agree.
+pub mod live;
+pub mod signing;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

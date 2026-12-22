@@ -363,3 +363,43 @@ async fn reversed_generation_completion_keeps_each_board_bound_to_its_own_seed()
         }
     }
 }
+
+struct FirstSeeds {
+    calls: AtomicUsize,
+    allowed: usize,
+}
+impl SeedSource for FirstSeeds {
+    fn seed(&self) -> Result<[u8; 8], OnlineError> {
+        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        if call < self.allowed {
+            Ok((call as u64).to_le_bytes())
+        } else {
+            Err(OnlineError::Unavailable)
+        }
+    }
+}
+
+#[tokio::test]
+async fn operators_see_how_many_boards_are_ready_out_of_the_limit() {
+    let pool = BoardPool::start(
+        small_rules(),
+        3,
+        1,
+        Arc::new(FirstSeeds {
+            calls: AtomicUsize::new(0),
+            allowed: 2,
+        }),
+    )
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while pool.ready() != (2, 3) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("two boards are prepared");
+    pool.take(Duration::from_millis(100)).await.unwrap();
+    assert_eq!(pool.ready(), (1, 3));
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(pool.ready(), (1, 3), "a failed generation adds nothing");
+}

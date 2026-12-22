@@ -27,7 +27,8 @@
 |---|---|---|
 | [#270](https://github.com/crystal23733/search-mine/issues/270) | `ops_read` view·`liar_admin_read` 역할·조회 API·열람 감사 | [검증](../verification/270-operator-read-models.md) |
 | [#271](https://github.com/crystal23733/search-mine/issues/271) | 백업·원장·보존 정리·집계 작업 결과 기록과 조회 | [검증](../verification/271-operator-job-runs.md) |
-| [#272](https://github.com/crystal23733/search-mine/issues/272) | 게임 서버 실시간 현황 내부 listener | 대기 |
+| [#272](https://github.com/crystal23733/search-mine/issues/272) | 게임 서버 실시간 현황 내부 listener | [검증](../verification/272-ops-live-listener.md) |
+| [#278](https://github.com/crystal23733/search-mine/issues/278) | 진행 매치의 진행률·연결 상태 게시 | 대기 |
 | [#273](https://github.com/crystal23733/search-mine/issues/273) | 대시보드·이용자·매치·실시간·데일리·작업 화면 | 대기 |
 
 단계 이슈는 설계 기록 병합과 #260 종료 뒤 사용자 구현 지시에 따라 만든다. P3/P5는 8언어 개인정보 처리방침·약관에 제재·신고 처리를 반영하기 전 운영 환경에서 켜지 않는다. 이 기록의 병합은 기능 구현이나 실제 망 분리의 증거가 아니다.

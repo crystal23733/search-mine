@@ -5,6 +5,7 @@ use crate::{
     room_code::RoomCode,
     rooms::{RoomError, RoomPolicy, RoomSettings, RoundKey},
 };
+use liar_ops_protocol::live::LiveRooms;
 use liar_protocol::{
     online::OnlineError,
     rooms::{
@@ -250,6 +251,17 @@ impl RoomState {
     }
 }
 
+/// What operators see of the lobby; nothing identifies a player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LobbyCounts {
+    pub draining: bool,
+    pub queued: u32,
+    /// One-on-one rooms entered by code.
+    pub invite_rooms: u32,
+    pub waiting_rooms: u32,
+    pub playing_rooms: u32,
+}
+
 impl LobbyService {
     pub fn room_list(&self, cursor: Option<&RoomListCursor>) -> Result<RoomList, RoomWireError> {
         let mut inner = self.inner.lock().map_err(|_| RoomWireError::Unavailable)?;
@@ -262,6 +274,24 @@ impl LobbyService {
             .advance(&self.authentication, now)
             .map_err(online_error)?;
         inner.rooms.policy.list(cursor, now).map_err(room_error)
+    }
+
+    /// Lobby figures for operators. Reads only: the lobby's own tick keeps them current.
+    pub fn live_counts(&self) -> Result<LobbyCounts, OnlineError> {
+        let inner = self.inner.lock().map_err(|_| OnlineError::Unavailable)?;
+        let (waiting_rooms, playing_rooms) = inner.rooms.policy.live_counts();
+        Ok(LobbyCounts {
+            draining: inner.draining,
+            queued: u32::try_from(inner.policy.queued()).unwrap_or(u32::MAX),
+            invite_rooms: u32::try_from(inner.policy.invite_rooms()).unwrap_or(u32::MAX),
+            waiting_rooms,
+            playing_rooms,
+        })
+    }
+
+    pub fn live_rooms(&self, after: Option<Uuid>) -> Result<LiveRooms, OnlineError> {
+        let inner = self.inner.lock().map_err(|_| OnlineError::Unavailable)?;
+        Ok(inner.rooms.policy.live_page(after))
     }
 
     pub fn room_command(

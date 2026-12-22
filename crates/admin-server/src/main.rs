@@ -3,9 +3,10 @@ use liar_admin_server::{
     config::{ProcessSettings, ServerConfig},
     http,
     infra::{
-        GoogleEndpoints, GoogleOidc, PgReadModel, PgStore, SystemClock, WebauthnPasskeys, connect,
-        connect_reads,
+        GoogleEndpoints, GoogleOidc, HttpLiveFeed, PgReadModel, PgStore, SystemClock,
+        WebauthnPasskeys, connect, connect_reads,
     },
+    ports::{LiveFeed, NoLiveFeed},
 };
 use std::sync::Arc;
 
@@ -34,9 +35,19 @@ async fn main() -> Result<(), Failure> {
     let listener = tokio::net::TcpListener::bind(&config.bind)
         .await
         .map_err(|_| "Operator API could not bind its address")?;
+    let live: Arc<dyn LiveFeed> = match config.ops {
+        Some((url, keys)) => Arc::new(
+            HttpLiveFeed::new(url, keys, Arc::new(SystemClock))
+                .map_err(|_| "Game server client is unavailable")?,
+        ),
+        None => Arc::new(NoLiveFeed),
+    };
     let app = http::router(
         store.clone(),
-        reads.clone(),
+        http::ReadPorts {
+            model: reads.clone(),
+            live,
+        },
         Arc::new(oidc),
         Arc::new(passkeys),
         Arc::new(SystemClock),

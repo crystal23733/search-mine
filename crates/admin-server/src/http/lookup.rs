@@ -5,7 +5,8 @@ use axum::{
     extract::{Path, Query, State, rejection::QueryRejection},
 };
 use liar_admin_protocol::{
-    AccountDetail, DailyDay, DailyRecord, DashboardView, JobsView, MatchDetail, SearchResults,
+    AccountDetail, DailyDay, DailyRecord, DashboardView, JobsView, LiveMatchesView, LiveRooms,
+    MatchDetail, SearchResults,
 };
 use liar_ops_protocol::Permission;
 use serde::Deserialize;
@@ -18,7 +19,7 @@ pub(super) async fn dashboard(
     let (_, at) = app
         .admit(&caller, Permission::ReadOperations, RequestKind::Query)
         .await?;
-    Ok(Json(app.lookup.dashboard(at.now).await?))
+    Ok(Json(app.lookup.dashboard(at.now, app.live.status()).await?))
 }
 
 pub(super) async fn jobs(State(app): Shared, caller: Caller) -> Result<Json<JobsView>, Failure> {
@@ -93,4 +94,33 @@ pub(super) async fn daily_records(
         return Err(AdminError::Invalid.into());
     }
     Ok(Json(app.lookup.daily_records(id).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LivePage {
+    cursor: Option<String>,
+}
+
+/// Room lists name hosts, so they need the same permission as the counts but close in a recovery.
+pub(super) async fn live_rooms(
+    State(app): Shared,
+    caller: Caller,
+    page: Result<Query<LivePage>, QueryRejection>,
+) -> Result<Json<LiveRooms>, Failure> {
+    app.admit(&caller, Permission::ReadOperations, RequestKind::Query)
+        .await?;
+    let Query(page) = page.map_err(|_| AdminError::Invalid)?;
+    Ok(Json(app.live.rooms(page.cursor.as_deref()).await?))
+}
+
+pub(super) async fn live_matches(
+    State(app): Shared,
+    caller: Caller,
+    page: Result<Query<LivePage>, QueryRejection>,
+) -> Result<Json<LiveMatchesView>, Failure> {
+    app.admit(&caller, Permission::ReadOperations, RequestKind::Query)
+        .await?;
+    let Query(page) = page.map_err(|_| AdminError::Invalid)?;
+    Ok(Json(app.live.matches(page.cursor.as_deref()).await?))
 }

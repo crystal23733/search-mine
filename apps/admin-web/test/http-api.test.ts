@@ -104,6 +104,15 @@ describe("operator API requests", () => {
     expect(onSignedOut).not.toHaveBeenCalled();
   });
 
+  it("tells a silent game server apart from its own outage", async () => {
+    const { api, onSignedOut } = connect(
+      reply(503, { error: "live_unavailable" }),
+    );
+    const error = await api.operators().catch((reason: unknown) => reason);
+    expect(error).toMatchObject({ code: "live_unavailable" });
+    expect(onSignedOut).not.toHaveBeenCalled();
+  });
+
   it("treats anything it cannot understand as an outage", async () => {
     for (const answer of [
       new TypeError("offline"),

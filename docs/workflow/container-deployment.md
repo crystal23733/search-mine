@@ -29,6 +29,7 @@ docker compose --env-file /secure/liar/runtime.env -f deploy/compose.yml build -
 | database_url | `postgres://liar_app:<인코딩한 serving 암호>@postgres:5432/liar`, server UID10001 |
 | csrf_key |32바이트의 base64url/no-padding, server UID10001 |
 | digest_keys, vault_keys | 기존 OAuth 설정의 current/version/key JSON, server UID10001 |
+| ops_keys | 운영자 콘솔과 나누는 서명 키. 같은 current/version/key JSON, 키 1~2개. server와 admin-server가 둘 다 UID10001로 읽는다 |
 | tunnel_token | 실제 connector 등록 뒤만 사용, cloudflared UID65532 |
 
 실제 암호·키는 운영자가 안전한 로컬 생성/보관 수단으로 준비하며 provider 키를 추정하지 않는다. URI 암호 부분은 URL 인코딩하고 postgres/owner/app 비밀번호를 서로 분리한다. `.env` 치환으로 암호를 주입하지 않는다. secret 파일은 호스트 소유권/0400 또는 필요한 전용 그룹0440으로 제한한다. Compose file secret은 host bind 권한을 따르므로 `uid/mode` 선언만으로 변경됐다고 간주하지 않는다. 사용한 PostgreSQL 이미지의 실제 OS UID를 확인해 bootstrap 파일 권한을 맞추고 UID10001/101/65532의 읽기·쓰기 범위를 실제 컨테이너에서 검수한다. Docker daemon 권한은 이 비밀을 읽을 수 있는 운영 권한이다.

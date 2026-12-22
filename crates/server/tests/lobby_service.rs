@@ -404,6 +404,15 @@ async fn room_start_hides_the_round_until_board_and_four_player_journal_are_read
             Err(OnlineError::NotMatched)
         ));
     }
+    {
+        use liar_server::operations::LiveSource;
+        let live = fixture.live();
+        assert_eq!(live.snapshot().unwrap().preparing_races, 1);
+        assert_eq!(
+            live.rooms(None).unwrap().rooms[0].phase,
+            liar_ops_protocol::live::LiveRoomPhase::Preparing
+        );
+    }
     fixture.journal.release();
     eventually(|| {
         fixture
@@ -413,6 +422,18 @@ async fn room_start_hides_the_round_until_board_and_four_player_journal_are_read
             .is_some()
     })
     .await;
+    {
+        use liar_server::operations::LiveSource;
+        let live = fixture.live();
+        let snapshot = live.snapshot().unwrap();
+        assert_eq!((snapshot.race_matches, snapshot.preparing_races), (1, 0));
+        let round = &live.matches(None).unwrap().matches[0];
+        assert_eq!(round.kind, liar_ops_protocol::live::LiveMatchKind::Race);
+        assert_eq!(
+            round.accounts,
+            accounts.map(|account| Some(account.to_string()))
+        );
+    }
     let accepted = lobby
         .inner
         .room_command(&leases[3], &nickname, RoomIntent::Status)
@@ -467,6 +488,8 @@ struct Fixture {
     authorities: Arc<AuthorityRegistry>,
     registry: Arc<MatchRegistry>,
     service: Arc<LobbyHarness>,
+    boards: Arc<BoardPool>,
+    slots: ConnectionSlots,
 }
 impl Fixture {
     fn new(gate: &Gate, capacity: usize, matches: usize, workers: usize) -> Self {
@@ -491,9 +514,11 @@ impl Fixture {
             authorities: AuthorityRegistry::new(16).unwrap(),
             clock: clock.clone(),
         };
+        let pool = boards();
+        let slots = ConnectionSlots::new(16).unwrap();
         let inner = LobbyService::new_with_round_connections(
             LobbyLimits { capacity, workers },
-            boards(),
+            pool.clone(),
             Arc::new(Preparer(gate.0.clone())),
             Arc::new(Codes),
             LobbyMatchServices {
@@ -502,7 +527,7 @@ impl Fixture {
                 journal: journal.clone(),
             },
             authentication.clone(),
-            ConnectionSlots::new(16).unwrap(),
+            slots.clone(),
         )
         .unwrap();
         let service = Arc::new(LobbyHarness {
@@ -516,6 +541,19 @@ impl Fixture {
             authorities,
             registry,
             service,
+            boards: pool,
+            slots,
+        }
+    }
+    fn live(&self) -> liar_server::operations::RuntimeLive {
+        liar_server::operations::RuntimeLive {
+            lobby: self.service.inner.clone(),
+            registry: self.registry.clone(),
+            boards: self.boards.clone(),
+            connections: self.slots.clone(),
+            connection_limit: 16,
+            owner: None,
+            clock: self.clock.clone(),
         }
     }
     async fn connect(&self, account: Uuid) -> MatchConnection {
@@ -877,6 +915,18 @@ async fn ten_second_fallback_starts_a_real_explicit_core_bot() {
             ..
         }
     ));
+    {
+        use liar_server::operations::LiveSource;
+        let live = f.live();
+        assert_eq!(live.snapshot().unwrap().bot_matches, 1);
+        let game = &live.matches(None).unwrap().matches[0];
+        assert_eq!(game.kind, liar_ops_protocol::live::LiveMatchKind::Bot);
+        assert_eq!(
+            game.accounts.iter().flatten().collect::<Vec<_>>(),
+            [&a.to_string()]
+        );
+        assert!(game.accounts.contains(&None));
+    }
     let mut connection = f.connect(a).await;
     connection.next().await.unwrap();
     for (at, opened) in [(13000, 5), (13180, 6), (13360, 7)] {
@@ -1637,4 +1687,80 @@ async fn draining_observes_started_register_and_discards_before_admissions_are_d
         f.registry.for_account(a),
         Err(OnlineError::NotMatched)
     ));
+}
+
+#[tokio::test]
+async fn operators_read_live_counts_and_matches_from_memory_only() {
+    use liar_ops_protocol::live::{Admission, LiveMatchKind};
+    use liar_server::operations::LiveSource;
+    let gate = Gate::new(true, false);
+    let f = Fixture::new(&gate, 8, 2, 1);
+    let live = f.live();
+    let empty = live.snapshot().unwrap();
+    assert_eq!(
+        (empty.observed_at, empty.ready, empty.admission),
+        (18000, true, Admission::Open)
+    );
+    assert_eq!(
+        [
+            empty.duel_matches,
+            empty.bot_matches,
+            empty.race_matches,
+            empty.preparing_races,
+            empty.connections,
+            empty.queued,
+            empty.invite_rooms,
+            empty.waiting_rooms,
+            empty.playing_rooms,
+        ],
+        [0; 9]
+    );
+    assert_eq!((empty.connection_limit, empty.board_limit), (16, 2));
+    assert!(live.matches(None).unwrap().matches.is_empty());
+    assert!(live.rooms(None).unwrap().rooms.is_empty());
+
+    let (a, b, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    f.clock.0.store(1000, Ordering::SeqCst);
+    pair(&f, a, b);
+    let LobbyView::Matched { match_id, .. } = matched(&f.service, a).await else {
+        panic!("matched")
+    };
+    f.service.join(c, Difficulty::Easy).unwrap();
+    f.service.create_room(Uuid::new_v4()).unwrap();
+    let roster = [(); 3].map(|()| Uuid::new_v4());
+    let _claim = f
+        .registry
+        .reserve_race(Uuid::new_v4(), &roster, &f.slots)
+        .unwrap();
+    f.clock.0.store(62_500, Ordering::SeqCst);
+    let busy = live.snapshot().unwrap();
+    assert_eq!(
+        [
+            busy.duel_matches,
+            busy.bot_matches,
+            busy.race_matches,
+            busy.preparing_races,
+            busy.connections,
+            busy.queued,
+            busy.invite_rooms,
+        ],
+        [1, 0, 0, 1, 3, 1, 1]
+    );
+    let page = live.matches(None).unwrap();
+    assert_eq!(page.next, None);
+    assert_eq!(page.matches.len(), 1);
+    let found = &page.matches[0];
+    assert_eq!(
+        (found.match_id.as_str(), found.kind, found.elapsed_seconds),
+        (match_id.to_string().as_str(), LiveMatchKind::Duel, 61)
+    );
+    assert_eq!(found.accounts, [Some(a.to_string()), Some(b.to_string())]);
+    assert!(live.matches(Some(match_id)).unwrap().matches.is_empty());
+
+    f.service.inner.begin_drain().unwrap();
+    let draining = live.snapshot().unwrap();
+    assert_eq!(
+        (draining.ready, draining.admission),
+        (false, Admission::Draining)
+    );
 }

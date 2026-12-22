@@ -243,4 +243,16 @@ impl ReadModel for PgReadModel {
             .await
         })
     }
+
+    fn nicknames(&self, ids: Vec<Uuid>) -> PortFuture<'_, Vec<(Uuid, String)>> {
+        Box::pin(async move {
+            sqlx::query_as(
+                "SELECT id,nickname FROM ops_read.account_lookup WHERE id=ANY($1) AND nickname IS NOT NULL",
+            )
+            .bind(ids)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db)
+        })
+    }
 }

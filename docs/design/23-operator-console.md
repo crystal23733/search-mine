@@ -428,6 +428,47 @@ sequenceDiagram
 
 게임 서버가 응답하지 않아도 admin-server는 집계 화면을 계속 제공한다. admin-server가 멈춰도 게임 서버는 ops 요청이 오지 않을 뿐 영향받지 않는다.
 
+#### 내부 listener 계약 (#272)
+
+P2에서는 조회 경로 세 개만 연다. 명령 경로(`/ops/v1/commands`)는 P3에서 같은 서명 규칙 위에 더한다.
+
+**서명.** admin-server가 요청마다 아래 다섯 헤더를 붙인다. 게임 서버는 모두 맞아야 처리한다. 키·검증 코드는 두 프로세스가 함께 쓰는 `liar-ops-protocol`에 한 번만 둔다.
+
+| 헤더 | 값 |
+|---|---|
+| `x-ops-key` | 키 version(정수). 회전 중에는 두 version을 받는다 |
+| `x-ops-issued-at` | 보낸 시각(유닉스 초). 게임 서버 시계와 ±30초 안 |
+| `x-ops-request-id` | 소문자 UUID |
+| `x-ops-signature` | 아래 문자열의 HMAC-SHA256, 소문자 hex 64자 |
+
+서명 문자열은 `liar-ops/1`, 메서드, 경로와 query, `issued_at`, `request_id`, 키 version, 본문 SHA-256 hex를 줄바꿈으로 이은 것이다. 비교는 상수 시간으로 한다. 30초 안에 같은 조회를 다시 보내는 것은 결과가 같으므로 막지 않는다. 명령은 P3의 `command_key` receipt가 중복을 막는다.
+
+**키 파일 `ops_keys`.** 기존 digest 키와 같은 `{"current":1,"keys":[{"version":1,"key":"<32바이트 base64url>"}]}` 형식이고 키는 1~2개다. 게임 서버와 admin-server가 같은 파일을 읽는다(둘 다 UID 10001). admin-server는 `current`로 서명하고 게임 서버는 목록의 모든 version을 받는다. 회전은 새 키 추가 → 두 서버 재시작 → `current` 변경 → 재시작 → 옛 키 삭제 순서다.
+
+**상한.** 동시 처리 4개(넘으면 기다리지 않고 바로 503), 요청 2초, 본문 8KiB. 서명이 틀린 요청은 게임 상태를 건드리기 전에 401로 끝난다. 조회는 게임 서버 메모리의 잠금을 잠깐 잡아 숫자를 세거나 최대 50개를 복사할 뿐, 매치 actor의 우편함·DB를 거치지 않는다.
+
+**주소.** 게임 서버는 `LIAR_OPS_BIND`(compose에서는 `ops-listener:3100`)에 bind한다. `ops-listener`는 `ops` 망에서만 쓰는 별칭이라 그 망의 주소 하나로만 풀리고, 공개 nginx가 있는 `app` 망 주소에는 아무것도 듣지 않는다. `LIAR_OPS_BIND`와 `LIAR_OPS_KEYS`는 둘 다 있거나 둘 다 없어야 하며, 없으면 내부 주소를 열지 않는다(로컬 개발).
+
+| 경로 | 응답 |
+|---|---|
+| `GET /ops/v1/live` | `observed_at`(초), `ready`, `admission`(`open`/`draining`, P3에서 `paused` 추가), 진행 매치 수(1:1·봇·다인)와 준비 중인 다인 판 수, 사용 중 연결 수와 상한, 빠른 대전 대기 인원, 방 수(대기·진행)와 1:1 코드 방 수, 준비된 보드 수와 상한 |
+| `GET /ops/v1/rooms?cursor=` | 방 ID 순 50개: ID·공개 여부·제목·정원·인원·단계·방장 닉네임. 비공개 방 포함, 초대 코드 없음 |
+| `GET /ops/v1/matches/live?cursor=` | 매치 ID 순 50개: ID·종류(`duel`/`bot`/`race`)·경과 초·참가자 계정 ID(봇은 null) |
+
+자리별 진행률과 연결 상태는 각 매치 actor가 요약을 내놓아야 해서 [#278](https://github.com/crystal23733/search-mine/issues/278)에서 더한다. P3의 무효 종료보다 먼저 한다.
+
+**admin-server 쪽.**
+
+| 경로 | 동작 |
+|---|---|
+| `GET /api/dashboard` | 기존 응답에 `live`를 더한다. 게임 서버가 2초 안에 답하면 `available`과 snapshot, 아니면 `unavailable`과 이 프로세스가 마지막으로 받은 `observed_at`(없으면 null). 옛 숫자는 보내지 않는다. 복구 중에도 열린다 |
+| `GET /api/live/rooms?cursor=` | `read_operations`. 방 목록 그대로. 닉네임이 있으므로 복구 중에는 423 |
+| `GET /api/live/matches?cursor=` | `read_operations`. 참가자 닉네임은 `ops_read.account_lookup`에서 한 번에 찾는다(삭제·없음은 null). 복구 중에는 423 |
+
+게임 서버가 답하지 않으면 두 목록은 503 `live_unavailable`이다. 응답은 256KiB까지만 읽고 redirect를 따라가지 않는다. 조회 기록은 감사하지 않는다(계정·매치 상세 열람만 감사). `LIAR_ADMIN_OPS_URL`과 `LIAR_ADMIN_OPS_KEYS`도 둘 다 있거나 둘 다 없어야 하고, 없으면 실시간 값은 항상 unavailable이다.
+
+**망.** 게임 compose가 `ops` 망(internal)을 만들고 `server`만 별칭 `ops-listener`로 붙는다. 운영자 compose의 `admin-server`는 이 망을 외부 망(`<게임 프로젝트>_ops`)으로 쓴다. `admin_db`와 같은 방식이다. 같은 망에 있다고 게임 쪽이 운영 API에 닿으면 안 되므로 `admin-server`도 `LIAR_ADMIN_BIND=admin-api:3100`으로 `mgmt` 망 별칭 주소에만 bind하고, `admin-web`의 nginx는 `admin-api`로 연결한다. 배포 시험은 `ops` 망에서 3100이 게임 서버에만 열리고 콘솔 두 컨테이너에는 닫힌 것, 다른 망에서 게임 서버 3100이 닫힌 것을 컨테이너 주소로 확인한다.
+
 ## 기능별 설계
 
 ### 운영 조회 (FR20)

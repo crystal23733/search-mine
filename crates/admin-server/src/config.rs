@@ -4,6 +4,7 @@ use crate::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use liar_admin_protocol::Environment;
+use liar_ops_protocol::signing::OpsKeys;
 use serde::Deserialize;
 use std::{fmt, path::Path};
 use url::Url;
@@ -66,6 +67,8 @@ pub struct ServerConfig {
     pub digests: DigestKeys,
     pub google_client_id: String,
     pub google_client_secret: Zeroizing<String>,
+    /// The game server's private listener and the shared signing keys, or neither.
+    pub ops: Option<(Url, OpsKeys)>,
 }
 impl ServerConfig {
     pub fn load(settings: &impl Settings) -> Result<Self, ConfigError> {
@@ -100,12 +103,39 @@ impl ServerConfig {
             digests,
             google_client_id,
             google_client_secret: secret(settings, "LIAR_ADMIN_GOOGLE_CLIENT_SECRET")?,
+            ops: ops(settings)?,
         })
     }
     pub fn callback(&self) -> Result<Url, AdminError> {
         self.origin
             .join("/api/auth/google/callback")
             .map_err(|_| AdminError::Invalid)
+    }
+}
+
+/// Both or neither; the URL is an origin only, over the internal network.
+fn ops(settings: &impl Settings) -> Result<Option<(Url, OpsKeys)>, ConfigError> {
+    match (
+        settings.value("LIAR_ADMIN_OPS_URL"),
+        settings.secret("LIAR_ADMIN_OPS_KEYS"),
+    ) {
+        (None, None) => Ok(None),
+        (Some(value), Some(keys)) => {
+            let url = Url::parse(&value)
+                .ok()
+                .filter(|url| {
+                    matches!(url.scheme(), "http" | "https")
+                        && url.host().is_some()
+                        && url.username().is_empty()
+                        && url.password().is_none()
+                        && value == url.origin().ascii_serialization()
+                })
+                .ok_or(ConfigError("LIAR_ADMIN_OPS_URL"))?;
+            let keys = OpsKeys::parse(&keys).map_err(|_| ConfigError("LIAR_ADMIN_OPS_KEYS"))?;
+            Ok(Some((url, keys)))
+        }
+        (None, Some(_)) => Err(ConfigError("LIAR_ADMIN_OPS_URL")),
+        (Some(_), None) => Err(ConfigError("LIAR_ADMIN_OPS_KEYS")),
     }
 }
 
@@ -215,6 +245,59 @@ mod tests {
             assert_eq!(error, ConfigError(name), "{value}");
             assert!(!error.to_string().contains(value));
         }
+    }
+
+    #[test]
+    fn the_game_listener_is_configured_with_both_values_or_neither() {
+        assert!(ServerConfig::load(&complete()).unwrap().ops.is_none());
+        let keys = format!(
+            r#"{{"current":1,"keys":[{{"version":1,"key":"{}"}}]}}"#,
+            URL_SAFE_NO_PAD.encode([5; 32])
+        );
+        let with = |url: &str, keys: &str| {
+            let mut settings = complete();
+            settings.0.insert("LIAR_ADMIN_OPS_URL", url.into());
+            settings.0.insert("LIAR_ADMIN_OPS_KEYS", keys.into());
+            settings
+        };
+        let (url, parsed) = ServerConfig::load(&with("http://ops-listener:3100", &keys))
+            .unwrap()
+            .ops
+            .unwrap();
+        assert_eq!(
+            (url.as_str(), parsed.current()),
+            ("http://ops-listener:3100/", 1)
+        );
+        for name in ["LIAR_ADMIN_OPS_URL", "LIAR_ADMIN_OPS_KEYS"] {
+            let mut settings = with("http://ops-listener:3100", &keys);
+            settings.0.remove(name);
+            let missing = if name == "LIAR_ADMIN_OPS_URL" {
+                "LIAR_ADMIN_OPS_URL"
+            } else {
+                "LIAR_ADMIN_OPS_KEYS"
+            };
+            assert_eq!(
+                ServerConfig::load(&settings).err(),
+                Some(ConfigError(missing))
+            );
+        }
+        for url in [
+            "ops-listener:3100",
+            "ftp://ops-listener:3100",
+            "http://ops-listener:3100/ops",
+            "http://ops-listener:3100?x=1",
+            "http://user@ops-listener:3100",
+        ] {
+            assert_eq!(
+                ServerConfig::load(&with(url, &keys)).err(),
+                Some(ConfigError("LIAR_ADMIN_OPS_URL")),
+                "{url}"
+            );
+        }
+        assert_eq!(
+            ServerConfig::load(&with("http://ops-listener:3100", "{}")).err(),
+            Some(ConfigError("LIAR_ADMIN_OPS_KEYS"))
+        );
     }
 
     #[test]

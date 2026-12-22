@@ -23,13 +23,15 @@ class AdminSmoke(Smoke):
     def __init__(self):
         super().__init__(False)
         self.admin_project = self.project + "-admin"
-        password = secrets.token_urlsafe(32)
+        password, read_password = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         key = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
         self.admin_secrets = self.folder / "admin-secrets"
         self.admin_secrets.mkdir(mode=0o700)
         operator_values = {
             "admin_db_password": password,
             "admin_database_url": f"postgres://liar_admin_auth:{password}@postgres:5432/liar",
+            "admin_read_db_password": read_password,
+            "admin_read_database_url": f"postgres://liar_admin_read:{read_password}@postgres:5432/liar",
             "admin_digest_keys": json.dumps({"current": 1, "keys": [{"version": 1, "key": key}]}),
             "admin_google_client_secret": secrets.token_urlsafe(24),
             "tailscale_authkey": "synthetic-" + secrets.token_urlsafe(12),
@@ -157,10 +159,13 @@ class AdminSmoke(Smoke):
             require(actual == expected, f"Port {port} from {network.removeprefix(self.project)}: expected {'open' if expected else 'closed'}")
         self.results["network_boundary"] = len(checks)
 
-    def operator_sql(self, query, okay=True):
-        script = ("PGPASSWORD=$(cat /run/secrets/admin_db_password); export PGPASSWORD; "
-                  "exec psql --no-psqlrc -h postgres -U liar_admin_auth -d liar -At -v ON_ERROR_STOP=1")
+    def operator_sql(self, query, okay=True, role="liar_admin_auth", secret="admin_db_password"):
+        script = (f"PGPASSWORD=$(cat /run/secrets/{secret}); export PGPASSWORD; "
+                  f"exec psql --no-psqlrc -h postgres -U {role} -d liar -At -v ON_ERROR_STOP=1")
         return self.admin_run("run", "--rm", "-T", "--entrypoint", "sh", "db-setup", "-c", script, data=query.encode(), okay=okay)
+
+    def read_sql(self, query, okay=True):
+        return self.operator_sql(query, okay, "liar_admin_read", "admin_read_db_password")
 
     def roles(self):
         self.stage("Checking that neither database role can cross into the other's data")
@@ -173,6 +178,16 @@ class AdminSmoke(Smoke):
         require(result.returncode != 0 and b"permission denied" in result.stderr, "The game role reached operator data")
         flags = self.sql("SELECT rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,rolconnlimit FROM pg_roles WHERE rolname='liar_admin_auth';").stdout.strip()
         require(flags == b"f|f|f|f|f|8", "The operator role has unexpected attributes")
+        # The second role sees the reviewed views and nothing else, and cannot write even there.
+        require(self.read_sql("SELECT count(*) >= 0 FROM ops_read.metrics;").stdout.strip() == b"t", "The read role cannot read its views")
+        for query in ["SELECT count(*) FROM public.auth_accounts;", "SELECT count(*) FROM public.auth_identities;",
+                      "SELECT count(*) FROM ops_admin.operators;", "CREATE TABLE ops_read.x(id int);", "CREATE TEMP TABLE x(id int);"]:
+            result = self.read_sql(query, okay=False)
+            require(result.returncode != 0 and (b"permission denied" in result.stderr or b"read-only transaction" in result.stderr),
+                    "The read role exceeded its grants")
+        flags = self.sql("SELECT rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,rolconnlimit,"
+                         "'default_transaction_read_only=on'=ANY(rolconfig) FROM pg_roles WHERE rolname='liar_admin_read';").stdout.strip()
+        require(flags == b"f|f|f|f|f|6|t", "The read role has unexpected attributes")
         self.results["database_roles"] = True
 
     def pages(self):

@@ -168,10 +168,14 @@
   "action.passkey.added": "패스키 추가",
   "action.passkey.removed": "패스키 삭제",
   "action.session.revoked": "세션 종료",
+  "action.account.viewed": "이용자 조회",
+  "action.match.viewed": "매치 조회",
   "target.operator": "운영자",
   "target.invitation": "초대",
   "target.passkey": "패스키",
   "target.session": "세션",
+  "target.account": "이용자",
+  "target.match": "매치",
   "target.permission": "권한",
   "reason.role_required": "역할 부족",
   "reason.rate_limited": "요청이 너무 많음",
@@ -196,5 +200,6 @@
   "error.invitation_invalid": "사용할 수 없는 초대 코드입니다. 이미 썼거나 만료되었을 수 있습니다.",
   "error.passkey_rejected": "패스키를 확인하지 못했습니다. 다시 시도하세요.",
   "error.rate_limited": "요청이 너무 많습니다. 잠시 뒤 다시 시도하세요.",
+  "error.quarantined": "복구한 데이터를 확인하는 중이라 이용자 정보를 열 수 없습니다. 확인이 끝난 뒤 다시 시도하세요.",
   "error.unavailable": "운영자 서버에 연결할 수 없습니다. 적용 여부를 확인한 뒤 다시 시도하세요."
 }

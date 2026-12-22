@@ -37,11 +37,11 @@ impl Drop for Secrets {
     }
 }
 
-fn restricted_url(harness: &Harness) -> String {
+fn restricted_url(harness: &Harness, role: &str) -> String {
     let mut url = Url::parse(&std::env::var("DATABASE_URL").unwrap()).unwrap();
     url.set_path(harness.database());
     url.query_pairs_mut()
-        .append_pair("options", "-crole=liar_admin_auth");
+        .append_pair("options", &format!("-crole={role}"));
     url.into()
 }
 
@@ -52,7 +52,7 @@ async fn the_host_tool_prints_one_working_code_and_stops_after_the_first_owner()
     let now = liar_admin_server::infra::SystemClock.now();
     harness.clock.advance(now - START);
     let secrets = Secrets::new();
-    let url = secrets.file("database", &restricted_url(&harness));
+    let url = secrets.file("database", &restricted_url(&harness, "liar_admin_auth"));
     let run = async || {
         program(env!("CARGO_BIN_EXE_bootstrap_owner"))
             .env("LIAR_ADMIN_DATABASE_URL_FILE", &url)
@@ -98,7 +98,11 @@ async fn the_server_starts_from_file_secrets_and_stops_on_sigterm() {
         .env("LIAR_ADMIN_GOOGLE_CLIENT_ID", "client-1")
         .env(
             "LIAR_ADMIN_DATABASE_URL_FILE",
-            secrets.file("database", &restricted_url(&harness)),
+            secrets.file("database", &restricted_url(&harness, "liar_admin_auth")),
+        )
+        .env(
+            "LIAR_ADMIN_READ_DATABASE_URL_FILE",
+            secrets.file("reads", &restricted_url(&harness, "liar_admin_read")),
         )
         .env(
             "LIAR_ADMIN_GOOGLE_CLIENT_SECRET_FILE",

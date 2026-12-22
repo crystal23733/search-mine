@@ -269,3 +269,109 @@ fn audit_names_fit_the_database_constraint() {
         );
     }
 }
+
+#[test]
+fn search_takes_an_identifier_or_a_name_start_of_two_to_sixteen_characters() {
+    let id = Uuid::from_u128(7);
+    assert_eq!(
+        SearchTerm::parse(&format!("  {}\n", id.hyphenated())),
+        Ok(SearchTerm::Id(id))
+    );
+    assert_eq!(
+        SearchTerm::parse(" Mi "),
+        Ok(SearchTerm::NicknamePrefix("Mi".into()))
+    );
+    assert_eq!(
+        SearchTerm::parse("가나다라마바사아자차카타파하가나"),
+        Ok(SearchTerm::NicknamePrefix(
+            "가나다라마바사아자차카타파하가나".into()
+        ))
+    );
+    for refused in [
+        "",
+        "M",
+        "가나다라마바사아자차카타파하가나다",
+        "Mi\u{200b}na",
+        "a\u{0}b",
+    ] {
+        assert_eq!(
+            SearchTerm::parse(refused),
+            Err(AdminError::Invalid),
+            "{refused:?}"
+        );
+    }
+}
+
+#[test]
+fn search_cursor_round_trips_and_refuses_anything_else() {
+    let cursor = SearchCursor {
+        id: Uuid::from_u128(9),
+        nickname_key: "mina kim".into(),
+    };
+    assert_eq!(SearchCursor::parse(&cursor.encode()), Ok(cursor.clone()));
+    let id = cursor.id.hyphenated().to_string();
+    for refused in [
+        String::new(),
+        id.clone(),
+        format!("{}x", &id[..35]),
+        format!("{id}a\u{0}b"),
+        format!("{id}{}", "a".repeat(513)),
+        format!("{}mina", id.replace('-', "_")),
+    ] {
+        assert_eq!(
+            SearchCursor::parse(&refused),
+            Err(AdminError::Invalid),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(
+        SearchCursor::parse(&format!("{id}{}", "a".repeat(512))).map(|c| c.nickname_key.len()),
+        Ok(512)
+    );
+}
+
+#[test]
+fn deleted_accounts_keep_their_seats_in_order() {
+    use liar_admin_protocol::{MatchPlayer, PlayerKind};
+    let player = |seat, kind| MatchPlayer {
+        seat,
+        kind,
+        account_id: None,
+        nickname: None,
+        outcome: None,
+        opened_safe: Some(3),
+        rank: Some(seat + 1),
+        tied: false,
+        forfeited: false,
+    };
+    let seats = fill_seats(
+        4,
+        vec![player(3, PlayerKind::Bot), player(1, PlayerKind::Account)],
+    );
+    assert_eq!(
+        seats.iter().map(|p| p.seat).collect::<Vec<_>>(),
+        [0, 1, 2, 3]
+    );
+    assert_eq!(
+        seats.iter().map(|p| p.kind).collect::<Vec<_>>(),
+        [
+            PlayerKind::Deleted,
+            PlayerKind::Account,
+            PlayerKind::Deleted,
+            PlayerKind::Bot
+        ]
+    );
+    let deleted = &seats[0];
+    assert_eq!(
+        (deleted.opened_safe, deleted.rank, deleted.outcome),
+        (None, None, None)
+    );
+    assert_eq!(
+        fill_seats(
+            2,
+            vec![player(0, PlayerKind::Bot), player(1, PlayerKind::Bot)]
+        )
+        .len(),
+        2
+    );
+}

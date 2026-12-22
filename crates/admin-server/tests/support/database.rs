@@ -8,8 +8,9 @@ pub struct Database {
     pub name: String,
     /// Superuser connection for setup and assertions; the application never uses it.
     pub root: PgPool,
-    /// Every request runs with the restricted role that production uses.
+    /// Every request runs with the restricted roles that production uses.
     pub serving: PgPool,
+    pub reads: PgPool,
 }
 
 fn server() -> String {
@@ -21,12 +22,15 @@ impl Database {
         let server = server();
         let name = format!("{prefix}_{}", Uuid::new_v4().simple());
         let mut connection = PgConnection::connect(&server).await.unwrap();
-        for statement in [
-            "DO $$BEGIN CREATE ROLE liar_admin_auth NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END$$".to_string(),
-            "DO $$BEGIN CREATE ROLE liar_app NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END$$".to_string(),
-            format!("CREATE DATABASE {name}"),
-        ] {
-            sqlx::raw_sql(AssertSqlSafe(statement)).execute(&mut connection).await.unwrap();
+        let mut statements = ["liar_app", "liar_admin_auth", "liar_admin_read"]
+            .map(|role| format!("DO $$BEGIN CREATE ROLE {role} NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END$$"))
+            .to_vec();
+        statements.push(format!("CREATE DATABASE {name}"));
+        for statement in statements {
+            sqlx::raw_sql(AssertSqlSafe(statement))
+                .execute(&mut connection)
+                .await
+                .unwrap();
         }
         let mut url = Url::parse(&server).unwrap();
         url.set_path(&name);
@@ -49,25 +53,27 @@ impl Database {
                 .await
                 .unwrap();
         }
-        let serving = PgPoolOptions::new()
-            .max_connections(4)
-            .after_connect(|connection, _| {
-                Box::pin(async move {
-                    sqlx::query("SET ROLE liar_admin_auth")
-                        .execute(connection)
-                        .await?;
-                    Ok(())
-                })
-            })
-            .connect(url.as_str())
-            .await
-            .unwrap();
         Self {
+            serving: restricted(&url, "SET ROLE liar_admin_auth", 4).await,
+            reads: restricted(&url, "SET ROLE liar_admin_read", 3).await,
             name,
             root,
-            serving,
         }
     }
+}
+
+async fn restricted(url: &Url, role: &'static str, connections: u32) -> PgPool {
+    PgPoolOptions::new()
+        .max_connections(connections)
+        .after_connect(move |connection, _| {
+            Box::pin(async move {
+                sqlx::query(role).execute(connection).await?;
+                Ok(())
+            })
+        })
+        .connect(url.as_str())
+        .await
+        .unwrap()
 }
 
 /// Close the pools first; this ends any connection that is still open.

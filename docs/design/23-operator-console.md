@@ -438,6 +438,23 @@ sequenceDiagram
 - 복구 격리(`service_recovery_control`) 중에는 이용자와 연결된 조회를 모두 거절하고 격리 상태만 보여 준다. view 조건과 admin-server 검사 두 곳에서 막는다.
 - 작업 현황은 백업·원장·보존 정리·집계 작업이 종료 때 `ops_job_runs`에 남긴 결과 코드만 읽는다. 파일 경로·키·용량 세부는 남기지 않는다.
 
+**조회 API (#270, P2-1)** — 모두 `GET`, 조회 상한(초당 5회)을 쓴다.
+
+| 경로 | 권한 | 격리 중 | 감사 |
+|---|---|---|---|
+| `/api/dashboard` | `read_operations` | 열림. 격리 상태와 익명 집계만, 최근 활동 수는 `null` | 없음 |
+| `/api/search?q=&after=` | `read_players` | 423 `quarantined` | 없음 |
+| `/api/accounts/{id}` | `read_players` | 423 | `account.viewed` |
+| `/api/matches/{id}` | `read_players` | 423 | `match.viewed` |
+| `/api/dailies`, `/api/dailies/{id}/records` | `read_players` | 423 | 없음 |
+
+- 두 권한은 모두 viewer부터 쓸 수 있다. 권한 이름과 역할은 `ops-protocol`에 있다.
+- 검색어가 UUID이면 그 ID의 계정과 매치를 찾고, 아니면 닉네임 접두(2~16자, 운영자 이름과 같은 정규화·숨은 문자 거절)로 찾는다. 대소문자를 무시하고 바이트 순서로 정렬해 인덱스(`auth_accounts_nickname_lookup`)를 쓴다. 한 쪽에 20개, 다음 쪽 cursor는 마지막 행의 ID와 정렬 키다.
+- 상세 열람은 감사 기록을 먼저 남기고, 기록에 실패하면 아무것도 보여 주지 않는다.
+- 삭제된 계정은 매치 상세에서 빈 좌석(`deleted`)으로 채워 참가 인원을 유지한다.
+- 데일리 기록은 공개 시간 순위와 같은 순서(검증 시간·실수·완료 시각·ID)로 50개까지, 닉네임과 검증 시간이 있는 기록만 보여 준다.
+- 최근 24시간 활동은 게임의 `PublicEndReason::completed`와 같은 기준으로 센다. 서버 오류와 취소만 중단이고 이탈로 끝난 판은 완료다.
+
 ### 제재와 기록 관리 (FR21)
 
 ```mermaid
@@ -803,16 +820,22 @@ flowchart LR
     Owner -->|"DDL"| AdminS
 ```
 
+P2-1(#270)에서 만든 view다. 제재·신고·공지·스위치·점검·작업 결과 view는 그 기능의 단계에서 같은 방식으로 추가한다.
+
 | view | 노출 컬럼 | 제외 |
 |---|---|---|
-| `ops_read.account_lookup` | id, nickname, created_at(일), last_seen_at(일), onboarding 완료, 활성 제재 요약 | identity·subject digest·credential·세션·동의·locale |
-| `ops_read.account_matches` | match_id, mode, ended_at, outcome, opened_safe, rank (90일) | seed, rules 외 판 정보 |
-| `ops_read.match_summary` | match_id, mode, rules version/hash, 시작/종료, 종료 사유, 참가자 좌석·닉네임·결과 | `server_seed`·보드·입력 로그 |
-| `ops_read.daily_status` | 데일리 ID, 완료 수, 검증 시간 순위, 무효화 상태 | replay 원문·digest |
-| `ops_read.reports` / `sanctions` / `notices` / `switches` / `maintenance` | 운영 테이블의 표시 컬럼 | - |
-| `ops_read.metrics` / `job_runs` / `recovery_state` | 익명 집계, 작업 결과 코드, 격리 여부 | 원시 이벤트 |
+| `ops_read.recovery_state` | 복구 상태(`active`/`sealed`/그 밖은 `quarantined`). 게임 서버가 시작할 때와 같은 DB·schema 조건 | - |
+| `ops_read.account_lookup` | id, nickname, 소문자 정렬 키, 가입일·마지막 접속일(UTC 날짜) | identity·subject digest·credential·세션·동의 |
+| `ops_read.match_summary` | match_id, 방 여부, 참가 인원, rules hash, 봇 포함 여부, 종료 시각, 길이, 종료 사유 (90일) | `secret_seed`·보드·입력 로그 |
+| `ops_read.match_participants` | 좌석, 계정 ID, 현재 닉네임, 봇 여부, 결과, 연 안전 칸, 순위, 동점·기권 | 보드·게이지·lie |
+| `ops_read.daily_records` / `daily_status` | 데일리 ID·날짜, 완료·검증 시간 수, 기록의 계정·닉네임·실수·검증 시간·완료 시각 (보존 기한 안) | replay 원문·digest |
+| `ops_read.recent_activity` | 최근 24시간 완료·중단 매치 수, 새 계정 수 | 개별 행 |
+| `ops_read.metrics` | 익명 집계 표의 값 그대로 (만료 전) | 원시 이벤트 |
 
-이용자와 연결된 view는 복구 격리 중 빈 결과를 낸다. 기존 보존 기간 조건(90일 등)을 view에도 반영해 원본에서 논리 만료된 행을 보이지 않는다.
+- 이용자와 연결된 view는 복구 상태가 `active`가 아니면 빈 결과를 낸다. 서버도 같은 상태를 먼저 확인해 423으로 거절한다.
+- 보존 조건(매치 90일, 데일리 기록 만료 시각)은 DB의 `now()`로 판단해 원본에서 논리 만료된 행을 보이지 않는다.
+- view는 배포 schema(`public`)에서만 만든다. 게임 시험은 한 DB에 임시 schema 여러 개를 만들어 같은 migration을 적용하기 때문이다.
+- `liar_admin_read`: LOGIN, `CONNECTION LIMIT 6`, `default_transaction_read_only=on`, `statement_timeout=3s`. admin-server는 이 역할로 최대 3연결의 별도 pool을 쓰고 연결마다 읽기 전용·2초 제한을 다시 건다. 권한은 `deploy/admin/admin-grants.sql`이 `ops_read` USAGE와 그 안의 SELECT만 주고 `public`·`ops_admin`은 회수한다. 새 view가 생기는 업데이트 뒤에는 `db-setup`을 다시 실행한다.
 
 ### 보존
 

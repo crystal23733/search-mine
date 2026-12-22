@@ -168,10 +168,14 @@
   "action.passkey.added": "Passkey added",
   "action.passkey.removed": "Passkey removed",
   "action.session.revoked": "Session ended",
+  "action.account.viewed": "Player viewed",
+  "action.match.viewed": "Match viewed",
   "target.operator": "operator",
   "target.invitation": "invitation",
   "target.passkey": "passkey",
   "target.session": "session",
+  "target.account": "player",
+  "target.match": "match",
   "target.permission": "permission",
   "reason.role_required": "role required",
   "reason.rate_limited": "too many requests",
@@ -196,5 +200,6 @@
   "error.invitation_invalid": "This invitation code cannot be used. It may be spent or expired.",
   "error.passkey_rejected": "The passkey was not accepted. Try again.",
   "error.rate_limited": "Too many requests. Wait a moment and try again.",
+  "error.quarantined": "Player data is closed while restored data is being checked. Try again once the check is done.",
   "error.unavailable": "The operator server cannot be reached. Check whether the change was applied before trying again."
 }

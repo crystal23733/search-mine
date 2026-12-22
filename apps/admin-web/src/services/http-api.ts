@@ -23,6 +23,7 @@ const CODES: Record<AdminErrorCode, true> = {
   invitation_invalid: true,
   passkey_rejected: true,
   rate_limited: true,
+  quarantined: true,
   unavailable: true,
 };
 

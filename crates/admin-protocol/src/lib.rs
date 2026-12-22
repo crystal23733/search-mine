@@ -1,6 +1,8 @@
 //! HTTP contract between the operator web app and the operator API. TypeScript is generated
 //! from these types; the public game client never imports them.
+mod reads;
 pub use liar_ops_protocol::{Permission, Role};
+pub use reads::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::{Config, TS};
 use uuid::Uuid;
@@ -184,6 +186,8 @@ actions! {
     PasskeyAdded = "passkey.added",
     PasskeyRemoved = "passkey.removed",
     SessionRevoked = "session.revoked",
+    AccountViewed = "account.viewed",
+    MatchViewed = "match.viewed",
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -231,6 +235,8 @@ pub enum AdminErrorCode {
     InvitationInvalid,
     PasskeyRejected,
     RateLimited,
+    /// Player data is closed while a restored database is being checked.
+    Quarantined,
     Unavailable,
 }
 
@@ -245,8 +251,11 @@ pub fn public_types() -> String {
     macro_rules! export {
         ($($name:ty),* $(,)?) => {$(
             source.push_str("export ");
-            source.push_str(&<$name>::decl(&config));
-            source.push('\n');
+            // ts-rs leaves a space before each field comment.
+            for line in <$name>::decl(&config).lines() {
+                source.push_str(line.trim_end());
+                source.push('\n');
+            }
         )*};
     }
     export!(
@@ -273,6 +282,23 @@ pub fn public_types() -> String {
         AuditOutcome,
         AuditEventView,
         AuditPage,
+        RecoveryState,
+        MatchMode,
+        MatchEnd,
+        MatchOutcome,
+        AccountSummary,
+        SearchResults,
+        AccountMatch,
+        AccountDetail,
+        PlayerKind,
+        MatchPlayer,
+        MatchDetail,
+        DailyDay,
+        DailyRecord,
+        RecentActivity,
+        WeeklyMetric,
+        ReturnMetric,
+        DashboardView,
         AdminErrorCode,
         AdminErrorView,
     );
@@ -298,11 +324,18 @@ mod tests {
             "Permission",
             "SessionView",
             "AuditPage",
+            "DashboardView",
+            "SearchResults",
+            "AccountDetail",
+            "MatchDetail",
+            "DailyRecord",
             "AdminErrorCode",
         ] {
             assert!(source.contains(&format!("export type {name} ")), "{name}");
         }
         assert!(!source.contains("bigint"));
+        // Field comments must not leave trailing spaces in the checked-in file.
+        assert!(source.lines().all(|line| line == line.trim_end()));
         for action in AuditAction::ALL {
             // The name in the database, in JSON and in TypeScript is the same one.
             assert_eq!(serde_json::to_value(action).unwrap(), action.as_str());

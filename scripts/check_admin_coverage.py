@@ -7,7 +7,7 @@ data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 files = [(f["filename"].replace("\\", "/"), f["summary"]["lines"]) for f in data["data"][0]["files"]]
 service = [f for f in files if any(part in f[0] for part in ("/crates/admin-server/src/", "/crates/admin-protocol/src/", "/crates/ops-protocol/src/"))]
 rules = [f for f in service if "/admin-server/src/domain/" in f[0] or "/ops-protocol/src/" in f[0]]
-for name in ("/domain/access.rs", "/domain/limits.rs", "/domain/secrets.rs", "/domain/text.rs", "/ops-protocol/src/lib.rs", "/admin-server/src/main.rs", "/bin/bootstrap_owner.rs"):
+for name in ("/domain/access.rs", "/domain/limits.rs", "/domain/secrets.rs", "/domain/text.rs", "/domain/lookup.rs", "/ops-protocol/src/lib.rs", "/admin-server/src/main.rs", "/bin/bootstrap_owner.rs"):
     if not any(path.endswith(name) for path, _ in service):
         raise SystemExit(f"Coverage is missing {name}")
 failed = False

@@ -1,0 +1,190 @@
+//! What operators may read about players and matches. A board, seed, gauge, invitation code,
+//! provider identity, session or address has no field here, so no screen can show one.
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+use uuid::Uuid;
+
+/// `Quarantined` while a restored database is still being checked, `Sealed` for a source that
+/// was replaced by a restore. Player data can only be read when `Active`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum RecoveryState {
+    Active,
+    Quarantined,
+    Sealed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchMode {
+    Duel,
+    Room,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchEnd {
+    Clear,
+    Timeout,
+    Forfeit,
+    Abandoned,
+    ServerFailure,
+    Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchOutcome {
+    Win,
+    Loss,
+    Draw,
+    Abort,
+    Cancelled,
+}
+
+/// Dates are UTC days; the exact moment of a visit is not shown.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AccountSummary {
+    pub id: Uuid,
+    /// None until the player has finished choosing a name.
+    pub nickname: Option<String>,
+    pub created_on: String,
+    pub last_seen_on: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SearchResults {
+    pub accounts: Vec<AccountSummary>,
+    /// The searched identifier when it belongs to a finished match.
+    pub match_id: Option<Uuid>,
+    /// Sent back unchanged to read the next page.
+    pub next: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AccountMatch {
+    pub match_id: Uuid,
+    pub mode: MatchMode,
+    pub participants: i32,
+    pub with_bot: bool,
+    pub reason: MatchEnd,
+    #[ts(type = "number")]
+    pub ended_at: i64,
+    pub outcome: MatchOutcome,
+    /// None when the server failed before the numbers were known.
+    pub opened_safe: Option<i32>,
+    pub rank: Option<i32>,
+    pub tied: bool,
+    pub forfeited: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AccountDetail {
+    pub account: AccountSummary,
+    /// Newest first, at most 20, within the 90 days results are kept.
+    pub matches: Vec<AccountMatch>,
+    pub daily_records: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerKind {
+    Account,
+    Bot,
+    /// The account was deleted, and its result with it.
+    Deleted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct MatchPlayer {
+    pub seat: i32,
+    pub kind: PlayerKind,
+    pub account_id: Option<Uuid>,
+    /// The current name, which may differ from the one used in the match.
+    pub nickname: Option<String>,
+    pub outcome: Option<MatchOutcome>,
+    pub opened_safe: Option<i32>,
+    pub rank: Option<i32>,
+    pub tied: bool,
+    pub forfeited: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct MatchDetail {
+    pub match_id: Uuid,
+    pub mode: MatchMode,
+    pub participants: i32,
+    pub rules_hash: String,
+    #[ts(type = "number")]
+    pub ended_at: i64,
+    #[ts(type = "number | null")]
+    pub duration_ms: Option<i64>,
+    pub reason: MatchEnd,
+    #[serde(default)]
+    pub players: Vec<MatchPlayer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DailyDay {
+    pub daily_id: String,
+    pub day: String,
+    pub completions: i32,
+    /// Completions with a time the server verified; only these are ranked by time.
+    pub timed: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DailyRecord {
+    pub completion_id: Uuid,
+    pub account_id: Uuid,
+    pub nickname: String,
+    pub mistakes: i32,
+    #[ts(type = "number")]
+    pub elapsed_ms: i64,
+    #[ts(type = "number")]
+    pub completed_at: i64,
+}
+
+/// Counts of the last 24 hours.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct RecentActivity {
+    pub completed_matches: i32,
+    /// Cancelled or ended by a server failure: the same line the game draws for a played match.
+    pub stopped_matches: i32,
+    pub new_accounts: i32,
+}
+
+/// `complete` is false while part of the period was not collected.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct WeeklyMetric {
+    pub week: String,
+    #[ts(type = "number")]
+    pub computed_at: i64,
+    pub complete: bool,
+    pub participants: i32,
+    pub repeat_accounts: i32,
+    pub human_participations: i32,
+    pub bot_participations: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ReturnMetric {
+    pub cohort: String,
+    #[ts(type = "number")]
+    pub computed_at: i64,
+    pub complete: bool,
+    pub sample_size: i32,
+    pub retained: Option<i32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DashboardView {
+    #[ts(type = "number")]
+    pub now: i64,
+    pub recovery: RecoveryState,
+    /// None while player data is closed, which is not the same as zero.
+    pub activity: Option<RecentActivity>,
+    /// Newest first, at most 8. Empty when nothing was computed yet.
+    pub weekly: Vec<WeeklyMetric>,
+    pub returning: Option<ReturnMetric>,
+}

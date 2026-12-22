@@ -14,6 +14,125 @@
 
 복구 대상의 기본 차단과 owner 전용 삭제 원장 적용은 [복구 격리 절차](docs/workflow/recovery-quarantine.md)를 따릅니다. 빈 설치만 최초 활성화하고 복구/기존 DB는 자동 재개하지 않습니다.
 
+## 실행 환경별 빠른 시작
+
+이 저장소는 게임 웹/API와 운영자 웹/API를 분리합니다. 모든 명령은 저장소 루트에서 실행합니다. 로컬 개발의 도구 설치는 [개발 실행](#개발-실행)을 먼저 따릅니다. 운영 호스트에서는 실제 URL, secret 파일, 검토한 이미지 및 외부 계정 설정을 준비합니다.
+
+| 환경 | 접속 | 실행 절차 |
+|---|---|---|
+| 개발 PC | `http://127.0.0.1:5173/ko/` | [로컬 연습 및 API](#개발-실행) |
+| 테스트망(LAN) | `http://<내부 IP>:5173/ko/` 또는 준비된 사설 HTTPS | [같은 네트워크에서 플레이](#테스트망-lan-실행) |
+| 인증·온라인 통합 시험 | `https://localhost:8443/` (fixture) | [실DB·HTTPS 테스트](#테스트망-자동-검증) |
+| 운영자 콘솔 통합 시험 | `https://localhost:8444/` (fixture) | [실DB·운영자 가상 인증 시험](#테스트망-자동-검증) |
+| 공개 운영 게임 | 실제 HTTPS 게임 도메인 | [Cloudflare Tunnel 배포](#운영망-게임-배포) |
+| 운영자 콘솔 | `https://liar-admin.<tailnet>.ts.net/` | [Tailscale 사설망 배포](#운영망-운영자-콘솔-배포) |
+
+게임의 공개 경로는 Cloudflare → cloudflared(Edge망) → Nginx → Rust 게임 서버 → PostgreSQL입니다. 운영자는 Tailscale Serve → 운영자 웹 → 운영자 API를 사용하고, `admin_db` 망의 제한된 DB 역할과 `ops` 망의 인증된 내부 listener로 필요한 정보에 접근합니다. 운영 Compose는 호스트 공개 포트 없이 구성합니다. [네트워크 설계](docs/design/22-operator-service.md) · [운영자 상세 설계](docs/design/23-operator-console.md).
+
+### 테스트망 LAN 실행
+
+**무계정 웹 플레이:** 개발 환경을 준비하고 최신 소스에서 아래를 실행합니다. `192.168.0.10`은 테스트 호스트의 실제 내부망 IP로 바꿉니다. 같은 LAN의 기기에서 `http://192.168.0.10:5173/ko/`로 접속합니다.
+
+```sh
+yarn install --immutable
+yarn wasm:build
+yarn workspace @liar/web vite --host 192.168.0.10 --port 5173 --strictPort
+# 종료: Ctrl+C
+```
+
+HTTP LAN 접속은 로컬 봇·튜토리얼·데일리 연습을 확인할 때 사용합니다. 인증·온라인 매치/PWA까지 사람과 시험하려면 신뢰되는 HTTPS 진입점에서 웹 정적 파일·`/api/`·WS를 동일 origin으로 연결합니다. DB/API는 호스트 loopback에 두고 테스트 참가자에게 HTTPS 웹 진입점만 허용합니다. [내부망과 OAuth 경계](#내부망-테스트와-도메인-없는-oauth의-구분)에서 인증서/redirect 조건을 확인할 수 있습니다.
+
+**기존 Mac 수동 다인전 LAN 플레이테스트(2026-12-20 로컬 도구):** 기존 테스트 Mac에 Git 제외 `.tmp/lan-playtest/`의 `README.md`, `start.sh`, `stop.sh`, 테스트 자격증명·인증서가 준비된 경우 사용합니다. SSH/라우터 포트포워딩/Cloudflare 없이 실행한 합성 OAuth 환경이며 실제 제공자 로그인을 검증하지 않습니다. 최신 develop의 계약과 호환되는지 재빌드 및 연결 검증이 필요합니다. 새 clone에는 이 로컬 도구가 없으므로 아래 실DB·HTTPS 자동 시험이나 별도 사설 HTTPS 테스트 환경을 사용합니다.
+
+```sh
+# Docker Desktop을 실행하고, 테스트 IP/hostname 및 공개 CA를 확인한 뒤
+# 기존 LAN 세션이 종료된 상태에서 시작합니다.
+tmux new-session -d -s liar-lan-playtest "$PWD/.tmp/lan-playtest/start.sh"
+tmux attach -t liar-lan-playtest
+# Ctrl+B, D로 분리
+# 종료: 웹/API를 멈추고 별도 시험 DB 볼륨은 유지합니다.
+bash .tmp/lan-playtest/stop.sh
+```
+
+기존 로컬 도구의 웹은 HTTPS `8443`, API `127.0.0.1:3001`, 시험 PostgreSQL `127.0.0.1:54330`입니다. 현재 접속 hostname·IP와 공개 CA 신뢰 방법은 `.tmp/lan-playtest/README.md`에 기록하고 테스트 기기에서 확인합니다. 테스트 DB/인증 키는 운영 DB 및 계정과 분리합니다. 외부 장비에는 공개 CA 인증서만 전달합니다. `.tmp`의 테스트 빌드·키는 운영 배포에 포함하지 않습니다.
+
+### 테스트망 자동 검증
+
+최신 develop의 제품 게임/운영자 화면을 실제 PostgreSQL과 HTTPS에서 재현합니다. 브라우저 시험의 OAuth 및 패스키가 가상 fixture를 사용하는 점을 구분합니다. 운영 DB 주소나 운영 계정 비밀을 이 셸에 설정하지 않습니다. 아래 macOS/Linux 명령은 [개발 실행](#개발-실행) 준비 뒤 수행합니다. Windows는 기존 [PostgreSQL 시작과 환경변수](#postgresql-시작과-환경변수) 및 [계정 화면 검증](#계정-화면-검증)의 PowerShell 명령을 따릅니다.
+
+```sh
+docker compose -f tests/compose.postgres.yml up -d --wait
+# 새 시험 DB를 생성해 이전 시험의 계정·시각 기록과 격리합니다.
+test_db="liar_e2e_$(date +%Y%m%d%H%M%S)"
+docker compose -f tests/compose.postgres.yml exec -T postgres createdb -U liar_test "$test_db"
+export DATABASE_URL="postgres://liar_test:development-only@127.0.0.1:54329/$test_db"
+export MIGRATION_DATABASE_URL="$DATABASE_URL"
+cargo run --locked -p liar-server --bin migrate
+unset MIGRATION_DATABASE_URL
+yarn playwright install chromium
+yarn build
+yarn playwright test --project auth
+yarn build:admin
+yarn test:e2e:admin
+docker compose -f tests/compose.postgres.yml stop
+unset DATABASE_URL
+```
+
+시험 DB는 진단을 위해 보존하며 `stop`은 컨테이너만 정지합니다. 인증 fixture는 3001/3002/8443 및 Vite 5173/4173, 운영자 fixture는 3003/8444의 loopback 포트를 사용하므로 동시에 다른 worktree나 LAN 플레이테스트에서 쓰고 있는 포트와 충돌하지 않게 조정합니다.
+
+운영자 콘솔을 수동으로 시험할 때는 시험 DB 환경이 설정된 터미널에서 `yarn build:admin` 후 `node scripts/start-admin-fixture.mjs`를 실행합니다. 다른 터미널에서 `curl -k -X POST https://localhost:8444/__fixture/bootstrap`으로 최초 시험 owner 초대 코드를 생성하고 `https://localhost:8444/`에서 등록합니다. 종료는 실행 터미널의 Ctrl+C, 이어 시험 DB의 `stop`입니다. `-k`는 저장소의 loopback 시험 인증서에 대한 시험 명령에만 사용합니다.
+
+배포 구조 자체를 검사할 때는 `python3 deploy/tests/smoke.py --browser`와 `python3 deploy/tests/admin_smoke.py`를 실행합니다. 두 검사는 독립적인 합성 DB·컨테이너·임시 secret을 생성하고 소유한 시험 프로젝트를 정리합니다. 사용자 지시로 GitHub Actions는 중지되어 있으며 [로컬 검사 절차](docs/workflow/git-workflow.md#github-actions-사용-중지)를 따릅니다.
+
+### 운영망 게임 배포
+
+미니 PC의 Docker/Compose에서 [컨테이너 배포 절차](docs/workflow/container-deployment.md), [출시 체크리스트](docs/workflow/launch-checklist.md)를 따릅니다. 저장소 밖 `/secure/liar/runtime.env`는 [환경변수 예시](deploy/.env.example)에 맞추고, `LIAR_SECRETS_DIR` 아래 DB·OAuth digest/vault·CSRF·공유 `ops_keys`·등록된 Tunnel token 등 실제 파일과 컨테이너 읽기 권한을 준비합니다. 실제 제공자 등록은 [OAuth 설정](docs/workflow/oauth-configuration.md), 공개 문구/CMP/광고는 [자동 광고 설정](docs/workflow/auto-ads-configuration.md)에 따릅니다. 준비 전에는 기본 광고·제재 명령 차단 상태를 유지합니다.
+
+```sh
+# 기본 게임 스택 (프로젝트 이름: liar-sweeper)
+game() { docker compose --env-file /secure/liar/runtime.env -f deploy/compose.yml "$@"; }
+game config --quiet
+# 초기 빌드 및 이미지 검수. 운영 교체 시에는 검토한 불변 이미지 참조를 지정합니다.
+game build --pull
+game up -d --wait
+game ps
+```
+
+기본 profile은 외부 Tunnel 연결을 시작하지 않습니다. 운영자가 Cloudflare 대시보드의 도메인·Tunnel 등록 및 token 파일을 구성하고 hostname origin을 `http://web:8080`으로 확인한 후 `game --profile tunnel up -d --wait`를 실행합니다. 실 OAuth를 준비한 경우 [provider override 예시](deploy/providers.example.yml)를 `/secure/liar/providers.yml`에 구성하고 **기동·갱신·종료에서 같은 Compose 파일 조합**을 사용합니다.
+
+```sh
+# 실 OAuth까지 설정한 공개 게임 스택 예시
+live_game() { docker compose --env-file /secure/liar/runtime.env -f deploy/compose.yml -f /secure/liar/providers.yml --profile tunnel "$@"; }
+live_game config --quiet
+live_game up -d --wait
+live_game ps
+# 새 매칭 중단·진행 판 저장 및 정상 종료를 먼저 완료하고 전체 스택 정지
+live_game stop server
+live_game stop
+```
+
+Provider override 없이 Tunnel만 사용한다면 위의 `game --profile tunnel` 명령을 그대로 사용합니다. 실제 정책/광고가 포함된 web 이미지는 [출시 체크리스트의 빌드 명령](docs/workflow/launch-checklist.md#이미지와-공개-문서)으로 검수합니다. 업데이트 전 [백업/복구 및 배포 점검](docs/workflow/release-operations.md), 기존 DB schema와 이미지 호환성·정상 drain을 확인하고 검토한 이미지로 교체합니다. 운영 DB의 볼륨을 제거하지 않습니다. 외부 기기에서는 확정된 HTTPS 도메인으로 게임·WS 연결을 확인하고 Compose에 호스트 공개 `ports`가 없는지 점검합니다.
+
+### 운영망 운영자 콘솔 배포
+
+게임 스택을 먼저 설치합니다. [운영자 콘솔 설치와 운영](docs/workflow/operator-console.md)대로 Tailscale 계정/ACL·기기 승인·MagicDNS/HTTPS 인증서, 게임과 별도 Google OAuth 클라이언트/redirect, 패스키를 준비합니다. [운영자 환경 예시](deploy/admin/.env.example)를 `/secure/liar/admin.env`에 맞춰 `LIAR_GAME_PROJECT=liar-sweeper`, 운영자 secret 디렉터리, 게임 공유 secret 경로 및 Tailscale 상태 디렉터리를 설정합니다. 게임에서 만든 `admin_db`, `ops` 망을 사용하므로 게임 Compose 프로젝트 이름과 일치해야 합니다.
+
+```sh
+# game stack이 실행된 상태에서 운영자만 별도 기동
+admin() { docker compose --env-file /secure/liar/admin.env -f deploy/admin/admin.compose.yml "$@"; }
+admin config --quiet
+admin build --pull
+admin run --rm db-setup
+admin --profile tailnet up -d --wait
+admin ps
+# 최초 관리자 등록(초대 코드는 한 번만 사용, 30분 유효)
+admin run --rm bootstrap-owner
+# 운영자 콘솔만 종료
+admin --profile tailnet stop
+```
+
+초대 코드는 실제 사설 `https://liar-admin.<tailnet>.ts.net/`에서 Google 인증과 패스키 등록에 사용합니다. Tailnet 외부 기기의 비접속, 공개 포트0, Funnel 비활성, 게임과 운영자 스택의 독립 종료를 확인합니다. 운영자 콘솔 업데이트는 `admin build --pull` 뒤 검토한 이미지로 `admin --profile tailnet up -d --wait`, DB view 변경이 있으면 게임 스택을 먼저 최신화하고 `admin run --rm db-setup`을 다시 실행합니다. 실제 계정·장비 검수와 백업/권리 복구는 기존 운영 절차의 출구로 남아 있습니다. 제재·관리 명령은 승인된 정책과 설정이 갖춰질 때까지 운영 기본 `LIAR_OPS_COMMANDS=disabled`를 유지합니다.
+
 ## 웹 이용과 앱 설치
 
 전적·계정·설정·공식 순위는 웹에서 조회·처리하며 데일리 PNG 다운로드도 제공하지 않습니다. 결과는 웹 카드에서 확인하고 복사·텍스트 공유할 수 있습니다. `/{locale}/daily/rankings`에서 두 공식 순위를 조회·새로고침합니다.
@@ -341,7 +460,7 @@ node scripts/start-admin-fixture.mjs     # 직접 써 보기: https://localhost:
 curl -k -X POST https://localhost:8444/__fixture/bootstrap   # 최초 owner 초대 코드
 ```
 
-`yarn docs:check`, `yarn lint/typecheck/test/build/test:e2e`는 각 script를 개별 실행합니다. `yarn build`는 공개 WASM도 생성하며 `wasm:generate`/`fixtures:generate`는 Rust 계약 변경 시 생성 선언/재생 fixture를 갱신합니다. CI는 freshness와 실제 Chromium 재생을 검사합니다. GitHub Actions의 docs/contribution-gate/rust/web/database/coverage를 모두 확인한 뒤 develop에 병합합니다. DB 없는 기본 cargo test에서 무시되는 PostgreSQL 테스트를 통과로 계산하지 않습니다.
+`yarn docs:check`, `yarn lint/typecheck/test/build/test:e2e`는 각 script를 개별 실행합니다. `yarn build`는 공개 WASM도 생성하며 `wasm:generate`/`fixtures:generate`는 Rust 계약 변경 시 생성 선언/재생 fixture를 갱신합니다. freshness와 실제 Chromium 재생을 검사합니다. 2026-12-22 사용자 지시로 GitHub Actions를 중지했으므로 현재는 [관련 로컬 검사](docs/workflow/git-workflow.md#github-actions-사용-중지)와 contribution gate 및 코드 리뷰를 완료한 뒤 develop에 병합합니다. DB 없는 기본 cargo test에서 무시되는 PostgreSQL 테스트를 통과로 계산하지 않습니다.
 
 서버 사양·실측 요금·도메인·OAuth 키·광고/CMP 승인·정책 운영자 정보는 [외부 준비 목록](docs/workflow/external-inputs.md)에 기록합니다. 필요한 입력을 만들지 않고 독립적인 개발은 계속합니다.
 

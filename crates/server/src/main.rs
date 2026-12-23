@@ -279,6 +279,7 @@ async fn serve() -> ServerResult {
                 .map_err(|_| "Operator command database configuration is invalid")?;
             commands = Some(Arc::new(
                 CommandService::new(Arc::new(PgCommands::new(command_pool)), service.clone())
+                    .with_rooms(service.clone())
                     .with_access(
                         ops.as_ref()
                             .map_or(CommandAccess::Disabled, |ops| ops.commands),

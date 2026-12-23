@@ -2038,3 +2038,79 @@ async fn switches_close_only_their_own_entries_and_bot_backfill_waits_for_people
         }
     ));
 }
+
+#[tokio::test]
+async fn an_operator_closes_or_renames_a_room_through_the_lobby_and_members_are_told_once() {
+    use liar_ops_protocol::commands::CommandResult;
+    use liar_server::operations::{RoomOperations, RoomsUnavailable};
+    let gate = Gate::new(true, false);
+    let fixture = Fixture::new(&gate, 4, 2, 1);
+    let lobby = &fixture.service;
+    let host = lobby.lease(Uuid::new_v4()).unwrap();
+    let guest = lobby.lease(Uuid::new_v4()).unwrap();
+    let nickname = Nickname::parse("Player").unwrap();
+    let create = || RoomIntent::Create {
+        request_id: Uuid::new_v4().to_string(),
+        options: RoomOptions {
+            title: "Rude race".into(),
+            capacity: 4,
+            visibility: RoomVisibility::Public,
+        },
+    };
+    let room = lobby
+        .inner
+        .room_command(&host, &nickname, create())
+        .unwrap()
+        .unwrap();
+    let id = Uuid::parse_str(&room.room_id).unwrap();
+    lobby
+        .inner
+        .room_command(
+            &guest,
+            &nickname,
+            RoomIntent::Join {
+                request_id: Uuid::new_v4().to_string(),
+                entrance: RoomEntrance::Public {
+                    room_id: room.room_id.clone(),
+                },
+            },
+        )
+        .unwrap();
+    let rooms: &dyn RoomOperations = lobby.inner.as_ref();
+    assert_eq!(rooms.reset_name(id), Ok(CommandResult::Applied));
+    assert_eq!(rooms.reset_name(id), Ok(CommandResult::Unchanged));
+    let renamed = lobby
+        .inner
+        .room_command(&guest, &nickname, RoomIntent::Status)
+        .unwrap()
+        .unwrap();
+    assert_eq!(renamed.options.title, "Player");
+    assert_eq!(rooms.close(id), Ok(CommandResult::Applied));
+    assert_eq!(rooms.close(id), Ok(CommandResult::NotFound));
+    for member in [&host, &guest] {
+        assert_eq!(
+            lobby
+                .inner
+                .room_command(member, &nickname, RoomIntent::Status),
+            Err(RoomWireError::RoomClosedByOperator)
+        );
+        assert_eq!(
+            lobby
+                .inner
+                .room_command(member, &nickname, RoomIntent::Status),
+            Ok(None)
+        );
+    }
+    assert!(lobby.inner.room_list(None).unwrap().rooms.is_empty());
+    // The members are free again, and a lobby shutting down takes no measure.
+    assert!(
+        lobby
+            .inner
+            .room_command(&host, &nickname, create())
+            .unwrap()
+            .is_some()
+    );
+    lobby.inner.begin_drain().unwrap();
+    assert_eq!(rooms.close(id), Err(RoomsUnavailable));
+    assert_eq!(rooms.reset_name(id), Err(RoomsUnavailable));
+}

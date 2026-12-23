@@ -6,7 +6,7 @@ use liar_admin_protocol::{
 };
 use liar_ops_protocol::{
     Permission, Role,
-    commands::CommandFamily,
+    commands::{CommandFamily, ReportResolution},
     service::{NoticeText, ServiceReason},
 };
 use serde::Deserialize;
@@ -232,6 +232,39 @@ impl Audited {
                     ("enabled", enabled.to_string()),
                     ("revision", revision.to_string()),
                 ],
+            ),
+            OpsCommand::ReportResolve {
+                report_id,
+                resolution,
+            } => {
+                let mut facts = Vec::new();
+                match resolution {
+                    ReportResolution::Dismissed { .. } => {
+                        facts.push(("outcome", "dismissed".to_owned()));
+                    }
+                    ReportResolution::Actioned { sanction_id, .. } => {
+                        facts.push(("outcome", "actioned".to_owned()));
+                        facts.extend(sanction_id.map(|id| ("sanction_id", id.to_string())));
+                    }
+                }
+                (
+                    AuditAction::ReportResolved,
+                    AuditTarget::Report(*report_id),
+                    resolution.reason(),
+                    facts,
+                )
+            }
+            OpsCommand::RoomClose { room_id, reason } => (
+                AuditAction::RoomClosed,
+                AuditTarget::Room(*room_id),
+                reason.as_str(),
+                Vec::new(),
+            ),
+            OpsCommand::RoomResetName { room_id, reason } => (
+                AuditAction::RoomNameReset,
+                AuditTarget::Room(*room_id),
+                reason.as_str(),
+                Vec::new(),
             ),
         };
         Self {

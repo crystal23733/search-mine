@@ -83,10 +83,27 @@ impl RoomState {
             self.release_inactive();
         }
         self.replies.retain(|_, reply| now < reply.expires_at);
+        self.forget_gone();
+        Ok(())
+    }
+
+    /// Drops what belonged to rooms and preparations that are gone; a dropped preparation
+    /// job sees its sender go and stops.
+    fn forget_gone(&mut self) {
         self.jobs.retain(|key, _| self.policy.is_preparing(*key));
         self.failures.retain(|room, _| self.policy.has_room(*room));
         self.results.retain(|room, _| self.policy.has_room(*room));
-        Ok(())
+        self.release_inactive();
+    }
+
+    /// An operator's close or name reset; None when there is no such room.
+    pub(super) fn operate(
+        &mut self,
+        measure: impl FnOnce(&mut RoomPolicy) -> Option<bool>,
+    ) -> Option<bool> {
+        let outcome = measure(&mut self.policy);
+        self.forget_gone();
+        outcome
     }
 
     pub(super) fn close_waiting(&mut self) {
@@ -136,7 +153,16 @@ impl RoomState {
     ) -> Response {
         let account = authority.account();
         let request = match &intent {
-            RoomIntent::Status => return Ok(self.current(account)),
+            RoomIntent::Status => {
+                return match self.current(account) {
+                    Some(room) => Ok(Some(room)),
+                    // Told once, then the account simply has no room.
+                    None if self.policy.take_closed_notice(account, now) => {
+                        Err(RoomWireError::RoomClosedByOperator)
+                    }
+                    None => Ok(None),
+                };
+            }
             RoomIntent::List { .. } => return Err(RoomWireError::Malformed),
             RoomIntent::Create { request_id, .. }
             | RoomIntent::Join { request_id, .. }
@@ -415,6 +441,7 @@ fn room_error(error: RoomError) -> RoomWireError {
         RoomError::Conflict => RoomWireError::Conflict,
         RoomError::Stale => RoomWireError::Stale,
         RoomError::NotReady => RoomWireError::NotReady,
+        RoomError::Closing => RoomWireError::RoomClosedByOperator,
     }
 }
 

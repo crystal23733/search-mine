@@ -18,6 +18,8 @@ pub enum AuditTarget {
     Notice(Uuid),
     MaintenanceWindow(Uuid),
     Switch(SwitchKey),
+    Report(Uuid),
+    Room(Uuid),
     Permission(&'static str),
 }
 impl AuditTarget {
@@ -34,6 +36,8 @@ impl AuditTarget {
             Self::Notice(id) => ("notice", id.to_string()),
             Self::MaintenanceWindow(id) => ("maintenance_window", id.to_string()),
             Self::Switch(key) => ("switch", key.as_str().into()),
+            Self::Report(id) => ("report", id.to_string()),
+            Self::Room(id) => ("room", id.to_string()),
             Self::Permission(name) => ("permission", (*name).into()),
         }
     }
@@ -50,6 +54,8 @@ impl AuditTarget {
             "daily_record" => Some(Self::DailyRecord(id)),
             "notice" => Some(Self::Notice(id)),
             "maintenance_window" => Some(Self::MaintenanceWindow(id)),
+            "report" => Some(Self::Report(id)),
+            "room" => Some(Self::Room(id)),
             _ => None,
         }
     }

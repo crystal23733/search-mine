@@ -202,6 +202,9 @@ actions! {
     MaintenanceCancelled = "maintenance.cancel",
     MaintenanceEnded = "maintenance.end_now",
     SwitchChanged = "switch.set",
+    ReportResolved = "report.resolve",
+    RoomClosed = "room.close",
+    RoomNameReset = "room.reset_name",
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

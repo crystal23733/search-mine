@@ -35,5 +35,5 @@ GRANT SELECT ON service_switches TO liar_app;
 GRANT UPDATE(enabled, revision, reason_code, updated_by_operator, updated_at) ON service_switches TO liar_app;
 -- Player reports: written once; only the handling can change.
 GRANT SELECT, INSERT, DELETE ON player_reports TO liar_app;
-GRANT UPDATE(status, resolved_at, resolved_by_operator, sanction_id) ON player_reports TO liar_app;
+GRANT UPDATE(status, resolved_at, resolved_by_operator, sanction_id, resolution_reason) ON player_reports TO liar_app;
 COMMIT;

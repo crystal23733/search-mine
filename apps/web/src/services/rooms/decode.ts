@@ -36,6 +36,7 @@ export const roomError = one(
   "unavailable",
   "maintenance",
   "feature_disabled",
+  "room_closed_by_operator",
 );
 export const seat = int(3);
 export const boundedName = (limit: number) => (value: unknown) =>
@@ -148,7 +149,9 @@ const resultSummary = struct({
   recording: one("pending", "saved", "failed"),
 });
 function currentRoom(value: unknown): RoomView {
-  const { start_error, result_summary, ...attributes } = object(value);
+  const { start_error, result_summary, closing, ...attributes } = object(value);
+  // The server names a closing room and says nothing otherwise.
+  if (closing !== undefined && closing !== true) fail();
   const decoded = room(attributes);
   const seats = new Set(decoded.members.map((entry) => entry.seat));
   const own = decoded.members.find((entry) => entry.seat === decoded.own_seat);
@@ -177,6 +180,7 @@ function currentRoom(value: unknown): RoomView {
       ? {}
       : { start_error: roomError(start_error) }),
     ...(summary ? { result_summary: summary } : {}),
+    ...(closing ? { closing: true } : {}),
   };
 }
 function payload(value: unknown): RoomPayload {

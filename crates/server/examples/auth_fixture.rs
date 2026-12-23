@@ -278,7 +278,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         clock.clone(),
     )
     .await
-    .map_err(|_| "fixture service state")?;
+    .map_err(|_| "fixture service state")?
+    // The browser tests exercise reports, as a server with the policy setting on would.
+    .taking_reports(true);
     let lobby = LobbyService::new_with_round_connections(
         LobbyLimits {
             capacity: 32,
@@ -320,7 +322,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         clock.clone(),
         security.clone(),
     );
+    let reports = liar_server::reports::report_router(
+        Arc::new(liar_server::reports::ReportService::new(
+            Arc::new(liar_server::reports::PgReportStore::new(pool.clone())),
+            lobby.clone(),
+            Arc::new(PgSanctionGate::new(pool.clone())),
+            Arc::new(admission.clone()),
+        )),
+        sessions.clone(),
+        security.clone(),
+        ResultAuthentication {
+            authorities: result_authorities.clone(),
+            clock: clock.clone(),
+        },
+        4,
+    )
+    .map_err(|_| "fixture report HTTP")?;
     let router = account_auth_router(service, Providers, security.clone(), clock.clone())
+        .merge(reports)
         .merge(
             lobby_router(lobby, sessions.clone(), security.clone(), Arc::new(PgSanctionGate::new(pool.clone())), 16)
                 .map_err(|_| "fixture lobby HTTP")?,

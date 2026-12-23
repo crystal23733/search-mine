@@ -234,6 +234,8 @@ impl ServiceSource for Fixed {
 #[derive(Clone)]
 pub struct ServiceControl {
     inner: Arc<Inner>,
+    /// Reports are taken in only where the policy covers them (`LIAR_OPS_COMMANDS=enabled`).
+    reports: bool,
 }
 struct Inner {
     source: Arc<dyn ServiceSource>,
@@ -254,7 +256,19 @@ impl ServiceControl {
                 snapshot: RwLock::new(snapshot),
                 retrying: AtomicBool::new(false),
             }),
+            reports: false,
         }
+    }
+
+    /// Whether this server takes reports in. Players are told the same in service-status.
+    pub fn taking_reports(mut self, taking: bool) -> Self {
+        self.reports = taking;
+        self
+    }
+
+    /// Whether reports are taken in at all; the operators' switch can still close them.
+    pub const fn takes_reports(&self) -> bool {
+        self.reports
     }
 
     /// A state that never changes, for a server without operations.
@@ -288,7 +302,9 @@ impl ServiceControl {
     }
 
     pub fn status(&self, locale: &str) -> ServiceStatusResponse {
-        self.read(|snapshot| snapshot.status(self.inner.clock.now(), locale))
+        let mut status = self.read(|snapshot| snapshot.status(self.inner.clock.now(), locale));
+        status.features.player_reports &= self.reports;
+        status
     }
 
     fn replace(&self, snapshot: ServiceSnapshot) {
@@ -333,6 +349,11 @@ impl AdmissionGate for ServiceControl {
 
     fn enabled(&self, key: SwitchKey) -> bool {
         self.read(|snapshot| snapshot.enabled(key))
+    }
+}
+impl crate::reports::ReportSwitch for ServiceControl {
+    fn accepting(&self) -> bool {
+        self.reports && self.read(|snapshot| snapshot.enabled(SwitchKey::PlayerReports))
     }
 }
 impl ServiceRefresh for ServiceControl {

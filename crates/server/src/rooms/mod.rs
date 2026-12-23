@@ -166,6 +166,16 @@ impl Room {
     }
 }
 
+/// A room member as the other members see them, for a report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoomSubject {
+    pub account: Uuid,
+    pub nickname: String,
+    /// The host chose the room's name.
+    pub host: bool,
+    pub title: String,
+}
+
 pub struct RoomPolicy {
     rooms: BTreeMap<Uuid, Room>,
     membership: HashMap<Uuid, Uuid>,
@@ -311,6 +321,25 @@ impl RoomPolicy {
 
     pub fn live_counts(&self) -> (u32, u32) {
         projection::live_counts(self.rooms.values())
+    }
+
+    /// The member at `seat` of room `id` when `reporter` is a member of it too. Reads only,
+    /// like the operator pages.
+    pub fn report_subject(&self, id: Uuid, reporter: Uuid, seat: u8) -> Option<RoomSubject> {
+        if self.membership.get(&reporter) != Some(&id) {
+            return None;
+        }
+        let room = self.rooms.get(&id)?;
+        let member = room.members.iter().find(|member| member.seat == seat)?;
+        Some(RoomSubject {
+            account: member.account,
+            nickname: member.nickname.as_str().to_owned(),
+            host: room
+                .members
+                .first()
+                .is_some_and(|host| host.account == member.account),
+            title: room.settings.0.title.clone(),
+        })
     }
 
     pub fn create(

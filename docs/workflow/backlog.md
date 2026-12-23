@@ -53,6 +53,15 @@
 | [#300](https://github.com/crystal23733/search-mine/issues/300) | 공지·점검·스위치 명령 API와 콘솔 화면 | [검증](../verification/300-console-service-operations.md) |
 | [#301](https://github.com/crystal23733/search-mine/issues/301) | 공지 배너·점검·기능 꺼짐 안내 8언어 | [검증](../verification/301-service-notices-web.md) |
 
+**P5 진행:** 신고 접수와 저장(#306) 뒤에 게임 서버 명령(#307)을, 그 뒤에 콘솔(#308)과 게임 웹(#309)을 한다. 신고와 P5 명령은 `LIAR_OPS_COMMANDS=enabled`에서만 열린다.
+
+| 이슈 | 내용 | 상태 |
+|---|---|---|
+| [#306](https://github.com/crystal23733/search-mine/issues/306) | 플레이어 신고 접수와 저장 | [검증](../verification/306-player-reports.md) |
+| [#307](https://github.com/crystal23733/search-mine/issues/307) | 신고 처리·방 닫기·이름 초기화·매치 무효 명령 | 예정 |
+| [#308](https://github.com/crystal23733/search-mine/issues/308) | 신고 큐·방/매치 조치 API와 콘솔 화면 | 예정 |
+| [#309](https://github.com/crystal23733/search-mine/issues/309) | 신고 버튼·운영 조치 안내 8언어 | 예정 |
+
 단계 이슈는 설계 기록 병합과 #260 종료 뒤 사용자 구현 지시에 따라 만든다. P3/P5는 8언어 개인정보 처리방침·약관에 제재·신고 처리를 반영하기 전 운영 환경에서 켜지 않는다. 이 기록의 병합은 기능 구현이나 실제 망 분리의 증거가 아니다.
 
 ## 운영자 서비스와 관리망 설계 (2026-12-21)

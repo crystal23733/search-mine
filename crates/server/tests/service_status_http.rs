@@ -48,10 +48,10 @@ fn app() -> Router {
         }],
         ..ServiceSnapshot::open().with_switch(SwitchKey::Ads, false)
     };
-    service_status_router(ServiceControl::fixed(
-        snapshot,
-        Arc::new(Clock(AtomicI64::new(200))),
-    ))
+    // A server that takes reports in, so every switch shows as set.
+    service_status_router(
+        ServiceControl::fixed(snapshot, Arc::new(Clock(AtomicI64::new(200)))).taking_reports(true),
+    )
 }
 
 async fn get(app: Router, uri: &str) -> (StatusCode, Option<String>, Value) {

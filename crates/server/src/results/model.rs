@@ -84,7 +84,7 @@ impl StoredPersonalResult {
         })
     }
 }
-pub(super) fn valid_session(session: &Session, now: i64) -> bool {
+pub(crate) fn valid_session(session: &Session, now: i64) -> bool {
     !session.id.is_nil()
         && !session.account.id.is_nil()
         && session.account.nickname.is_some()

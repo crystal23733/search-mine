@@ -11,6 +11,7 @@ pub mod online;
 pub mod operations;
 mod postgres_deadline;
 pub mod recovery;
+pub mod reports;
 pub mod results;
 pub mod room_code;
 pub mod rooms;

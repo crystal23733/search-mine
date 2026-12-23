@@ -15,13 +15,13 @@ const MODERATOR: Uuid = Uuid::from_u128(0x1111_2222_3333_4444_8555_6666_7777_888
 const OWNER: Uuid = Uuid::from_u128(0x9999_2222_3333_4444_8555_6666_7777_8888);
 
 /// A throwaway database migrated and granted as production is, used through `liar_app`.
-struct Fresh {
+pub(super) struct Fresh {
     name: String,
-    root: PgPool,
-    serving: PgPool,
+    pub(super) root: PgPool,
+    pub(super) serving: PgPool,
 }
 impl Fresh {
-    async fn create() -> Self {
+    pub(super) async fn create() -> Self {
         let server = env::var("DATABASE_URL").expect("DATABASE_URL is required");
         let name = format!("ops285_{}", Uuid::new_v4().simple());
         let mut connection = PgConnection::connect(&server).await.unwrap();
@@ -71,7 +71,7 @@ impl Fresh {
             serving,
         }
     }
-    async fn drop(self) {
+    pub(super) async fn drop(self) {
         self.serving.close().await;
         self.root.close().await;
         let server = env::var("DATABASE_URL").unwrap();
@@ -84,7 +84,7 @@ impl Fresh {
         .await
         .unwrap();
     }
-    async fn account(&self, nickname: Option<&str>) -> Uuid {
+    pub(super) async fn account(&self, nickname: Option<&str>) -> Uuid {
         let id = Uuid::new_v4();
         sqlx::query("INSERT INTO auth_accounts(id,nickname,created_at,last_seen_at) VALUES($1,$2,now(),now())")
             .bind(id)

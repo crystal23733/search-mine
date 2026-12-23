@@ -1,5 +1,6 @@
-//! Removes receipts a week old, and measures, notices and maintenance windows a year after
-//! they stopped applying (a window goes with its notice).
+//! Removes receipts a week old, player reports 90 days after they were made, and measures,
+//! notices and maintenance windows a year after they stopped applying (a window goes with its
+//! notice).
 use crate::events::{EventRetentionStore, EventStoreError, RetentionBatch, RetentionFuture};
 use sqlx::PgPool;
 use std::time::Duration;
@@ -40,15 +41,23 @@ impl EventRetentionStore for PgCommandRetention {
                          SELECT id FROM service_notices
                          WHERE LEAST(withdrawn_at, ends_at) < now() - interval '1 year'
                          ORDER BY LEAST(withdrawn_at, ends_at) LIMIT $1)
+                       RETURNING 1),
+                     reports AS (
+                       DELETE FROM player_reports WHERE id IN (
+                         SELECT id FROM player_reports
+                         WHERE created_at < now() - interval '90 days'
+                         ORDER BY created_at LIMIT $1)
                        RETURNING 1)
                      SELECT (SELECT count(*) FROM receipts) + (SELECT count(*) FROM sanctions)
-                         + (SELECT count(*) FROM notices),
+                         + (SELECT count(*) FROM notices) + (SELECT count(*) FROM reports),
                        (SELECT count(*) FROM ops_command_receipts
                           WHERE accepted_at < now() - interval '7 days') > $1
                        OR (SELECT count(*) FROM account_sanctions
                           WHERE LEAST(lifted_at, ends_at) < now() - interval '1 year') > $1
                        OR (SELECT count(*) FROM service_notices
-                          WHERE LEAST(withdrawn_at, ends_at) < now() - interval '1 year') > $1",
+                          WHERE LEAST(withdrawn_at, ends_at) < now() - interval '1 year') > $1
+                       OR (SELECT count(*) FROM player_reports
+                          WHERE created_at < now() - interval '90 days') > $1",
                 )
                 .bind(BATCH)
                 .fetch_one(&self.pool)

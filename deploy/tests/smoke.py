@@ -290,7 +290,11 @@ class Smoke:
         status, service_headers, body = self.request("/api/v1/service-status?locale=ko")
         service = json.loads(body)
         require(status == 200 and service_headers.get("cache-control") == ["public, max-age=15"], "Service status must be public for fifteen seconds")
-        require(service["notices"] == [] and service["maintenance"] is None and all(service["features"].values()), "A fresh database announces nothing and keeps every feature on")
+        features = dict(service["features"])
+        # Reports stay closed until the policy setting opens them (LIAR_OPS_COMMANDS=enabled, #306).
+        require(service["notices"] == [] and service["maintenance"] is None and features.pop("player_reports") is False and all(features.values()), "A fresh database announces nothing and keeps every other feature on")
+        status, _, _ = self.request("/api/v2/reports", "POST", {"Content-Type": "application/json", "Origin": ORIGIN}, "{}")
+        require(status == 404, "Reports must have no route while the policy setting is off")
         status, service_headers, _ = self.request("/api/v1/service-status?locale=it")
         require(status == 400 and service_headers.get("cache-control") == ["no-store"], "A refused service status must not be cached")
         status, _, _ = self.request("/api/v1/daily/submit", "POST", {"Content-Type": "application/json", "Origin": ORIGIN}, " " * (2 * 1024 * 1024))

@@ -2,7 +2,7 @@
 //! no number of operator requests can take time from a game. Commands are served only when
 //! the deployment turns them on.
 use super::{
-    commands::{CommandRefusal, CommandService},
+    commands::{CommandAccess, CommandRefusal, CommandService},
     live::LiveSource,
 };
 use crate::auth::AuthClock;
@@ -32,6 +32,8 @@ use uuid::Uuid;
 pub const MAX_CONCURRENT: usize = 4;
 pub const REQUEST_LIMIT: Duration = Duration::from_secs(2);
 pub const BODY_LIMIT: usize = 8 * 1024;
+/// Eight languages of a notice fit here; every other request keeps the smaller limit.
+pub const COMMAND_BODY_LIMIT: usize = 16 * 1024;
 const BIND_LIMIT: usize = 255;
 
 #[derive(Clone)]
@@ -100,7 +102,13 @@ async fn guard(State(state): State<Listener>, request: Request, next: Next) -> R
     };
     tokio::time::timeout(REQUEST_LIMIT, async move {
         let (parts, body) = request.into_parts();
-        let Ok(body) = to_bytes(body, BODY_LIMIT).await else {
+        let limit = if parts.method == axum::http::Method::POST && parts.uri.path() == COMMANDS_PATH
+        {
+            COMMAND_BODY_LIMIT
+        } else {
+            BODY_LIMIT
+        };
+        let Ok(body) = to_bytes(body, limit).await else {
             return failure(StatusCode::PAYLOAD_TOO_LARGE, "too_large");
         };
         let target = parts
@@ -211,6 +219,7 @@ async fn receipt(State(commands): State<Arc<CommandService>>, Path(key): Path<St
 
 fn refused(refusal: CommandRefusal) -> Response {
     match refusal {
+        CommandRefusal::Disabled => failure(StatusCode::NOT_FOUND, "not_found"),
         CommandRefusal::Malformed => failure(StatusCode::BAD_REQUEST, "malformed"),
         CommandRefusal::Forbidden => failure(StatusCode::FORBIDDEN, "forbidden"),
         CommandRefusal::KeyReused => failure(StatusCode::CONFLICT, "command_key_reused"),
@@ -248,8 +257,8 @@ pub struct OpsConfig {
     /// `host:port`; in compose a name that only the ops network resolves.
     pub bind: String,
     pub keys: OpsKeys,
-    /// `LIAR_OPS_COMMANDS=enabled`; off until the policy documents describe sanctions.
-    pub commands: bool,
+    /// `LIAR_OPS_COMMANDS`: sanctions stay off until the policy documents describe them.
+    pub commands: CommandAccess,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -260,12 +269,13 @@ pub fn load_ops_config(
     read: impl Fn(&str) -> Option<String>,
 ) -> Result<Option<OpsConfig>, OpsConfigError> {
     let commands = match read("LIAR_OPS_COMMANDS").as_deref() {
-        None | Some("disabled") => false,
-        Some("enabled") => true,
+        None | Some("disabled") => CommandAccess::Disabled,
+        Some("operations") => CommandAccess::Operations,
+        Some("enabled") => CommandAccess::All,
         Some(_) => return Err(OpsConfigError),
     };
     match (read("LIAR_OPS_BIND"), read("LIAR_OPS_KEYS")) {
-        (None, None) if commands => Err(OpsConfigError),
+        (None, None) if commands != CommandAccess::Disabled => Err(OpsConfigError),
         (None, None) => Ok(None),
         (Some(bind), Some(keys)) => {
             let port = bind

@@ -1,4 +1,5 @@
 use super::*;
+use liar_ops_protocol::service::{NoticeKind, NoticeText, ServiceReason, SwitchKey};
 use liar_ops_protocol::{
     Role,
     commands::{
@@ -116,10 +117,8 @@ fn request(key: Uuid, operator: Uuid, role: Role, command: OpsCommand) -> Accept
         },
         command,
     };
-    Accepted {
-        request,
-        digest: command_digest(&request),
-    }
+    let digest = command_digest(&request);
+    Accepted { request, digest }
 }
 
 fn moderator(command: OpsCommand) -> Accepted {
@@ -146,7 +145,7 @@ fn lift(sanction_id: Uuid) -> OpsCommand {
 }
 
 async fn applied(store: &PgCommands, accepted: Accepted) -> (CommandResult, Option<Uuid>) {
-    let stored = store.apply(accepted).await.unwrap();
+    let stored = store.apply(accepted.clone()).await.unwrap();
     assert!(stored.fresh);
     assert_eq!(stored.receipt.command_key, accepted.request.command_key);
     assert_eq!(stored.receipt.kind, accepted.request.command.kind());
@@ -161,7 +160,7 @@ async fn measures_on_accounts_are_kept_lifted_and_answered_once_per_key() {
     let player = db.account(Some("Rude Name")).await;
 
     let first = moderator(suspend(player, SanctionDuration::Days7));
-    let (result, suspension) = applied(&store, first).await;
+    let (result, suspension) = applied(&store, first.clone()).await;
     assert_eq!(result, CommandResult::Applied);
     let suspension = suspension.unwrap();
     let row: (Uuid, String, String, bool, Uuid, Uuid) = sqlx::query_as(
@@ -184,7 +183,7 @@ async fn measures_on_accounts_are_kept_lifted_and_answered_once_per_key() {
     );
 
     // A retry gets the first answer; the same key for something else is refused.
-    let again = store.apply(first).await.unwrap();
+    let again = store.apply(first.clone()).await.unwrap();
     assert!(!again.fresh);
     assert_eq!(again.receipt.result_ref, Some(suspension));
     let mut reused = request(
@@ -248,7 +247,10 @@ async fn measures_on_accounts_are_kept_lifted_and_answered_once_per_key() {
 
     // Only an owner lifts a permanent measure; a refused command leaves no receipt.
     let refused = moderator(lift(exclusion));
-    assert_eq!(store.apply(refused).await, Err(StoreRefusal::Forbidden));
+    assert_eq!(
+        store.apply(refused.clone()).await,
+        Err(StoreRefusal::Forbidden)
+    );
     assert_eq!(
         store.receipt(refused.request.command_key).await.unwrap(),
         None
@@ -308,7 +310,7 @@ async fn measures_on_accounts_are_kept_lifted_and_answered_once_per_key() {
     ] {
         let missing = moderator(command);
         assert_eq!(
-            applied(&store, missing).await,
+            applied(&store, missing.clone()).await,
             (CommandResult::NotFound, None)
         );
         assert_eq!(
@@ -347,15 +349,15 @@ async fn daily_records_are_invalidated_and_restored_in_turn() {
         reason: ReversalReason::IssuedInError,
     };
     for (command, expected) in [
-        (restore, CommandResult::Unchanged),
-        (invalidate, CommandResult::Applied),
-        (invalidate, CommandResult::Unchanged),
-        (restore, CommandResult::Applied),
+        (restore.clone(), CommandResult::Unchanged),
+        (invalidate.clone(), CommandResult::Applied),
+        (invalidate.clone(), CommandResult::Unchanged),
+        (restore.clone(), CommandResult::Applied),
         (restore, CommandResult::Unchanged),
         (invalidate, CommandResult::Applied),
     ] {
         assert_eq!(
-            applied(&store, moderator(command)).await,
+            applied(&store, moderator(command.clone())).await,
             (expected, Some(completion)),
             "{}",
             command.kind()
@@ -409,6 +411,7 @@ async fn the_same_key_sent_twice_at_once_acts_once() {
         let runs: Vec<_> = (0..3)
             .map(|_| {
                 let store = store.clone();
+                let accepted = accepted.clone();
                 tokio::spawn(async move { store.apply(accepted).await })
             })
             .collect();
@@ -523,5 +526,364 @@ async fn receipts_go_after_a_week_and_measures_a_year_after_they_end() {
     assert_eq!(old_receipts, 0);
     let idle = retention.reap(Duration::from_secs(2)).await.unwrap();
     assert_eq!((idle.deleted, idle.has_more), (0, false));
+    db.drop().await;
+}
+
+fn texts(title: &str) -> Vec<NoticeText> {
+    vec![
+        NoticeText {
+            locale: "en".into(),
+            title: title.into(),
+            body: "Body".into(),
+        },
+        NoticeText {
+            locale: "ko".into(),
+            // Decomposed Hangul, composed by the check before the store.
+            title: "\u{1100}\u{1169}\u{11bc}\u{110c}\u{1175}".into(),
+            body: "본문".into(),
+        },
+    ]
+}
+
+fn publish(notice_id: Uuid, starts_at: Option<i64>, ends_at: i64) -> OpsCommand {
+    OpsCommand::NoticePublish {
+        notice_id,
+        notice_kind: NoticeKind::Info,
+        starts_at,
+        ends_at,
+        texts: texts("Notice"),
+        reason: ServiceReason::ServiceAnnouncement,
+    }
+    // As the command service hands it on.
+    .checked()
+    .unwrap()
+}
+
+fn schedule(window_id: Uuid, starts_at: i64, ends_at: i64) -> OpsCommand {
+    OpsCommand::MaintenanceSchedule {
+        window_id,
+        starts_at,
+        ends_at,
+        texts: texts("Maintenance"),
+        reason: ServiceReason::PlannedMaintenance,
+    }
+    .checked()
+    .unwrap()
+}
+
+fn close(window_id: Uuid, end_now: bool) -> OpsCommand {
+    let reason = ServiceReason::PlannedMaintenance;
+    if end_now {
+        OpsCommand::MaintenanceEndNow { window_id, reason }
+    } else {
+        OpsCommand::MaintenanceCancel { window_id, reason }
+    }
+}
+
+async fn clock(db: &Fresh) -> i64 {
+    sqlx::query_scalar("SELECT floor(EXTRACT(EPOCH FROM now()))::bigint")
+        .fetch_one(&db.root)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL; executed in database CI"]
+async fn notices_are_published_withdrawn_and_at_most_three_at_a_time() {
+    let db = Fresh::create().await;
+    let store = PgCommands::new(db.serving.clone());
+    let now = clock(&db).await;
+    let [a, b, c, d] = [1, 2, 3, 4].map(|_| Uuid::new_v4());
+    let first = moderator(publish(a, None, now + 3600));
+    assert_eq!(
+        applied(&store, first.clone()).await,
+        (CommandResult::Applied, Some(a))
+    );
+    let again = store.apply(first).await.unwrap();
+    assert!(!again.fresh);
+    let stored: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT locale, title, body FROM service_notice_texts WHERE notice_id=$1 ORDER BY locale",
+    )
+    .bind(a)
+    .fetch_all(&db.root)
+    .await
+    .unwrap();
+    assert_eq!(
+        stored,
+        [
+            ("en".into(), "Notice".into(), "Body".into()),
+            ("ko".into(), "공지".into(), "본문".into())
+        ]
+    );
+    let (kind, shown): (String, bool) = sqlx::query_as(
+        "SELECT kind, starts_at <= now() AND now() < ends_at FROM service_notices WHERE id=$1",
+    )
+    .bind(a)
+    .fetch_one(&db.root)
+    .await
+    .unwrap();
+    assert_eq!((kind.as_str(), shown), ("info", true));
+    // A scheduled notice counts until it ends.
+    applied(&store, moderator(publish(b, Some(now + 600), now + 7200))).await;
+    applied(&store, moderator(publish(c, None, now + 60))).await;
+    assert_eq!(
+        applied(&store, moderator(publish(d, None, now + 60))).await,
+        (CommandResult::Conflict, None)
+    );
+    // The id was not taken by the conflict, and a taken id is a conflict too.
+    assert_eq!(
+        applied(&store, moderator(publish(a, None, now + 60)))
+            .await
+            .0,
+        CommandResult::Conflict
+    );
+    let withdraw = |notice_id| OpsCommand::NoticeWithdraw {
+        notice_id,
+        reason: ServiceReason::IssuedInError,
+    };
+    assert_eq!(
+        applied(&store, moderator(withdraw(a))).await,
+        (CommandResult::Applied, Some(a))
+    );
+    assert_eq!(
+        applied(&store, moderator(withdraw(a))).await,
+        (CommandResult::Unchanged, Some(a))
+    );
+    assert_eq!(
+        applied(&store, moderator(withdraw(Uuid::new_v4()))).await,
+        (CommandResult::NotFound, None)
+    );
+    assert_eq!(
+        applied(&store, moderator(publish(d, None, now + 60))).await,
+        (CommandResult::Applied, Some(d))
+    );
+    // Times are compared with the database clock.
+    for command in [
+        publish(Uuid::new_v4(), Some(now - 120), now + 60),
+        publish(Uuid::new_v4(), Some(now + 31 * 86400), now + 32 * 86400),
+        publish(Uuid::new_v4(), None, now - 10),
+    ] {
+        assert_eq!(
+            applied(&store, moderator(command)).await.0,
+            CommandResult::Conflict
+        );
+    }
+    db.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL; executed in database CI"]
+async fn maintenance_windows_do_not_overlap_and_close_by_cancel_or_end_now() {
+    let db = Fresh::create().await;
+    let store = PgCommands::new(db.serving.clone());
+    let now = clock(&db).await;
+    let [later, overlapping, current] = [1, 2, 3].map(|_| Uuid::new_v4());
+    assert_eq!(
+        applied(&store, owner(schedule(later, now + 600, now + 4200))).await,
+        (CommandResult::Applied, Some(later))
+    );
+    // The maintenance notice shows from now on, under the window's id.
+    let (kind, shown): (String, bool) = sqlx::query_as(
+        "SELECT kind, starts_at <= now() AND now() < ends_at FROM service_notices WHERE id=$1",
+    )
+    .bind(later)
+    .fetch_one(&db.root)
+    .await
+    .unwrap();
+    assert_eq!((kind.as_str(), shown), ("maintenance", true));
+    assert_eq!(
+        applied(&store, owner(schedule(overlapping, now + 3000, now + 6000))).await,
+        (CommandResult::Conflict, None)
+    );
+    assert_eq!(
+        applied(&store, owner(close(later, true))).await,
+        (CommandResult::Conflict, Some(later))
+    );
+    assert_eq!(
+        applied(&store, owner(close(later, false))).await,
+        (CommandResult::Applied, Some(later))
+    );
+    assert_eq!(
+        applied(&store, owner(close(later, false))).await.0,
+        CommandResult::Unchanged
+    );
+    let withdrawn: bool =
+        sqlx::query_scalar("SELECT withdrawn_at IS NOT NULL FROM service_notices WHERE id=$1")
+            .bind(later)
+            .fetch_one(&db.root)
+            .await
+            .unwrap();
+    assert!(withdrawn);
+    // A cancelled window no longer blocks its hours.
+    assert_eq!(
+        applied(&store, owner(schedule(overlapping, now + 3000, now + 6000)))
+            .await
+            .0,
+        CommandResult::Applied
+    );
+    assert_eq!(
+        applied(&store, owner(schedule(current, now, now + 600)))
+            .await
+            .0,
+        CommandResult::Applied
+    );
+    assert_eq!(
+        applied(&store, owner(close(current, false))).await.0,
+        CommandResult::Conflict
+    );
+    assert_eq!(
+        applied(&store, owner(close(current, true))).await,
+        (CommandResult::Applied, Some(current))
+    );
+    let (ended_now, early, notice_over): (bool, bool, bool) = sqlx::query_as(
+        "SELECT w.ends_at <= now(), w.ended_early_at IS NOT NULL, n.ends_at <= now()
+         FROM maintenance_windows w JOIN service_notices n ON n.id=w.notice_id WHERE w.id=$1",
+    )
+    .bind(current)
+    .fetch_one(&db.root)
+    .await
+    .unwrap();
+    assert!(ended_now && early && notice_over);
+    assert_eq!(
+        applied(&store, owner(close(current, true))).await.0,
+        CommandResult::Unchanged
+    );
+    for end_now in [false, true] {
+        assert_eq!(
+            applied(&store, owner(close(Uuid::new_v4(), end_now))).await,
+            (CommandResult::NotFound, None)
+        );
+    }
+    assert_eq!(
+        applied(
+            &store,
+            owner(schedule(Uuid::new_v4(), now - 120, now + 600))
+        )
+        .await
+        .0,
+        CommandResult::Conflict
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL; executed in database CI"]
+async fn switches_start_on_and_change_only_from_the_revision_read() {
+    let db = Fresh::create().await;
+    let store = PgCommands::new(db.serving.clone());
+    let switches: Vec<(String, bool, i64)> =
+        sqlx::query_as("SELECT key, enabled, revision FROM service_switches ORDER BY key")
+            .fetch_all(&db.serving)
+            .await
+            .unwrap();
+    let mut keys: Vec<_> = SwitchKey::ALL.map(|key| key.as_str().to_owned()).to_vec();
+    keys.sort();
+    assert_eq!(
+        switches,
+        keys.into_iter()
+            .map(|key| (key, true, 0))
+            .collect::<Vec<_>>()
+    );
+    let set = |enabled, revision| OpsCommand::SwitchSet {
+        key: SwitchKey::Ads,
+        enabled,
+        revision,
+        reason: ServiceReason::AbuseMitigation,
+    };
+    assert_eq!(
+        applied(&store, owner(set(false, 0))).await,
+        (CommandResult::Applied, None)
+    );
+    let row: (bool, i64, Option<String>, Option<Uuid>, bool) = sqlx::query_as(
+        "SELECT enabled, revision, reason_code, updated_by_operator, updated_at IS NOT NULL
+         FROM service_switches WHERE key='ads'",
+    )
+    .fetch_one(&db.serving)
+    .await
+    .unwrap();
+    assert_eq!(
+        row,
+        (false, 1, Some("abuse_mitigation".into()), Some(OWNER), true)
+    );
+    assert_eq!(
+        applied(&store, owner(set(false, 1))).await.0,
+        CommandResult::Unchanged
+    );
+    assert_eq!(
+        applied(&store, owner(set(true, 0))).await.0,
+        CommandResult::Conflict
+    );
+    assert_eq!(
+        applied(&store, owner(set(true, 1))).await.0,
+        CommandResult::Applied
+    );
+    let revision: i64 = sqlx::query_scalar("SELECT revision FROM service_switches WHERE key='ads'")
+        .fetch_one(&db.serving)
+        .await
+        .unwrap();
+    assert_eq!(revision, 2);
+    db.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL; executed in database CI"]
+async fn notices_and_windows_go_a_year_after_they_end_and_the_serving_role_cannot_rewrite_them() {
+    let db = Fresh::create().await;
+    let store = PgCommands::new(db.serving.clone());
+    let now = clock(&db).await;
+    let [old, recent, window] = [1, 2, 3].map(|_| Uuid::new_v4());
+    applied(&store, moderator(publish(old, None, now + 60))).await;
+    applied(&store, moderator(publish(recent, None, now + 60))).await;
+    applied(&store, owner(schedule(window, now + 600, now + 1200))).await;
+    for (id, days) in [(old, 400), (recent, 300), (window, 400)] {
+        sqlx::query("UPDATE service_notices SET starts_at=starts_at-$2*interval '1 day',ends_at=ends_at-$2*interval '1 day',created_at=created_at-$2*interval '1 day' WHERE id=$1")
+            .bind(id)
+            .bind(days)
+            .execute(&db.root)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE maintenance_windows SET starts_at=starts_at-$2*interval '1 day',ends_at=ends_at-$2*interval '1 day' WHERE id=$1")
+            .bind(id)
+            .bind(days)
+            .execute(&db.root)
+            .await
+            .unwrap();
+    }
+    let retention = PgCommandRetention::new(db.serving.clone());
+    while retention
+        .reap(std::time::Duration::from_secs(2))
+        .await
+        .unwrap()
+        .has_more
+    {}
+    let left: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM service_notices ORDER BY id")
+        .fetch_all(&db.root)
+        .await
+        .unwrap();
+    assert_eq!(left, [recent]);
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM maintenance_windows) + (SELECT count(*) FROM service_notice_texts WHERE notice_id<>$1)",
+    )
+    .bind(recent)
+    .fetch_one(&db.root)
+    .await
+    .unwrap();
+    assert_eq!(rows, 0);
+    for statement in [
+        "UPDATE service_notices SET kind='incident'",
+        "UPDATE service_notices SET created_by_operator=gen_random_uuid()",
+        "UPDATE service_notice_texts SET title='Changed'",
+        "UPDATE service_switches SET key='payments'",
+        "INSERT INTO service_switches(key,enabled,revision) VALUES('payments',true,0)",
+        "DELETE FROM service_switches",
+        "TRUNCATE service_notices CASCADE",
+        "INSERT INTO service_notice_texts(notice_id,locale,title,body) SELECT id,'it','t','b' FROM service_notices",
+        "UPDATE service_switches SET enabled=false, revision=revision+1, reason_code='said so'",
+    ] {
+        assert!(
+            sqlx::query(statement).execute(&db.serving).await.is_err(),
+            "{statement}"
+        );
+    }
     db.drop().await;
 }

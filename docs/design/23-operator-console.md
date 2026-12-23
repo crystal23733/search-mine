@@ -350,7 +350,7 @@ Google callback origin(운영 ts.net 도메인)이 Google에 등록되지 않는
 | `POST /ops/v1/commands` | `OpsCommand` 1건 실행 | 명령별 `required_role` |
 | `GET /ops/v1/commands/{command_key}` | 명령 receipt 재조회(감사 보정용) | viewer |
 
-**요청 envelope**: `{command_key, request_id, actor: {operator_id, role}, issued_at, command}`. admin-server가 파일 secret 키로 HMAC-SHA256 서명해 `X-Ops-Signature`에 싣는다. 게임 서버는 서명, `issued_at` ±30초, `required_role(command) ≤ actor.role`, 크기 상한 8KiB, 동시 처리 상한을 확인한다. 망 격리와 서명을 둘 다 통과해야 한다. 키는 회전 기간 동안 두 버전을 허용한다.
+**요청 envelope**: `{command_key, request_id, actor: {operator_id, role}, issued_at, command}`. admin-server가 파일 secret 키로 HMAC-SHA256 서명해 `X-Ops-Signature`에 싣는다. 게임 서버는 서명, `issued_at` ±30초, `required_role(command) ≤ actor.role`, 크기 상한 8KiB(명령은 16KiB), 동시 처리 상한을 확인한다. 망 격리와 서명을 둘 다 통과해야 한다. 키는 회전 기간 동안 두 버전을 허용한다.
 
 **멱등성**: `command_key`(UUID)를 `ops_command_receipts`에 명령 효과와 같은 transaction으로 기록한다. 같은 키의 재시도는 원래 결과를 반환하고, 같은 키에 다른 내용이 오면 거절한다. receipt는 7일 보관한다.
 
@@ -373,7 +373,7 @@ Google callback origin(운영 ts.net 도메인)이 Google에 등록되지 않는
 **명령 경로 계약 ([#285](https://github.com/crystal23733/search-mine/issues/285), P3-1).** 제재·기록 관리 명령 여섯 개를 먼저 연다. 신고·방·매치·공지·점검·스위치 명령은 P4·P5에서 같은 경로에 더한다.
 
 - **켜기**: `LIAR_OPS_COMMANDS=enabled`일 때만 `POST /ops/v1/commands`와 `GET /ops/v1/commands/{command_key}`가 있다. 그 밖에는 두 경로 모두 404다. 운영 compose 기본값은 꺼짐이고, 8언어 정책 문서에 제재 처리를 반영한 뒤 운영자가 환경파일에서 켠다(#288).
-- **본문**: `{command_key, actor: {operator_id, role}, command}`. 서명·시각·크기·동시 처리 상한은 조회와 같다. `command`는 `kind`로 구분한다.
+- **본문**: `{command_key, actor: {operator_id, role}, command}`. 서명·시각·동시 처리 상한은 조회와 같다. 본문 상한은 16KiB다(#298). `command`는 `kind`로 구분한다.
 
 | `kind` | 필드 | 최소 역할 |
 |---|---|---|
@@ -697,6 +697,26 @@ stateDiagram-v2
 
 게임 데이터 변경은 모두 게임 서버를 거치므로 게임 서버는 명령 커밋 직후 메모리 상태를 바로 바꾼다. 폴링이 없고 재시작 때 DB에서 읽는다. 변경은 `revision` CAS로 동시 수정을 막는다.
 
+**명령과 저장 계약 ([#298](https://github.com/crystal23733/search-mine/issues/298), P4-1).** 명령 여섯 개를 제재와 같은 경로·서명·receipt·멱등 규칙으로 처리한다. 메모리 반영과 진입 집행은 #299다.
+
+| `kind` | 필드 | 최소 역할 |
+|---|---|---|
+| `notice_publish` | `notice_id`, `notice_kind`(`info`·`incident`), `starts_at`(초, null이면 지금), `ends_at`(초), `texts`, `reason` | moderator |
+| `notice_withdraw` | `notice_id`, `reason` | moderator |
+| `maintenance_schedule` | `window_id`, `starts_at`, `ends_at`, `texts`, `reason` | owner |
+| `maintenance_cancel` / `maintenance_end_now` | `window_id`, `reason` | owner |
+| `switch_set` | `key`(7개), `enabled`, `revision`(읽은 값), `reason` | owner |
+
+- **ID**: `notice_id`·`window_id`는 admin-server가 만든다. 점검 예약은 같은 ID로 `maintenance` 종류 공지를 함께 만든다. 그 공지는 예약 순간부터 점검이 끝날 때까지 보인다.
+- **사유 코드**: `planned_maintenance`·`incident_response`·`service_announcement`·`abuse_mitigation`·`issued_in_error` 하나를 모든 P4 명령에 쓴다. 메모는 게임 서버로 보내지 않는다.
+- **문구 검사**(ops-protocol 한 함수를 두 서버가 쓴다): 언어는 8언어 allowlist 안에서 겹치지 않고 en이 있어야 한다. 앞뒤 공백을 지우고 NFC로 맞춘다. 제목은 1~40 grapheme·160바이트, 본문은 1~280 grapheme·1120바이트이고 본문만 줄바꿈(`\n`)을 4개까지 쓴다. 제어·zero-width·방향 제어 문자는 거절한다. 화면은 문구를 텍스트로만 그리고 링크를 만들지 않는다.
+- **시간 검사**: 형식이 틀리면(`ends_at ≤ starts_at`, 공지 30일 초과, 점검 5분 미만·24시간 초과) 400이다. 지금 시각과 비교하는 검사는 DB 시각으로 하고 결과 `conflict`로 남긴다. 시작이 60초보다 과거이거나 30일보다 뒤, 끝이 이미 지난 경우다.
+- **결과**: 기존 `applied`·`unchanged`·`not_found`에 `conflict`를 더한다. `conflict`는 끝나지 않은 공지가 이미 3개(점검 공지 포함), 이미 쓰인 공지·창 ID, 취소·종료되지 않은 점검 창과 겹침, 점검 공지의 직접 철회(점검 취소·종료로 닫는다), 시작한 점검의 취소, 시작 전 점검의 즉시 종료, 스위치 `revision` 불일치다. 공지·점검 변경은 한 transaction 잠금으로 줄을 세워 동시에 와도 한도와 겹침 검사가 맞다. receipt에 남으므로 같은 키는 같은 답을 받는다. 이미 철회·종료된 공지 철회, 끝난 점검의 취소·종료, 같은 값의 스위치는 `unchanged`다. `result_ref`는 공지·점검 창 ID다. 게시·예약은 만들었을 때만, 철회·취소·종료는 대상이 있으면(`conflict` 포함) 두고, 스위치는 두지 않는다.
+- **상태는 시각에서 읽는다**: 공지는 `withdrawn_at`이 없고 `starts_at ≤ now < ends_at`이면 보인다. 점검 창은 `cancelled_at`이 있으면 취소, `now < starts_at`이면 예약, `starts_at ≤ now < ends_at`이면 Paused, 그 뒤는 종료다. 즉시 종료는 `ends_at`을 지금으로 당기고 `ended_early_at`을 남긴다. 연결된 공지도 함께 철회(취소)되거나 같은 시각에 끝난다. 시각에서 읽으니 상태를 바꾸는 예약 작업이 없다.
+- **켜기**: `LIAR_OPS_COMMANDS`는 `disabled`(기본)·`operations`(P4 명령만)·`enabled`(모두)다. 켜지지 않은 명령은 경로가 꺼진 것과 같은 404다. 공지·점검·스위치는 개인정보를 다루지 않아 정책 반영 전에도 `operations`로 켤 수 있다. 제재·신고는 `enabled`만 받는다.
+- **크기**: 8언어 공지가 8KiB를 넘을 수 있어 명령 본문 상한을 16KiB로 올린다. 다른 경로는 그대로다.
+- **보존과 권한**: 공지와 점검 창은 끝나거나 철회·취소된 지 1년 뒤 receipt 정리 작업이 지운다(문구·창은 cascade). `liar_app`은 공지·창에 SELECT·INSERT·DELETE와 철회·종료 열 UPDATE, 문구에 SELECT·INSERT·DELETE, 스위치에 SELECT와 값 열 UPDATE만 가진다. 스위치 7행은 migration이 켜짐·revision 0으로 만든다.
+
 ### 방·매치 운영 (FR24)
 
 - `RoomClose`: 대기 방은 즉시 닫고 참가자에게 `room_closed_by_operator`를 보낸다. 진행 중인 방은 현재 라운드를 끝낸 뒤 닫는다(새 라운드 시작 금지).
@@ -871,11 +891,14 @@ erDiagram
     service_notices {
         uuid id PK
         text kind "info maintenance incident"
-        text status "scheduled published withdrawn"
         timestamptz starts_at
         timestamptz ends_at
-        bigint revision
+        text reason_code
         uuid created_by_operator
+        timestamptz created_at
+        timestamptz withdrawn_at
+        uuid withdrawn_by_operator
+        text withdraw_reason_code
         uuid command_key UK
     }
     service_notice_texts {
@@ -889,9 +912,13 @@ erDiagram
         uuid notice_id FK
         timestamptz starts_at
         timestamptz ends_at
-        text status "scheduled paused ended cancelled"
-        bigint revision
+        text reason_code
         uuid created_by_operator
+        timestamptz cancelled_at
+        timestamptz ended_early_at
+        uuid closed_by_operator
+        text close_reason_code
+        uuid command_key UK
     }
     service_switches {
         text key PK

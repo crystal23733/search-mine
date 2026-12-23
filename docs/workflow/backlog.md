@@ -44,6 +44,15 @@
 | [#287](https://github.com/crystal23733/search-mine/issues/287) | 제재·무효화 명령 API와 콘솔 화면 | [검증](../verification/287-admin-commands.md) |
 | [#288](https://github.com/crystal23733/search-mine/issues/288) | 제한 안내 8언어와 정책 반영 전 비활성 | [검증](../verification/288-restriction-notice.md) |
 
+**P4 진행:** 명령과 저장(#298) 뒤에 진입 집행·service-status(#299)와 콘솔 화면(#300)을, 진입 집행 뒤에 게임 웹 안내(#301)를 한다. P4 명령은 개인정보를 다루지 않아 `LIAR_OPS_COMMANDS=operations`로 따로 켤 수 있다.
+
+| 이슈 | 내용 | 상태 |
+|---|---|---|
+| [#298](https://github.com/crystal23733/search-mine/issues/298) | 공지·점검·스위치 명령과 저장 | [검증](../verification/298-service-commands.md) |
+| [#299](https://github.com/crystal23733/search-mine/issues/299) | AdmissionGate·기능 스위치 집행과 service-status | 대기 |
+| [#300](https://github.com/crystal23733/search-mine/issues/300) | 공지·점검·스위치 명령 API와 콘솔 화면 | 대기 |
+| [#301](https://github.com/crystal23733/search-mine/issues/301) | 공지 배너·점검·기능 꺼짐 안내 8언어 | 대기 |
+
 단계 이슈는 설계 기록 병합과 #260 종료 뒤 사용자 구현 지시에 따라 만든다. P3/P5는 8언어 개인정보 처리방침·약관에 제재·신고 처리를 반영하기 전 운영 환경에서 켜지 않는다. 이 기록의 병합은 기능 구현이나 실제 망 분리의 증거가 아니다.
 
 ## 운영자 서비스와 관리망 설계 (2026-12-21)

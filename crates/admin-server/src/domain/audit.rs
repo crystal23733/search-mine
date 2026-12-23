@@ -1,7 +1,7 @@
 pub use liar_admin_protocol::AuditAction;
 use liar_admin_protocol::{
     AuditOutcome,
-    commands::{CommandResult, OpsCommand, SanctionDuration},
+    commands::{CommandResult, SanctionDuration},
 };
 use liar_ops_protocol::Role;
 use serde_json::{Map, Value, json};
@@ -154,15 +154,14 @@ impl AuditRecord {
         request_id: Uuid,
         operator_id: Uuid,
         command_key: Uuid,
-        command: &OpsCommand,
+        audited: &super::Audited,
         memo: Option<String>,
     ) -> Self {
-        let audited = super::Audited::of(command);
         Self {
             request_id,
             operator_id: Some(operator_id),
             action: audited.action,
-            target: Some(audited.target),
+            target: Some(audited.target.clone()),
             outcome: AuditOutcome::Requested,
             reason: Some(audited.reason),
             detail: AuditDetail::Command {

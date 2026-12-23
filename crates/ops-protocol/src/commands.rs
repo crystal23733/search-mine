@@ -1,6 +1,12 @@
 //! Commands operators send to the game server. Only codes travel: no free text, no memo.
 //! The role each command needs is decided here, so both processes check the same rule.
-use crate::Role;
+use crate::{
+    Role,
+    service::{
+        NoticeKind, NoticeText, ServiceReason, SwitchKey, maintenance_span, notice_span,
+        notice_texts,
+    },
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -104,9 +110,16 @@ impl ReversalReason {
     }
 }
 
+/// Which switch turns a command on: sanctions wait for the published policy, operations do not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandFamily {
+    Sanctions,
+    Operations,
+}
+
 /// Travels between the two servers only; the console sends its own request to the operator
 /// service.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OpsCommand {
     AccountResetNickname {
@@ -136,6 +149,42 @@ pub enum OpsCommand {
         completion_id: Uuid,
         reason: ReversalReason,
     },
+    /// `starts_at` None starts the notice when the server accepts it.
+    NoticePublish {
+        notice_id: Uuid,
+        notice_kind: NoticeKind,
+        starts_at: Option<i64>,
+        ends_at: i64,
+        texts: Vec<NoticeText>,
+        reason: ServiceReason,
+    },
+    NoticeWithdraw {
+        notice_id: Uuid,
+        reason: ServiceReason,
+    },
+    /// Also makes a maintenance notice with the same id, shown until the window ends.
+    MaintenanceSchedule {
+        window_id: Uuid,
+        starts_at: i64,
+        ends_at: i64,
+        texts: Vec<NoticeText>,
+        reason: ServiceReason,
+    },
+    MaintenanceCancel {
+        window_id: Uuid,
+        reason: ServiceReason,
+    },
+    MaintenanceEndNow {
+        window_id: Uuid,
+        reason: ServiceReason,
+    },
+    /// `revision` is the one the operator read; another change in between is a conflict.
+    SwitchSet {
+        key: SwitchKey,
+        enabled: bool,
+        revision: i64,
+        reason: ServiceReason,
+    },
 }
 impl OpsCommand {
     pub const fn kind(&self) -> &'static str {
@@ -146,7 +195,91 @@ impl OpsCommand {
             Self::SanctionLift { .. } => "sanction_lift",
             Self::DailyInvalidate { .. } => "daily_invalidate",
             Self::DailyRestore { .. } => "daily_restore",
+            Self::NoticePublish { .. } => "notice_publish",
+            Self::NoticeWithdraw { .. } => "notice_withdraw",
+            Self::MaintenanceSchedule { .. } => "maintenance_schedule",
+            Self::MaintenanceCancel { .. } => "maintenance_cancel",
+            Self::MaintenanceEndNow { .. } => "maintenance_end_now",
+            Self::SwitchSet { .. } => "switch_set",
         }
+    }
+    pub const fn family(&self) -> CommandFamily {
+        match self {
+            Self::NoticePublish { .. }
+            | Self::NoticeWithdraw { .. }
+            | Self::MaintenanceSchedule { .. }
+            | Self::MaintenanceCancel { .. }
+            | Self::MaintenanceEndNow { .. }
+            | Self::SwitchSet { .. } => CommandFamily::Operations,
+            _ => CommandFamily::Sanctions,
+        }
+    }
+    /// The id the command acts on; a switch is named by its key instead.
+    pub const fn target(&self) -> Option<Uuid> {
+        match *self {
+            Self::AccountResetNickname { account_id, .. }
+            | Self::AccountSuspend { account_id, .. }
+            | Self::AccountExcludeRanking { account_id, .. } => Some(account_id),
+            Self::SanctionLift { sanction_id, .. } => Some(sanction_id),
+            Self::DailyInvalidate { completion_id, .. }
+            | Self::DailyRestore { completion_id, .. } => Some(completion_id),
+            Self::NoticePublish { notice_id, .. } | Self::NoticeWithdraw { notice_id, .. } => {
+                Some(notice_id)
+            }
+            Self::MaintenanceSchedule { window_id, .. }
+            | Self::MaintenanceCancel { window_id, .. }
+            | Self::MaintenanceEndNow { window_id, .. } => Some(window_id),
+            Self::SwitchSet { .. } => None,
+        }
+    }
+    /// The command as it may be applied: ids present, texts normalized, times of the allowed
+    /// shape. Comparing times with the clock is left to the server that applies it.
+    pub fn checked(self) -> Option<Self> {
+        if self.target().is_some_and(|target| target.is_nil()) {
+            return None;
+        }
+        Some(match self {
+            Self::NoticePublish {
+                notice_id,
+                notice_kind,
+                starts_at,
+                ends_at,
+                texts,
+                reason,
+            } => {
+                if !notice_span(starts_at, ends_at) {
+                    return None;
+                }
+                Self::NoticePublish {
+                    notice_id,
+                    notice_kind,
+                    starts_at,
+                    ends_at,
+                    texts: notice_texts(&texts).ok()?,
+                    reason,
+                }
+            }
+            Self::MaintenanceSchedule {
+                window_id,
+                starts_at,
+                ends_at,
+                texts,
+                reason,
+            } => {
+                if !maintenance_span(starts_at, ends_at) {
+                    return None;
+                }
+                Self::MaintenanceSchedule {
+                    window_id,
+                    starts_at,
+                    ends_at,
+                    texts: notice_texts(&texts).ok()?,
+                    reason,
+                }
+            }
+            Self::SwitchSet { revision, .. } if revision < 0 => return None,
+            other => other,
+        })
     }
     pub const fn required_role(&self) -> Role {
         match self {
@@ -157,7 +290,11 @@ impl OpsCommand {
             | Self::AccountExcludeRanking {
                 duration: SanctionDuration::Permanent,
                 ..
-            } => Role::Owner,
+            }
+            | Self::MaintenanceSchedule { .. }
+            | Self::MaintenanceCancel { .. }
+            | Self::MaintenanceEndNow { .. }
+            | Self::SwitchSet { .. } => Role::Owner,
             _ => Role::Moderator,
         }
     }
@@ -171,7 +308,7 @@ pub struct OpsActor {
 }
 
 /// The signed body. Retrying the same `command_key` returns the first result.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommandRequest {
     pub command_key: Uuid,
@@ -186,14 +323,22 @@ pub enum CommandResult {
     /// The target was already in the state asked for.
     Unchanged,
     NotFound,
+    /// Another notice, window or switch change came first; nothing was applied.
+    Conflict,
 }
 impl CommandResult {
-    pub const ALL: [Self; 3] = [Self::Applied, Self::Unchanged, Self::NotFound];
+    pub const ALL: [Self; 4] = [
+        Self::Applied,
+        Self::Unchanged,
+        Self::NotFound,
+        Self::Conflict,
+    ];
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Applied => "applied",
             Self::Unchanged => "unchanged",
             Self::NotFound => "not_found",
+            Self::Conflict => "conflict",
         }
     }
     pub fn parse(value: &str) -> Option<Self> {

@@ -24,7 +24,7 @@ fn commands_travel_as_tagged_objects_with_codes_only() {
             reason: ActionReason::AbusivePlay,
         },
     };
-    let wire = serde_json::to_value(request).unwrap();
+    let wire = serde_json::to_value(&request).unwrap();
     assert_eq!(
         wire,
         json!({"command_key": A, "actor": {"operator_id": A, "role": "moderator"},
@@ -74,7 +74,7 @@ fn commands_travel_as_tagged_objects_with_codes_only() {
             json!({"kind": "daily_restore", "completion_id": A, "reason": "issued_in_error"}),
         ),
     ] {
-        assert_eq!(serde_json::to_value(command).unwrap(), wire);
+        assert_eq!(serde_json::to_value(&command).unwrap(), wire);
         assert_eq!(serde_json::from_value::<OpsCommand>(wire).unwrap(), command);
     }
 }
@@ -197,7 +197,7 @@ fn a_receipt_names_the_result_and_what_it_refers_to() {
     );
     assert_eq!(
         CommandResult::ALL.map(CommandResult::as_str),
-        ["applied", "unchanged", "not_found"]
+        ["applied", "unchanged", "not_found", "conflict"]
     );
     assert_eq!(
         CommandResult::ALL.map(|result| CommandResult::parse(result.as_str())),

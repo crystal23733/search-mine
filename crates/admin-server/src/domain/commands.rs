@@ -98,7 +98,9 @@ pub struct Audited {
     pub duration: Option<SanctionDuration>,
 }
 impl Audited {
-    pub fn of(command: &OpsCommand) -> Self {
+    /// None for notice, maintenance and switch commands: the console does not send them yet
+    /// (#300), so they have no audit shape and are refused before anything is written.
+    pub fn of(command: &OpsCommand) -> Option<Self> {
         let (action, target, reason, duration) = match *command {
             OpsCommand::AccountResetNickname { account_id, reason } => (
                 AuditAction::NicknameReset,
@@ -153,12 +155,18 @@ impl Audited {
                 reason.as_str(),
                 None,
             ),
+            OpsCommand::NoticePublish { .. }
+            | OpsCommand::NoticeWithdraw { .. }
+            | OpsCommand::MaintenanceSchedule { .. }
+            | OpsCommand::MaintenanceCancel { .. }
+            | OpsCommand::MaintenanceEndNow { .. }
+            | OpsCommand::SwitchSet { .. } => return None,
         };
-        Self {
+        Some(Self {
             action,
             target,
             reason,
             duration,
-        }
+        })
     }
 }

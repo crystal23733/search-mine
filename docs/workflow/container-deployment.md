@@ -58,7 +58,7 @@ nginx는56locale HTML(미게시 정책/동의 문서 검색 제외)·동일원�
 
 ## 제재 명령 켜기
 
-운영자 콘솔의 제재·기록 명령은 게임 서버의 `LIAR_OPS_COMMANDS`가 `enabled`일 때만 받는다. 값이 없으면 `disabled`이고, 그 밖의 값이면 서버가 시작하지 않는다. [ADR0112](../adr/0112-operator-console-scope-and-enforcement.md)에 따라 아래 조건을 모두 갖추기 전에는 켜지 않는다.
+운영자 콘솔의 제재·기록 명령은 게임 서버의 `LIAR_OPS_COMMANDS`가 `enabled`일 때만 받는다. `operations`는 공지·점검·기능 스위치 명령만 받으며 정책 반영과 무관하게 켤 수 있다(#298). 값이 없으면 `disabled`이고, 그 밖의 값이면 서버가 시작하지 않는다. [ADR0112](../adr/0112-operator-console-scope-and-enforcement.md)에 따라 아래 조건을 모두 갖추기 전에는 켜지 않는다.
 
 1. [제재 정책 초안](sanction-policy-draft.md)을 법률 검토하고 확정한 문구를 8언어 `public-site.json`의 개인정보 처리방침·약관에 반영한 웹 이미지를 배포했다. `revision`·`effectiveDate`를 바꿨고 8언어 `/privacy`·`/terms`에서 새 절을 확인했다.
 2. [운영자 콘솔](operator-console.md)이 같은 `ops_keys`로 실시간 현황을 읽고 있다. 게임 스택을 최신화한 뒤 `admin run --rm db-setup`을 다시 실행해 제재 이력 view 권한을 받았다.

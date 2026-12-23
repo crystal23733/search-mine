@@ -41,7 +41,7 @@
 |---|---|---|
 | [#285](https://github.com/crystal23733/search-mine/issues/285) | 제재·기록 무효화 명령과 receipt | [검증](../verification/285-ops-commands.md) |
 | [#286](https://github.com/crystal23733/search-mine/issues/286) | SanctionGate와 공개 순위 제외 | [검증](../verification/286-sanction-gate.md) |
-| [#287](https://github.com/crystal23733/search-mine/issues/287) | 제재·무효화 명령 API와 콘솔 화면 | 대기 |
+| [#287](https://github.com/crystal23733/search-mine/issues/287) | 제재·무효화 명령 API와 콘솔 화면 | [검증](../verification/287-admin-commands.md) |
 | [#288](https://github.com/crystal23733/search-mine/issues/288) | 제한 안내 8언어와 정책 반영 전 비활성 | 대기 |
 
 단계 이슈는 설계 기록 병합과 #260 종료 뒤 사용자 구현 지시에 따라 만든다. P3/P5는 8언어 개인정보 처리방침·약관에 제재·신고 처리를 반영하기 전 운영 환경에서 켜지 않는다. 이 기록의 병합은 기능 구현이나 실제 망 분리의 증거가 아니다.

@@ -1,3 +1,4 @@
+import type { AdminErrorCode } from "@liar/admin-protocol";
 import type { ComponentChildren } from "preact";
 import { useEffect } from "preact/hooks";
 import { AdminFailure } from "../../services/api";
@@ -7,10 +8,13 @@ import { Icon } from "../atoms/Icon";
 import { Notice } from "../atoms/Notice";
 import { useAdmin } from "../context";
 import { Facts, type Fact } from "../molecules/Facts";
-import { useTask } from "../useTask";
+import { useTask, type FailureMessages } from "../useTask";
 import { ReauthPanel, useReauthenticated } from "./ReauthPanel";
 
-/** A sensitive change: what it affects, a recent passkey check, then one explicit button. */
+/**
+ * A sensitive change: what it affects, a recent passkey check when the change needs one, then
+ * one explicit button.
+ */
 export function ConfirmDialog({
   title,
   caption,
@@ -19,6 +23,8 @@ export function ConfirmDialog({
   warning,
   confirm,
   ready = true,
+  reauth = true,
+  messages,
   onConfirm,
   onClose,
   onFailed,
@@ -32,15 +38,20 @@ export function ConfirmDialog({
   confirm: string;
   /** False while the fields in `children` are incomplete. */
   ready?: boolean;
+  /** Whether the server asks for a passkey check made in the last five minutes. */
+  reauth?: boolean;
+  /** Sentences for failures that mean something else here. */
+  messages?: FailureMessages;
   onConfirm(): Promise<void>;
   onClose(): void;
   /** The change was refused, so what the page shows may be out of date. */
-  onFailed?(): void;
+  onFailed?(code: AdminErrorCode): void;
   children?: ComponentChildren;
 }) {
   const { services, t } = useAdmin();
-  const confirmed = useReauthenticated();
-  const task = useTask();
+  const checked = useReauthenticated();
+  const confirmed = !reauth || checked;
+  const task = useTask(messages);
   const { setProblem } = task;
   // A refusal that asked for this check is answered once it succeeds.
   useEffect(() => {
@@ -52,7 +63,7 @@ export function ConfirmDialog({
     if (!(error instanceof AdminFailure)) return;
     // The server's clock decides; asking again shows the passkey step when it is needed.
     if (error.code === "reauth_required") await services.session.refresh();
-    else onFailed?.();
+    else onFailed?.(error.code);
   }
 
   return (
@@ -73,7 +84,7 @@ export function ConfirmDialog({
         <div class="dialog__body">
           {facts.length > 0 && <Facts items={facts} />}
           {children}
-          <ReauthPanel />
+          {reauth && <ReauthPanel />}
           {task.problem && <Notice tone="danger">{task.problem}</Notice>}
         </div>
         {warning && (

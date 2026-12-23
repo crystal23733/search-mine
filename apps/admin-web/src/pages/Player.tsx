@@ -1,9 +1,17 @@
-import type { AccountMatch } from "@liar/admin-protocol";
+import type {
+  AccountMatch,
+  CommandResult,
+  SanctionDuration,
+  SanctionView,
+} from "@liar/admin-protocol";
+import { useState } from "preact/hooks";
 import { matchPath } from "../routes";
 import { count, NO_VALUE } from "../services/format";
 import { dateTime } from "../services/time";
 import { AppLink } from "../ui/atoms/AppLink";
+import { Button } from "../ui/atoms/Button";
 import { MatchId } from "../ui/atoms/MatchId";
+import { Notice } from "../ui/atoms/Notice";
 import { useAdmin } from "../ui/context";
 import { Facts } from "../ui/molecules/Facts";
 import { Loaded } from "../ui/molecules/Loaded";
@@ -11,6 +19,14 @@ import { TableScroll } from "../ui/molecules/TableScroll";
 import { Tile } from "../ui/molecules/Tile";
 import { PageLayout } from "../ui/templates/PageLayout";
 import { useResource } from "../ui/useResource";
+import {
+  ActiveMeasures,
+  IssueDialog,
+  LiftDialog,
+  MeasureHistory,
+  useMeasures,
+  type IssueKind,
+} from "./PlayerMeasures";
 
 type Translate = ReturnType<typeof useAdmin>["t"];
 
@@ -86,11 +102,39 @@ function Matches({ matches }: { matches: AccountMatch[] }) {
   );
 }
 
+type Open =
+  | { kind: "issue"; measure: IssueKind; duration: SanctionDuration }
+  | { kind: "lift"; sanction: SanctionView };
+
+const DONE: Record<CommandResult, "success" | "warning"> = {
+  applied: "success",
+  unchanged: "warning",
+  not_found: "warning",
+};
+
 /** Opening this screen is recorded in the audit log before anything is shown. */
 export function Player({ id }: { id: string }) {
   const { services, t, locale } = useAdmin();
   const [detail, reload] = useResource(() => services.api.account(id));
+  const measures = useMeasures();
+  const [open, setOpen] = useState<Open>();
+  const [done, setDone] = useState<CommandResult>();
   const account = detail.value?.account;
+  const issue = (measure: IssueKind, duration: SanctionDuration = "7d") => {
+    setDone(undefined);
+    setOpen({ kind: "issue", measure, duration });
+  };
+  const outcome = {
+    onClose: () => setOpen(undefined),
+    onFailed: (code: string) => {
+      if (code === "not_found") void reload();
+    },
+    onDone: (result: CommandResult) => {
+      setOpen(undefined);
+      setDone(result);
+      void reload();
+    },
+  };
   return (
     <PageLayout
       title={
@@ -98,12 +142,51 @@ export function Player({ id }: { id: string }) {
       }
       caption={id}
       action={
-        <AppLink href="/players" class="back-link">
-          {t("player.back")}
-        </AppLink>
+        <div class="page-actions">
+          <AppLink href="/players" class="back-link">
+            {t("player.back")}
+          </AppLink>
+          {account && measures.timed && (
+            <>
+              <Button onClick={() => issue("account_reset_nickname")}>
+                {t("measure.reset")}
+              </Button>
+              <Button onClick={() => issue("account_exclude_ranking")}>
+                {t("measure.exclude")}
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => issue("account_suspend")}
+              >
+                {t("measure.suspend")}
+              </Button>
+            </>
+          )}
+          {account && measures.endless && (
+            <Button
+              variant="danger"
+              onClick={() => issue("account_suspend", "permanent")}
+            >
+              {t("measure.permanent")}
+              <span class="badge badge--owner">owner</span>
+            </Button>
+          )}
+        </div>
       }
     >
       <p class="audited caption">{t("player.audited")}</p>
+      {done && <Notice tone={DONE[done]}>{t(`command.done_${done}`)}</Notice>}
+      {account && open?.kind === "issue" && (
+        <IssueDialog
+          account={account}
+          kind={open.measure}
+          duration={open.duration}
+          {...outcome}
+        />
+      )}
+      {open?.kind === "lift" && (
+        <LiftDialog sanction={open.sanction} {...outcome} />
+      )}
       <Loaded
         resource={detail}
         reload={() => void reload()}
@@ -116,6 +199,7 @@ export function Player({ id }: { id: string }) {
                 <h2 id="player-facts" class="visually-hidden">
                   {t("player.facts")}
                 </h2>
+                <ActiveMeasures sanctions={value.sanctions} />
                 <Facts
                   items={[
                     [
@@ -140,12 +224,47 @@ export function Player({ id }: { id: string }) {
                 </header>
                 <Matches matches={value.matches} />
               </section>
+              <section class="card" aria-labelledby="player-measures">
+                <header class="card__head">
+                  <h2 id="player-measures">{t("measure.history")}</h2>
+                  <span class="caption">{t("measure.history_caption")}</span>
+                </header>
+                <MeasureHistory
+                  sanctions={value.sanctions}
+                  onLift={(sanction) => {
+                    setDone(undefined);
+                    setOpen({ kind: "lift", sanction });
+                  }}
+                />
+              </section>
             </div>
             <div class="stack">
-              <Tile
-                label={t("player.daily")}
-                value={count(value.daily_records, locale)}
-              />
+              <section aria-labelledby="player-daily" class="stack">
+                <h2 id="player-daily" class="section-title">
+                  {t("player.daily_section")}
+                </h2>
+                <Tile
+                  label={t("player.daily")}
+                  value={count(value.daily_records, locale)}
+                />
+                <Tile
+                  label={t("player.daily_invalidated")}
+                  value={count(value.daily_invalidated, locale)}
+                  tone={value.daily_invalidated > 0 ? "warning" : undefined}
+                />
+                <Tile
+                  label={t("player.daily_ranking")}
+                  value={
+                    value.sanctions.some(
+                      (sanction) =>
+                        sanction.state === "active" &&
+                        sanction.kind === "ranking_exclusion",
+                    )
+                      ? t("measure.active_ranking_exclusion")
+                      : t("player.ranked")
+                  }
+                />
+              </section>
               <aside class="card card--dashed" aria-labelledby="player-absent">
                 <h2 id="player-absent">{t("player.absent")}</h2>
                 <p class="caption">{t("player.absent_text")}</p>

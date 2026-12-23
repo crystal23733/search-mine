@@ -8,6 +8,7 @@ import type {
   LiveSnapshot,
   MatchDetail,
   OperatorView,
+  SanctionView,
   SessionView,
 } from "@liar/admin-protocol";
 import { vi } from "vitest";
@@ -68,6 +69,8 @@ export function sessionView(change: Partial<SessionView> = {}): SessionView {
       "read_all_audit",
       "read_operators",
       "manage_operators",
+      "issue_sanctions",
+      "issue_permanent_sanctions",
     ],
     now: NOW,
     idle_expires_at: NOW + 1_800,
@@ -110,6 +113,7 @@ export const PLAYER = "7f3a2c91-5d0e-4b8a-9c11-3e6f0a7d2b44";
 export const MATCH = "9c2e71a0-1b2c-4d3e-8f40-5a6b7c4b7d93";
 export const ROOM = "3d4e5f60-7182-4c93-8da4-b5c6d7e8f9a0";
 export const DAILY = `2026-12-22:v1:${"b".repeat(64)}`;
+export const SANCTION = "5a7c7e00-0000-4000-8000-000000000005";
 
 export function liveSnapshot(change: Partial<LiveSnapshot> = {}): LiveSnapshot {
   return {
@@ -299,6 +303,23 @@ export function accountDetail(): AccountDetail {
       },
     ],
     daily_records: 23,
+    daily_invalidated: 0,
+    sanctions: [],
+  };
+}
+export function sanctionView(change: Partial<SanctionView> = {}): SanctionView {
+  return {
+    id: SANCTION,
+    kind: "play_suspension",
+    reason: "abusive_play",
+    state: "active",
+    starts_at: NOW - 86_400,
+    ends_at: NOW + 6 * 86_400,
+    lifted_at: null,
+    lift_reason: null,
+    issued_by: "op_moderator1",
+    lifted_by: null,
+    ...change,
   };
 }
 export function matchDetail(): MatchDetail {
@@ -423,8 +444,13 @@ export function fakeApi(change: Partial<AdminApi> = {}): AdminApi {
         mistakes: 1,
         elapsed_ms: 83_456,
         completed_at: NOW - 600,
+        invalidated: false,
       },
     ]),
+    command: vi.fn(async () => ({
+      result: "applied" as const,
+      result_ref: SANCTION,
+    })),
     liveRooms: vi.fn(async () => liveRooms()),
     liveMatches: vi.fn(async () => liveMatches()),
     ...change,

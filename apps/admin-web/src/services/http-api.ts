@@ -23,6 +23,7 @@ const CODES: Record<AdminErrorCode, true> = {
   invitation_invalid: true,
   passkey_rejected: true,
   rate_limited: true,
+  confirmation_mismatch: true,
   quarantined: true,
   live_unavailable: true,
   unavailable: true,
@@ -173,5 +174,7 @@ export function createHttpApi(options: HttpApiOptions): AdminApi {
       read(`/live/rooms${page(cursor)}`, background),
     liveMatches: (cursor, background) =>
       read(`/live/matches${page(cursor)}`, background),
+
+    command: (submission) => post("/commands", submission),
   };
 }

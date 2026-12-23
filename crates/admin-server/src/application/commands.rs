@@ -85,8 +85,8 @@ impl CommandService {
                         audited.action,
                         "confirmation_mismatch",
                     )
-                    .on(audited.target)
-                    .keyed(command_key);
+                    // Unkeyed: nothing was sent, and a keyed row would read as this key's result.
+                    .on(audited.target);
                     self.store.append(record, at.now).await?;
                     return Err(AdminError::ConfirmationMismatch);
                 }

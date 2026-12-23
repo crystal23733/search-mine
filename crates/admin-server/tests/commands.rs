@@ -441,14 +441,20 @@ async fn a_measure_without_an_end_needs_the_owner_a_fresh_passkey_and_the_retype
         .await
         .error(404, "not_found");
     assert!(stub.received.lock().unwrap().is_empty());
-    let mismatches = commands(&harness).await;
+    // Nothing was sent, so the refusal carries no key: sending that key later with the right
+    // name is one command whose answer the startup check can still settle.
+    assert!(commands(&harness).await.is_empty());
+    let mismatches: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT action,target_ref FROM ops_admin.operator_audit_events WHERE outcome='denied' AND reason_code='confirmation_mismatch'",
+    )
+    .fetch_all(&harness.root)
+    .await
+    .unwrap();
     assert_eq!(mismatches.len(), 3);
     assert!(
         mismatches
             .iter()
-            .all(|row| row.0 == "sanction.exclude_ranking"
-                && row.1 == "denied"
-                && row.2.as_deref() == Some("confirmation_mismatch"))
+            .all(|row| row.0 == "sanction.exclude_ranking" && row.1 == Some(named.to_string()))
     );
     for (account, typed) in [(named, " 밤하늘jiroe "), (unnamed, &tail.to_uppercase())] {
         let reply = send(&harness, &mut owner, permanent(account, Some(typed))).await;

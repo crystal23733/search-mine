@@ -484,6 +484,8 @@ describe("empty answers", () => {
           },
           matches: [],
           daily_records: 0,
+          daily_invalidated: 0,
+          sanctions: [],
         }),
       },
       `/players/${PLAYER}`,

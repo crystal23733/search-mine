@@ -52,6 +52,7 @@ impl Room {
             expires_at_ms: self.expires_at(),
             start_error: None,
             result_summary: None,
+            closing: self.closing,
         }
     }
 
@@ -130,7 +131,9 @@ pub(super) fn list<'a>(
         .transpose()?;
     let mut matching: Vec<_> = rooms
         .filter(|room| {
+            // A room an operator is closing takes no one new, so it is not offered.
             room.settings.0.visibility == RoomVisibility::Public
+                && !room.closing
                 && after.is_none_or(|key| room.sort_key() > key)
         })
         .collect();

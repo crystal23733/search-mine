@@ -2,7 +2,9 @@
 //! The rules here know nothing of storage; the store asks them once it has read the target.
 use liar_ops_protocol::{
     Role,
-    commands::{CommandFamily, CommandReceipt, CommandRequest, CommandResult, OpsCommand},
+    commands::{
+        CommandFamily, CommandReceipt, CommandRequest, CommandResult, OpsCommand, ReportResolution,
+    },
     service::ACTIVE_NOTICE_LIMIT,
 };
 use sha2::{Digest, Sha256};
@@ -177,6 +179,34 @@ pub fn switch_result(current: Option<(bool, i64)>, enabled: bool, revision: i64)
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportStatus {
+    Open,
+    Dismissed,
+    Actioned,
+}
+
+/// `target` is the report's status and linked measure. `fits` says the measure asked for, if
+/// any, exists and is on the reported account. A resolved report keeps its first answer: the
+/// same answer again is unchanged, any other conflicts.
+pub fn resolve_result(
+    target: Option<(ReportStatus, Option<Uuid>)>,
+    resolution: &ReportResolution,
+    fits: bool,
+) -> CommandResult {
+    let (status, sanction) = match *resolution {
+        ReportResolution::Dismissed { .. } => (ReportStatus::Dismissed, None),
+        ReportResolution::Actioned { sanction_id, .. } => (ReportStatus::Actioned, sanction_id),
+    };
+    match target {
+        None => CommandResult::NotFound,
+        Some((ReportStatus::Open, _)) if fits => CommandResult::Applied,
+        Some((ReportStatus::Open, _)) => CommandResult::Conflict,
+        Some(current) if current == (status, sanction) => CommandResult::Unchanged,
+        Some(_) => CommandResult::Conflict,
+    }
+}
+
 /// Which commands the listener takes: `LIAR_OPS_COMMANDS` is `disabled`, `operations` or
 /// `enabled`. Sanctions wait for the published policy; notices and switches do not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,9 +257,20 @@ pub enum StoreRefusal {
 
 pub type CommandFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// What a command whose effect is held in memory does, run by the store only when its key has
+/// no receipt yet.
+pub type MemoryEffect = Box<dyn FnOnce() -> Result<CommandResult, StoreRefusal> + Send>;
+
 /// Applies a command and its receipt together, or returns the receipt the key already has.
 pub trait CommandStore: Send + Sync {
     fn apply(&self, accepted: Accepted) -> CommandFuture<'_, Result<Stored, StoreRefusal>>;
+    /// For an effect outside the database: looks the key up, runs `effect` only without a
+    /// receipt, and records what it did. A failed record leaves the effect in place.
+    fn apply_in_memory(
+        &self,
+        accepted: Accepted,
+        effect: MemoryEffect,
+    ) -> CommandFuture<'_, Result<Stored, StoreRefusal>>;
     fn receipt(&self, key: Uuid)
     -> CommandFuture<'_, Result<Option<CommandReceipt>, StoreRefusal>>;
 }
@@ -237,6 +278,15 @@ pub trait CommandStore: Send + Sync {
 /// Takes an account out of play that has not started yet, as if it had left on its own.
 pub trait PlayWithdrawal: Send + Sync {
     fn withdraw(&self, account: Uuid);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoomsUnavailable;
+
+/// An operator's measures on the rooms the game server holds in memory.
+pub trait RoomOperations: Send + Sync {
+    fn close(&self, room: Uuid) -> Result<CommandResult, RoomsUnavailable>;
+    fn reset_name(&self, room: Uuid) -> Result<CommandResult, RoomsUnavailable>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,6 +318,7 @@ pub struct CommandService {
     withdrawal: Arc<dyn PlayWithdrawal>,
     access: CommandAccess,
     refresh: Option<Arc<dyn ServiceRefresh>>,
+    rooms: Option<Arc<dyn RoomOperations>>,
 }
 impl CommandService {
     /// Takes every command; `with_access` narrows it to what the deployment turned on.
@@ -277,7 +328,14 @@ impl CommandService {
             withdrawal,
             access: CommandAccess::All,
             refresh: None,
+            rooms: None,
         }
+    }
+
+    /// Room commands need the rooms; without them they are unavailable.
+    pub fn with_rooms(mut self, rooms: Arc<dyn RoomOperations>) -> Self {
+        self.rooms = Some(rooms);
+        self
     }
 
     /// The reply to a notice, window or switch command waits until memory holds the change.
@@ -319,7 +377,23 @@ impl CommandService {
             command,
         };
         let digest = command_digest(&request);
-        let stored = self.store.apply(Accepted { request, digest }).await?;
+        let accepted = Accepted { request, digest };
+        let stored = match accepted.request.command {
+            OpsCommand::RoomClose { room_id, .. } | OpsCommand::RoomResetName { room_id, .. } => {
+                let rooms = self.rooms.clone().ok_or(CommandRefusal::Unavailable)?;
+                let close = matches!(accepted.request.command, OpsCommand::RoomClose { .. });
+                let effect: MemoryEffect = Box::new(move || {
+                    if close {
+                        rooms.close(room_id)
+                    } else {
+                        rooms.reset_name(room_id)
+                    }
+                    .map_err(|_| StoreRefusal::Unavailable)
+                });
+                self.store.apply_in_memory(accepted, effect).await?
+            }
+            _ => self.store.apply(accepted).await?,
+        };
         if stored.fresh && stored.receipt.result == CommandResult::Applied {
             if let Some(account) = leaving {
                 self.withdrawal.withdraw(account);

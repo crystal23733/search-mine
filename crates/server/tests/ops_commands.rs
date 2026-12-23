@@ -18,11 +18,12 @@ use liar_server::{
     auth::AuthClock,
     operations::{
         Accepted, CommandAccess, CommandFuture, CommandRefusal, CommandService, CommandStore,
-        DailyState, Forbidden, LiveSource, NoticeState, OpsConfigError, PlayWithdrawal,
-        SanctionKind, SanctionState, ServiceRefresh, StoreRefusal, Stored, WindowState,
-        command_digest, invalidate_result, lift_result, load_ops_config, maintenance_close_result,
-        notice_withdraw_result, ops_router, ops_router_with_commands, publish_result, reset_result,
-        restore_result, sanction_result, schedule_result, switch_result,
+        DailyState, Forbidden, LiveSource, MemoryEffect, NoticeState, OpsConfigError,
+        PlayWithdrawal, SanctionKind, SanctionState, ServiceRefresh, StoreRefusal, Stored,
+        WindowState, command_digest, invalidate_result, lift_result, load_ops_config,
+        maintenance_close_result, notice_withdraw_result, ops_router, ops_router_with_commands,
+        publish_result, reset_result, restore_result, sanction_result, schedule_result,
+        switch_result,
     },
 };
 use serde_json::{Value, json};
@@ -161,6 +162,13 @@ impl CommandStore for Store {
             .take()
             .unwrap_or(Err(StoreRefusal::Unavailable));
         Box::pin(async move { answer })
+    }
+    fn apply_in_memory(
+        &self,
+        accepted: Accepted,
+        _: MemoryEffect,
+    ) -> CommandFuture<'_, Result<Stored, StoreRefusal>> {
+        self.apply(accepted)
     }
     fn receipt(
         &self,

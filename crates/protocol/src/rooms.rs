@@ -120,6 +120,9 @@ pub enum RoomWireError {
     Unavailable,
     Maintenance,
     FeatureDisabled,
+    /// An operator closed the room: told once to its members, and to anyone acting in it
+    /// while it waits to close.
+    RoomClosedByOperator,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
@@ -177,6 +180,10 @@ pub struct RoomView {
     pub result_summary: Option<RoomResultSummary>,
     #[ts(type = "number | null")]
     pub expires_at_ms: Option<u64>,
+    // An operator closed the room while its round was on; it closes after the round.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub closing: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]

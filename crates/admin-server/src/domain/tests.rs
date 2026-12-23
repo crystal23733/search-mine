@@ -1053,4 +1053,85 @@ mod commands {
         assert_eq!(AuditTarget::command("switch", "lights"), None);
         assert_eq!(AuditTarget::command("notice", "ads"), None);
     }
+
+    #[test]
+    fn report_and_room_commands_are_moderated_and_audited_on_their_own_targets() {
+        use liar_ops_protocol::commands::{DismissReason, ReportResolution};
+        let id = Uuid::from_u128(0x5555_6666_7777_4888_8999_aaaa_bbbb_cccc);
+        let sanction = Uuid::from_u128(0x6666_7777_8888_4999_8aaa_bbbb_cccc_dddd);
+        let cases = [
+            (
+                OpsCommand::ReportResolve {
+                    report_id: id,
+                    resolution: ReportResolution::Dismissed {
+                        reason: DismissReason::InsufficientEvidence,
+                    },
+                },
+                AuditAction::ReportResolved,
+                AuditTarget::Report(id),
+                "insufficient_evidence",
+                vec![("outcome", "dismissed".to_owned())],
+            ),
+            (
+                OpsCommand::ReportResolve {
+                    report_id: id,
+                    resolution: ReportResolution::Actioned {
+                        reason: ActionReason::AbusivePlay,
+                        sanction_id: Some(sanction),
+                    },
+                },
+                AuditAction::ReportResolved,
+                AuditTarget::Report(id),
+                "abusive_play",
+                vec![
+                    ("outcome", "actioned".to_owned()),
+                    ("sanction_id", sanction.to_string()),
+                ],
+            ),
+            (
+                OpsCommand::RoomClose {
+                    room_id: id,
+                    reason: ActionReason::OffensiveRoomName,
+                },
+                AuditAction::RoomClosed,
+                AuditTarget::Room(id),
+                "offensive_room_name",
+                Vec::new(),
+            ),
+            (
+                OpsCommand::RoomResetName {
+                    room_id: id,
+                    reason: ActionReason::OffensiveRoomName,
+                },
+                AuditAction::RoomNameReset,
+                AuditTarget::Room(id),
+                "offensive_room_name",
+                Vec::new(),
+            ),
+        ];
+        for (command, action, target, reason, facts) in cases {
+            assert_eq!(
+                command_permission(&command, false),
+                Permission::IssueSanctions
+            );
+            assert_eq!(prerequisite(&command), Prerequisite::Nothing);
+            let audited = Audited::of(&command);
+            assert_eq!(audited.action, action, "{}", command.kind());
+            assert_eq!(audited.target, target);
+            assert_eq!(audited.reason, reason);
+            assert_eq!(audited.facts, facts, "{}", command.kind());
+            let (kind, reference) = target.parts();
+            assert_eq!(AuditTarget::command(kind, &reference), Some(target));
+        }
+        assert_eq!(
+            [
+                AuditAction::ReportResolved,
+                AuditAction::RoomClosed,
+                AuditAction::RoomNameReset
+            ]
+            .map(AuditAction::as_str),
+            ["report.resolve", "room.close", "room.reset_name"]
+        );
+        assert_eq!(AuditTarget::command("room", "not-an-id"), None);
+    }
 }

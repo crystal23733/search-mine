@@ -1,13 +1,13 @@
 //! Commands applied in PostgreSQL through the serving role. The target, its change and the
 //! receipt are one transaction, so a key never acts twice.
 use super::commands::{
-    Accepted, CommandFuture, CommandStore, DailyState, NoticeState, SanctionKind, SanctionState,
-    StoreRefusal, Stored, WindowState, invalidate_result, lift_result, maintenance_close_result,
-    notice_withdraw_result, publish_result, reset_result, restore_result, sanction_result,
-    schedule_result, switch_result,
+    Accepted, CommandFuture, CommandStore, DailyState, MemoryEffect, NoticeState, ReportStatus,
+    SanctionKind, SanctionState, StoreRefusal, Stored, WindowState, invalidate_result, lift_result,
+    maintenance_close_result, notice_withdraw_result, publish_result, reset_result, resolve_result,
+    restore_result, sanction_result, schedule_result, switch_result,
 };
 use liar_ops_protocol::{
-    commands::{CommandReceipt, CommandResult, OpsCommand},
+    commands::{CommandReceipt, CommandResult, OpsCommand, ReportResolution},
     service::NoticeText,
 };
 use sqlx::{PgConnection, PgPool, Row, postgres::PgRow};
@@ -26,6 +26,9 @@ impl PgCommands {
         Self { pool }
     }
 }
+
+/// The two-key advisory lock space is apart from the one-key locks used elsewhere.
+const MEMORY_COMMANDS: i32 = 307_001;
 
 enum Failure {
     Refused(StoreRefusal),
@@ -46,23 +49,19 @@ impl From<sqlx::Error> for Failure {
 impl CommandStore for PgCommands {
     fn apply(&self, accepted: Accepted) -> CommandFuture<'_, Result<Stored, StoreRefusal>> {
         Box::pin(async move {
-            let work = async {
-                match self.apply_once(&accepted).await {
-                    Ok(stored) => Ok(stored),
-                    Err(Failure::Refused(refusal)) => Err(refusal),
-                    Err(Failure::Raced) => {
-                        // The other attempt committed first: answer as for a retry.
-                        let saved = saved(&self.pool, accepted.request.command_key)
-                            .await
-                            .map_err(|_| StoreRefusal::Unavailable)?
-                            .ok_or(StoreRefusal::Unavailable)?;
-                        replay(saved, &accepted)
-                    }
-                }
-            };
-            tokio::time::timeout(COMMAND_LIMIT, work)
-                .await
-                .unwrap_or(Err(StoreRefusal::Unavailable))
+            let attempt = self.apply_once(&accepted);
+            self.settle(attempt, &accepted).await
+        })
+    }
+
+    fn apply_in_memory(
+        &self,
+        accepted: Accepted,
+        effect: MemoryEffect,
+    ) -> CommandFuture<'_, Result<Stored, StoreRefusal>> {
+        Box::pin(async move {
+            let attempt = self.record_once(&accepted, effect);
+            self.settle(attempt, &accepted).await
         })
     }
 
@@ -81,6 +80,57 @@ impl CommandStore for PgCommands {
 }
 
 impl PgCommands {
+    /// Bounds an attempt in time and answers a lost race over the key as a retry would be.
+    async fn settle(
+        &self,
+        attempt: impl Future<Output = Result<Stored, Failure>>,
+        accepted: &Accepted,
+    ) -> Result<Stored, StoreRefusal> {
+        let work = async {
+            match attempt.await {
+                Ok(stored) => Ok(stored),
+                Err(Failure::Refused(refusal)) => Err(refusal),
+                Err(Failure::Raced) => {
+                    // The other attempt committed first: answer as for a retry.
+                    let saved = saved(&self.pool, accepted.request.command_key)
+                        .await
+                        .map_err(|_| StoreRefusal::Unavailable)?
+                        .ok_or(StoreRefusal::Unavailable)?;
+                    replay(saved, accepted)
+                }
+            }
+        };
+        tokio::time::timeout(COMMAND_LIMIT, work)
+            .await
+            .unwrap_or(Err(StoreRefusal::Unavailable))
+    }
+
+    /// The effect runs between looking the key up and recording it, so a key that has a
+    /// receipt never acts again; attempts on one key wait for each other, so it acts once.
+    async fn record_once(
+        &self,
+        accepted: &Accepted,
+        effect: MemoryEffect,
+    ) -> Result<Stored, Failure> {
+        let mut tx = self.pool.begin().await?;
+        let key = accepted.request.command_key.as_bytes();
+        sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+            .bind(MEMORY_COMMANDS)
+            .bind(i32::from_be_bytes([key[0], key[1], key[2], key[3]]))
+            .execute(&mut *tx)
+            .await?;
+        if let Some(saved) = saved(&mut *tx, accepted.request.command_key).await? {
+            return replay(saved, accepted).map_err(Failure::Refused);
+        }
+        let result = effect().map_err(Failure::Refused)?;
+        let reference = (result != CommandResult::NotFound)
+            .then(|| accepted.request.command.target())
+            .flatten();
+        let stored = record(&mut tx, accepted, result, reference).await?;
+        tx.commit().await?;
+        Ok(stored)
+    }
+
     async fn apply_once(&self, accepted: &Accepted) -> Result<Stored, Failure> {
         let request = &accepted.request;
         let mut tx = self.pool.begin().await?;
@@ -408,6 +458,67 @@ impl PgCommands {
                 }
                 (result, target.map(|_| window_id))
             }
+            OpsCommand::ReportResolve {
+                report_id,
+                resolution,
+            } => {
+                let row: Option<(String, Option<Uuid>, Uuid)> = sqlx::query_as(
+                    "SELECT status, sanction_id, target_account_id
+                     FROM player_reports WHERE id=$1 FOR UPDATE",
+                )
+                .bind(report_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                let target = row
+                    .as_ref()
+                    .map(|(status, sanction, _)| {
+                        let status = match status.as_str() {
+                            "open" => ReportStatus::Open,
+                            "dismissed" => ReportStatus::Dismissed,
+                            "actioned" => ReportStatus::Actioned,
+                            _ => return Err(Failure::Refused(StoreRefusal::Unavailable)),
+                        };
+                        Ok((status, *sanction))
+                    })
+                    .transpose()?;
+                let (status, sanction) = match resolution {
+                    ReportResolution::Dismissed { .. } => ("dismissed", None),
+                    ReportResolution::Actioned { sanction_id, .. } => ("actioned", sanction_id),
+                };
+                // The measure is locked like the report, so it cannot go before the link is made.
+                let fits = match (sanction, &row) {
+                    (Some(sanction), Some((_, _, reported))) => sqlx::query_scalar::<_, bool>(
+                        "SELECT account_id=$2 FROM account_sanctions WHERE id=$1 FOR KEY SHARE",
+                    )
+                    .bind(sanction)
+                    .bind(reported)
+                    .fetch_optional(&mut *tx)
+                    .await?
+                    .unwrap_or(false),
+                    _ => true,
+                };
+                let result = resolve_result(target, &resolution, fits);
+                if result == CommandResult::Applied {
+                    sqlx::query(
+                        "UPDATE player_reports
+                         SET status=$2, resolved_at=now(), resolved_by_operator=$3,
+                             sanction_id=$4, resolution_reason=$5
+                         WHERE id=$1",
+                    )
+                    .bind(report_id)
+                    .bind(status)
+                    .bind(operator)
+                    .bind(sanction)
+                    .bind(resolution.reason())
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                (result, target.map(|_| report_id))
+            }
+            // Their effect is in memory: `apply_in_memory` takes them.
+            OpsCommand::RoomClose { .. } | OpsCommand::RoomResetName { .. } => {
+                return Err(Failure::Refused(StoreRefusal::Unavailable));
+            }
             OpsCommand::SwitchSet {
                 key: switch,
                 enabled,
@@ -438,32 +549,44 @@ impl PgCommands {
                 (result, None)
             }
         };
-        let accepted_at: i64 = sqlx::query_scalar(
-            "INSERT INTO ops_command_receipts
-               (command_key, command_kind, request_digest, operator_id, result_code, result_ref)
-             VALUES ($1, $2, $3, $4, $5, $6)
-             RETURNING floor(EXTRACT(EPOCH FROM accepted_at))::bigint",
-        )
-        .bind(key)
-        .bind(request.command.kind())
-        .bind(accepted.digest.as_slice())
-        .bind(operator)
-        .bind(result.as_str())
-        .bind(reference)
-        .fetch_one(&mut *tx)
-        .await?;
+        let stored = record(&mut tx, accepted, result, reference).await?;
         tx.commit().await?;
-        Ok(Stored {
-            receipt: CommandReceipt {
-                command_key: key,
-                kind: request.command.kind().into(),
-                result,
-                result_ref: reference,
-                accepted_at,
-            },
-            fresh: true,
-        })
+        Ok(stored)
     }
+}
+
+/// Writes the receipt in the transaction that made its effect.
+async fn record(
+    tx: &mut PgConnection,
+    accepted: &Accepted,
+    result: CommandResult,
+    reference: Option<Uuid>,
+) -> Result<Stored, sqlx::Error> {
+    let request = &accepted.request;
+    let accepted_at: i64 = sqlx::query_scalar(
+        "INSERT INTO ops_command_receipts
+           (command_key, command_kind, request_digest, operator_id, result_code, result_ref)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING floor(EXTRACT(EPOCH FROM accepted_at))::bigint",
+    )
+    .bind(request.command_key)
+    .bind(request.command.kind())
+    .bind(accepted.digest.as_slice())
+    .bind(request.actor.operator_id)
+    .bind(result.as_str())
+    .bind(reference)
+    .fetch_one(tx)
+    .await?;
+    Ok(Stored {
+        receipt: CommandReceipt {
+            command_key: request.command_key,
+            kind: request.command.kind().into(),
+            result,
+            result_ref: reference,
+            accepted_at,
+        },
+        fresh: true,
+    })
 }
 
 /// One lock for every notice and window change, so two at once cannot both pass the limit or

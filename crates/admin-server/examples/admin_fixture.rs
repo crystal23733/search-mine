@@ -22,7 +22,7 @@ use liar_admin_server::{
     ports::{Clock, CommandSender, Delivery, LiveFeed, OperatorStore, PortFuture},
 };
 use liar_ops_protocol::{
-    commands::{CommandReceipt, CommandRequest, CommandResult, OpsCommand},
+    commands::{CommandReceipt, CommandRequest, CommandResult, OpsCommand, ReportResolution},
     live::{LiveMatch, LiveMatches, LiveSeat, SeatConnection},
     service::NoticeText,
 };
@@ -272,6 +272,28 @@ impl FixtureCommands {
                     CommandResult::Applied
                 };
                 (result, None)
+            }
+            // The game server's checks on the measure are left to its own tests.
+            OpsCommand::ReportResolve { report_id, resolution } => {
+                let (status, sanction) = match resolution {
+                    ReportResolution::Dismissed { .. } => ("dismissed", None),
+                    ReportResolution::Actioned { sanction_id, .. } => ("actioned", sanction_id),
+                };
+                marked(
+                    sqlx::query_scalar("UPDATE player_reports SET status=$2,resolved_at=now(),resolved_by_operator=$3,sanction_id=$4,resolution_reason=$5 WHERE id=$1 AND status='open' RETURNING id")
+                        .bind(report_id)
+                        .bind(status)
+                        .bind(actor)
+                        .bind(sanction)
+                        .bind(resolution.reason())
+                        .fetch_optional(&self.root)
+                        .await
+                        .map_err(fail)?,
+                )
+            }
+            // The fixture holds no rooms.
+            OpsCommand::RoomClose { .. } | OpsCommand::RoomResetName { .. } => {
+                (CommandResult::NotFound, None)
             }
         };
         let receipt = CommandReceipt {

@@ -12,6 +12,10 @@ use uuid::Uuid;
 const IDLE_MS: u64 = 600_000;
 const PREPARE_MS: u64 = 5_000;
 const MAX_EXCLUSIONS: usize = 32;
+/// How long a room an operator closed during a round keeps its results up.
+const CLOSING_RESULTS_MS: u64 = 60_000;
+/// How long a member of a room an operator closed is told so.
+const CLOSED_NOTICE_MS: u64 = IDLE_MS;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RoomError {
@@ -24,6 +28,8 @@ pub enum RoomError {
     Conflict,
     Stale,
     NotReady,
+    /// An operator is closing the room: it takes no one new and starts nothing.
+    Closing,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -94,6 +100,10 @@ struct Room {
     revision: u64,
     last_change: u64,
     phase: Phase,
+    /// Set by an operator; the room closes as soon as no round needs it.
+    closing: bool,
+    /// When the last round ended, for the time a closing room keeps its results up.
+    finished_at: Option<u64>,
 }
 
 impl Room {
@@ -164,6 +174,27 @@ impl Room {
         }
         self.clear_ready();
     }
+
+    /// A closing room goes once no round is counting down or playing in it, and a round's
+    /// results have been up for a minute.
+    fn closes(&self, now: u64) -> bool {
+        self.closing
+            && match self.phase {
+                Phase::Waiting | Phase::Preparing(_) => true,
+                Phase::Results(_) => self
+                    .finished_at
+                    .is_some_and(|at| now >= at.saturating_add(CLOSING_RESULTS_MS)),
+                Phase::Countdown(_) | Phase::Playing(_) => false,
+            }
+    }
+
+    fn require_open(&self) -> Result<(), RoomError> {
+        if self.closing {
+            Err(RoomError::Closing)
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// A room member as the other members see them, for a report.
@@ -179,6 +210,8 @@ pub struct RoomSubject {
 pub struct RoomPolicy {
     rooms: BTreeMap<Uuid, Room>,
     membership: HashMap<Uuid, Uuid>,
+    /// Members of rooms an operator closed, until they are told or the notice lapses.
+    closed: HashMap<Uuid, u64>,
     capacity: usize,
     generation: u64,
     now: u64,
@@ -192,6 +225,7 @@ impl RoomPolicy {
         Ok(Self {
             rooms: BTreeMap::new(),
             membership: HashMap::new(),
+            closed: HashMap::new(),
             capacity,
             generation: 0,
             now: 0,
@@ -204,7 +238,20 @@ impl RoomPolicy {
         }
         self.now = now;
         let membership = &mut self.membership;
+        let closed = &mut self.closed;
+        closed.retain(|_, until| now < *until);
+        let limit = self.capacity;
         self.rooms.retain(|_, room| {
+            if room.closes(now) {
+                for member in &room.members {
+                    membership.remove(&member.account);
+                    // Bounded like the rooms: past that, a member is simply not told.
+                    if closed.len() < limit || closed.contains_key(&member.account) {
+                        closed.insert(member.account, now.saturating_add(CLOSED_NOTICE_MS));
+                    }
+                }
+                return false;
+            }
             if room.expires_at().is_some_and(|at| now >= at) {
                 for member in &room.members {
                     membership.remove(&member.account);
@@ -342,6 +389,56 @@ impl RoomPolicy {
         })
     }
 
+    /// An operator's close: None when there is no such room, false when it is closing already.
+    /// A room without a round in it closes now; otherwise it closes after its round.
+    pub fn close_by_operator(&mut self, id: Uuid, now: u64) -> Option<bool> {
+        let now = now.max(self.now);
+        let _ = self.advance(now);
+        let room = self.rooms.get_mut(&id)?;
+        if room.closing {
+            return Some(false);
+        }
+        room.closing = true;
+        room.revision += 1;
+        let _ = self.advance(now);
+        Some(true)
+    }
+
+    /// Names the room after its host, as a host's own settings change would: readiness is
+    /// cleared and a round in preparation is called off. A round already counting down or
+    /// playing goes on. None when there is no such room, false when the name is already that.
+    pub fn reset_name(&mut self, id: Uuid, now: u64) -> Option<bool> {
+        let now = now.max(self.now);
+        let _ = self.advance(now);
+        let room = self.rooms.get_mut(&id)?;
+        let current = &room.settings.0;
+        // A nickname meets the room name rules with room to spare.
+        let Ok(settings) = RoomSettings::new(
+            room.members[0].nickname.as_str(),
+            current.visibility,
+            current.capacity,
+        ) else {
+            return Some(false);
+        };
+        if room.settings == settings {
+            return Some(false);
+        }
+        room.settings = settings;
+        if !matches!(room.phase, Phase::Countdown(_) | Phase::Playing(_)) {
+            room.reset_preparation();
+        }
+        room.touch(now);
+        Some(true)
+    }
+
+    /// Whether `account` was in a room an operator closed and has not been told yet. Telling
+    /// clears it.
+    pub fn take_closed_notice(&mut self, account: Uuid, now: u64) -> bool {
+        self.closed
+            .remove(&account)
+            .is_some_and(|until| now.max(self.now) < until)
+    }
+
     pub fn create(
         &mut self,
         caller: Uuid,
@@ -377,8 +474,11 @@ impl RoomPolicy {
             revision: 1,
             last_change: now,
             phase: Phase::Waiting,
+            closing: false,
+            finished_at: None,
         };
         let view = room.view(caller);
+        self.closed.remove(&caller);
         self.membership.insert(caller, id);
         self.rooms.insert(id, room);
         Ok(view)
@@ -440,6 +540,10 @@ impl RoomPolicy {
                 Err(RoomError::Busy)
             };
         }
+        // A room an operator is closing is as good as gone to anyone outside it.
+        if room.closing {
+            return Err(RoomError::NotFound);
+        }
         if matches!(room.phase, Phase::Preparing(_) | Phase::Countdown(_)) {
             return Err(RoomError::Busy);
         }
@@ -458,6 +562,7 @@ impl RoomPolicy {
         });
         room.clear_ready();
         room.touch(now);
+        self.closed.remove(&caller);
         self.membership.insert(caller, id);
         Ok(room.view(caller))
     }
@@ -472,6 +577,7 @@ impl RoomPolicy {
     ) -> Result<RoomView, RoomError> {
         self.advance(now)?;
         let room = self.member_room(caller, id, revision)?;
+        room.require_open()?;
         if matches!(room.phase, Phase::Playing(_) | Phase::Countdown(_))
             || ready && matches!(room.phase, Phase::Preparing(_))
         {
@@ -507,6 +613,7 @@ impl RoomPolicy {
     ) -> Result<RoomView, RoomError> {
         self.advance(now)?;
         let room = self.member_room(caller, id, revision)?;
+        room.require_open()?;
         room.require_host(caller)?;
         if !matches!(room.phase, Phase::Waiting | Phase::Results(_)) {
             return Err(RoomError::Busy);
@@ -532,6 +639,7 @@ impl RoomPolicy {
     ) -> Result<RoomView, RoomError> {
         self.advance(now)?;
         let room = self.member_room(caller, id, revision)?;
+        room.require_open()?;
         room.require_host(caller)?;
         if !matches!(room.phase, Phase::Waiting | Phase::Results(_)) {
             return Err(RoomError::Busy);
@@ -632,6 +740,7 @@ impl RoomPolicy {
         }
         let generation = self.generation.checked_add(1).ok_or(RoomError::Capacity)?;
         let room = self.member_room(caller, id, revision)?;
+        room.require_open()?;
         room.require_host(caller)?;
         if !matches!(room.phase, Phase::Waiting) {
             return Err(RoomError::Busy);
@@ -722,6 +831,7 @@ impl RoomPolicy {
             return Err(RoomError::Stale);
         }
         room.phase = Phase::Results(round.clone());
+        room.finished_at = Some(now);
         room.clear_ready();
         room.touch(now);
         Ok(())

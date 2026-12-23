@@ -31,7 +31,8 @@ fn failure(error: RoomWireError) -> Failure {
         | RoomWireError::Full
         | RoomWireError::NotReady
         | RoomWireError::Conflict
-        | RoomWireError::Stale => StatusCode::CONFLICT,
+        | RoomWireError::Stale
+        | RoomWireError::RoomClosedByOperator => StatusCode::CONFLICT,
         RoomWireError::Capacity
         | RoomWireError::Unavailable
         | RoomWireError::Maintenance

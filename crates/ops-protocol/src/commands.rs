@@ -110,6 +110,46 @@ impl ReversalReason {
     }
 }
 
+/// Why a report was closed without a measure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DismissReason {
+    NoViolation,
+    InsufficientEvidence,
+}
+impl DismissReason {
+    pub const ALL: [Self; 2] = [Self::NoViolation, Self::InsufficientEvidence];
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NoViolation => "no_violation",
+            Self::InsufficientEvidence => "insufficient_evidence",
+        }
+    }
+}
+
+/// How an operator closed a report. A measure is made by its own command first; resolving
+/// only links it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReportResolution {
+    Dismissed {
+        reason: DismissReason,
+    },
+    /// `sanction_id` is None for a measure that is not a sanction, such as resetting a name.
+    Actioned {
+        reason: ActionReason,
+        sanction_id: Option<Uuid>,
+    },
+}
+impl ReportResolution {
+    pub const fn reason(&self) -> &'static str {
+        match self {
+            Self::Dismissed { reason } => reason.as_str(),
+            Self::Actioned { reason, .. } => reason.as_str(),
+        }
+    }
+}
+
 /// Which switch turns a command on: sanctions wait for the published policy, operations do not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandFamily {
@@ -185,6 +225,19 @@ pub enum OpsCommand {
         revision: i64,
         reason: ServiceReason,
     },
+    ReportResolve {
+        report_id: Uuid,
+        resolution: ReportResolution,
+    },
+    /// A room without a round closes at once; one in a round closes after the round.
+    RoomClose {
+        room_id: Uuid,
+        reason: ActionReason,
+    },
+    RoomResetName {
+        room_id: Uuid,
+        reason: ActionReason,
+    },
 }
 impl OpsCommand {
     pub const fn kind(&self) -> &'static str {
@@ -201,6 +254,9 @@ impl OpsCommand {
             Self::MaintenanceCancel { .. } => "maintenance_cancel",
             Self::MaintenanceEndNow { .. } => "maintenance_end_now",
             Self::SwitchSet { .. } => "switch_set",
+            Self::ReportResolve { .. } => "report_resolve",
+            Self::RoomClose { .. } => "room_close",
+            Self::RoomResetName { .. } => "room_reset_name",
         }
     }
     pub const fn family(&self) -> CommandFamily {
@@ -230,6 +286,8 @@ impl OpsCommand {
             | Self::MaintenanceCancel { window_id, .. }
             | Self::MaintenanceEndNow { window_id, .. } => Some(window_id),
             Self::SwitchSet { .. } => None,
+            Self::ReportResolve { report_id, .. } => Some(report_id),
+            Self::RoomClose { room_id, .. } | Self::RoomResetName { room_id, .. } => Some(room_id),
         }
     }
     /// The command as it may be applied: ids present, texts normalized, times of the allowed
@@ -278,6 +336,14 @@ impl OpsCommand {
                 }
             }
             Self::SwitchSet { revision, .. } if revision < 0 => return None,
+            Self::ReportResolve {
+                resolution:
+                    ReportResolution::Actioned {
+                        sanction_id: Some(sanction),
+                        ..
+                    },
+                ..
+            } if sanction.is_nil() => return None,
             other => other,
         })
     }

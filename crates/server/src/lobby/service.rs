@@ -397,6 +397,22 @@ impl LobbyService {
         Self::release_inactive(&mut inner);
         self.dispatch(&mut inner);
     }
+    /// An operator's measure on a room, under the lobby's lock and clock. None when the lobby
+    /// cannot take it now; otherwise None inside when there is no such room.
+    pub(crate) fn operate_room(
+        &self,
+        measure: impl FnOnce(&mut crate::rooms::RoomPolicy, u64) -> Option<bool>,
+    ) -> Option<Option<bool>> {
+        let mut inner = self.inner.lock().ok()?;
+        if inner.draining {
+            return None;
+        }
+        let now = self.registry.now_ms();
+        self.advance(&mut inner, now).ok()?;
+        let outcome = inner.rooms.operate(|policy| measure(policy, now));
+        Self::release_inactive(&mut inner);
+        Some(outcome)
+    }
     fn change(
         &self,
         authority: &ConnectionAuthority,

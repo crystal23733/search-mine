@@ -673,6 +673,30 @@ stateDiagram-v2
 - **응답**: 접수는 202 `{v:1}`뿐이다. 처리 결과·대상·신고 ID를 돌려주지 않는다. 로그에 계정 ID와 문자열을 남기지 않는다. 신고 수로 자동 제재하지 않는다.
 - **저장과 보존**: `player_reports`의 신고자·대상은 `auth_accounts`를 참조해 계정을 지우면 함께 지워진다. 처리 근거 `sanction_id`는 제재가 지워지면 null이 된다. 생성 후 90일이 지나면 상태와 상관없이 보존 정리가 지운다. `liar_app`은 SELECT·INSERT·DELETE와 처리 열 UPDATE만 갖는다.
 
+**신고 처리와 방 조치 명령 계약 ([#307](https://github.com/crystal23733/search-mine/issues/307), P5-2).** 명령 세 개를 제재와 같은 경로·서명·receipt·멱등 규칙으로 처리하고, 제재와 같이 `LIAR_OPS_COMMANDS=enabled`에서만 받는다. 매치 무효 종료(`match_void`)는 새 종료 사유가 core·결과 저장·게임 웹 디코더·8언어 문구까지 바꾸므로 [#311](https://github.com/crystal23733/search-mine/issues/311)로 나눴다.
+
+| `kind` | 필드 | 최소 역할 |
+|---|---|---|
+| `report_resolve` | `report_id`, `resolution` | moderator |
+| `room_close` | `room_id`, `reason`(조치 사유) | moderator |
+| `room_reset_name` | `room_id`, `reason`(조치 사유) | moderator |
+
+- **신고 처리**: `resolution`은 `{outcome:"dismissed", reason}` 또는 `{outcome:"actioned", reason, sanction_id}`다. 기각 사유는 `no_violation`·`insufficient_evidence`이고, 조치 사유는 제재와 같은 4개다. `sanction_id`는 null이거나(방 이름 초기화처럼 제재가 아닌 조치) 먼저 만든 제재의 ID다. 신고 처리는 제재를 만들지 않는다. 제재는 따로 명령으로 만들고 그 ID를 잇는다.
+  - 결과: 없는 신고는 `not_found`다. open 신고는 `applied`이고 상태·처리 시각(DB)·처리 운영자·처리 사유·`sanction_id`를 한 번에 바꾼다. `sanction_id`의 제재가 없거나 신고 대상이 아닌 계정의 것이면 `conflict`이고 아무것도 바꾸지 않는다. 이미 처리된 신고는 같은 결론(상태와 `sanction_id`가 같음)이면 `unchanged`, 다르면 `conflict`다. `result_ref`는 신고 ID다.
+  - 신고자·대상에게 처리 결과를 알리지 않는다.
+- **방 닫기**: 대기 방과 라운드 준비 중(예약 단계)인 방은 바로 닫는다. 준비 중이던 예약은 모두가 나간 것과 같이 취소된다.
+  - 카운트다운·진행 중인 방은 닫히는 중(`closing`)이 된다. 참가·준비·설정·내보내기·시작은 `room_closed_by_operator`로 거절하고, 공개 목록에서 빠지며 초대 코드로도 들어올 수 없다. 나가기는 된다. 라운드 결과를 저장해 결과 단계가 되면 순위표를 볼 수 있게 두었다가, 라운드가 끝나고 60초가 지나면 닫는다. 카운트다운이 취소돼 대기로 돌아가면 바로 닫는다.
+  - 결과 단계의 방은 라운드가 끝난 지 60초가 지났으면 바로 닫고, 아니면 60초가 될 때 닫는다.
+  - 닫힐 때 그때의 멤버마다 안내를 하나씩 10분 동안 남긴다. 안내가 남은 계정이 방 없이 상태를 조회하면 한 번은 `room_closed_by_operator` 오류를 받고, 그 뒤로는 방 없음이다. 새 방을 만들거나 참가하면 안내는 지워진다. 방 상태에는 닫히는 중일 때만 `closing: true`가 있다.
+  - 결과: 없는 방은 `not_found`, 이미 닫히는 중이면 `unchanged`, 그 밖은 `applied`다. `result_ref`는 방 ID다.
+- **이름 초기화**: 방 이름을 지금 방장의 닉네임으로 바꾼다. 방 이름은 모두에게 같은 글자로 보이므로 언어와 무관한 값을 쓴다. 이미 그 이름이면 `unchanged`다.
+  - 대기·결과 단계는 방장이 설정을 바꾼 것과 같이 모든 준비를 푼다. 준비 중이면 예약을 취소하고 대기로 돌린다. 카운트다운·진행 중에는 진행 중인 라운드를 건드리지 않고 이름만 바꾼다.
+  - 결과: 없는 방은 `not_found`다. `result_ref`는 방 ID다.
+- **방 명령의 receipt**: 효과가 게임 서버 메모리에 있어 DB transaction에 넣을 수 없다. receipt 조회(있으면 digest를 비교해 그대로 돌려줌) → 로비 lock 안에서 효과 → receipt 기록 순서다. 같은 키의 시도는 키 단위 transaction advisory lock으로 줄을 서므로 효과는 한 번만 실행되고, 늦은 쪽은 먼저 저장된 receipt를 받는다. receipt 기록이 실패하면 효과는 남고 503이다. 같은 키로 다시 보내면 그때 상태로 판단해(`unchanged`·`not_found`) receipt를 남긴다.
+- **저장**: `player_reports`에 처리 사유 `resolution_reason`을 더한다. open이면 null이고, 기각이면 기각 사유, 조치면 조치 사유만 된다. `liar_app`의 처리 열 UPDATE에 포함한다.
+- **게임 웹**: 이 단계에서는 새 오류 코드와 `closing` 필드를 받아들이기만 하고 기존 일반 문구로 보인다. 8언어 안내와 버튼 상태는 [#309](https://github.com/crystal23733/search-mine/issues/309)다.
+- **운영자 서버**: 감사 종류 `report.resolve`·`room.close`·`room.reset_name`과 대상 `report`·`room`을 더해 같은 명령을 감사에 남길 수 있게 한다. 콘솔 API와 화면은 [#308](https://github.com/crystal23733/search-mine/issues/308)이다.
+
 ### 공지·점검·기능 스위치 (FR23)
 
 **공지**: 제목 최대 40 grapheme, 본문 최대 280 grapheme의 평문이다. 링크와 HTML은 쓰지 않고 방 이름과 같은 NFC·제어문자·방향 제어 문자 정책을 적용한다. en은 필수이고 없는 언어는 en으로 대체한다. 공개 `GET /api/v1/service-status?locale=`가 활성 공지·점검 예고·공개 스위치 상태를 15초 캐시로 제공한다. 공지 배너는 홈·방 목록·데일리·규칙·내 정보·대기/결과 화면에만 표시하고 **플레이·튜토리얼 진행 중에는 표시하지 않는다**.
@@ -784,9 +808,11 @@ stateDiagram-v2
 
 ### 방·매치 운영 (FR24)
 
+방 닫기·이름 초기화의 세부 규칙은 위 [#307 계약](#신고-fr22)을 따른다.
+
 - `RoomClose`: 대기 방은 즉시 닫고 참가자에게 `room_closed_by_operator`를 보낸다. 진행 중인 방은 현재 라운드를 끝낸 뒤 닫는다(새 라운드 시작 금지).
 - `RoomResetName`: 방 이름을 기본 이름(방장 닉네임 기반)으로 바꾸고 준비 상태를 기존 규칙대로 초기화한다. 신고 처리와 함께 쓴다.
-- `MatchVoid`: 기존 서버 장애 abort와 같은 결과(승패·순위 없음, null 결과)로 끝낸다. 플레이어에게는 "운영 조치로 무효"를 표시한다. owner 전용이고 재인증·사유·매치 ID 끝 6자리 재입력이 필요하다. 결과를 특정 플레이어에게 유리하게 바꾸는 명령은 없다.
+- `MatchVoid`([#311](https://github.com/crystal23733/search-mine/issues/311)): 기존 서버 장애 abort와 같은 결과(승패·순위 없음, null 결과)로 끝낸다. 플레이어에게는 "운영 조치로 무효"를 표시한다. owner 전용이고 재인증·사유·매치 ID 끝 6자리 재입력이 필요하다. 결과를 특정 플레이어에게 유리하게 바꾸는 명령은 없다.
 
 ### 위험 명령의 재입력 확인
 

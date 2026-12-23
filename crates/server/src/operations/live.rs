@@ -1,11 +1,15 @@
-//! The running game server as operators see it, read from memory only.
+//! The running game server as operators see it, read from memory, and the room measures
+//! operators take through the lobby.
 use crate::{
     admission::{AdmissionGate, GateState},
     auth::AuthClock,
     lobby::{BoardPool, LobbyService},
     online::{ConnectionSlots, MatchRegistry, PgResultHealth},
 };
-use liar_ops_protocol::live::{Admission, LiveMatches, LiveRooms, LiveSnapshot};
+use liar_ops_protocol::{
+    commands::CommandResult,
+    live::{Admission, LiveMatches, LiveRooms, LiveSnapshot},
+};
 use liar_protocol::online::OnlineError;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -80,4 +84,22 @@ impl super::PlayWithdrawal for LobbyService {
     fn withdraw(&self, account: Uuid) {
         self.withdraw_before_play(account);
     }
+}
+
+/// Operators close a room or reset its name through the lobby, under its own lock.
+impl super::RoomOperations for LobbyService {
+    fn close(&self, room: Uuid) -> Result<CommandResult, super::RoomsUnavailable> {
+        measured(self.operate_room(|rooms, now| rooms.close_by_operator(room, now)))
+    }
+    fn reset_name(&self, room: Uuid) -> Result<CommandResult, super::RoomsUnavailable> {
+        measured(self.operate_room(|rooms, now| rooms.reset_name(room, now)))
+    }
+}
+
+fn measured(outcome: Option<Option<bool>>) -> Result<CommandResult, super::RoomsUnavailable> {
+    Ok(match outcome.ok_or(super::RoomsUnavailable)? {
+        None => CommandResult::NotFound,
+        Some(true) => CommandResult::Applied,
+        Some(false) => CommandResult::Unchanged,
+    })
 }

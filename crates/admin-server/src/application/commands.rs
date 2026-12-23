@@ -2,15 +2,12 @@ use super::Gate;
 use crate::{
     domain::{
         AdminError, AuditDetail, AuditRecord, Audited, Prerequisite, command_permission, confirms,
-        memo, prerequisite,
+        entry_permission, memo, prerequisite,
     },
     ports::{At, AuditStore, CommandSender, CurrentSession, Delivery, ReadModel, Store},
 };
 use liar_admin_protocol::{AuditOutcome, CommandOutcome, CommandSubmission, RecoveryState};
-use liar_ops_protocol::{
-    Permission,
-    commands::{CommandReceipt, CommandRequest, OpsActor},
-};
+use liar_ops_protocol::commands::{CommandFamily, CommandReceipt, CommandRequest, OpsActor};
 use std::sync::Arc;
 
 /// A command younger than this may still be on its way, so its silence means nothing yet.
@@ -19,7 +16,8 @@ pub const SETTLE_AFTER: i64 = 60;
 pub const RECEIPT_KEPT: i64 = 7 * 86_400;
 pub const SETTLE_BATCH: i64 = 100;
 
-/// Sanction and daily record commands: checked here, applied by the game server.
+/// Sanction, daily record, notice, maintenance and switch commands: checked here, applied by
+/// the game server.
 pub struct CommandService {
     store: Arc<dyn Store>,
     reads: Arc<dyn ReadModel>,
@@ -38,7 +36,7 @@ impl CommandService {
         }
     }
 
-    /// `session` has already passed the gate for `IssueSanctions`.
+    /// `session` has already passed the gate for the command's `entry_permission`.
     pub async fn run(
         &self,
         gate: &Gate,
@@ -55,12 +53,15 @@ impl CommandService {
         if command_key.is_nil() {
             return Err(AdminError::Invalid);
         }
-        let Some(audited) = Audited::of(&command) else {
-            return Err(AdminError::Invalid);
-        };
+        // The same check the game server makes; what is sent is the stored form of the texts.
+        let command = command.checked().ok_or(AdminError::Invalid)?;
+        let audited = Audited::of(&command);
         let note = memo(note.as_deref())?;
-        // Player data stays closed during a recovery, and so do changes to it.
-        if self.reads.recovery().await? != RecoveryState::Active {
+        // Player data stays closed during a recovery, and so do changes to it. Notices,
+        // maintenance and switches are about the service and may be needed during one.
+        if command.family() == CommandFamily::Sanctions
+            && self.reads.recovery().await? != RecoveryState::Active
+        {
             return Err(AdminError::Quarantined);
         }
         let (target, lifting_permanent) = match prerequisite(&command) {
@@ -75,7 +76,7 @@ impl CommandService {
             }
         };
         let permission = command_permission(&command, lifting_permanent);
-        if permission != Permission::IssueSanctions {
+        if permission != entry_permission(&command) {
             gate.require(session, permission, at).await?;
         }
         match (target, confirmation) {

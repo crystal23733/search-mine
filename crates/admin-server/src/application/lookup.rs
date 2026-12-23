@@ -7,7 +7,7 @@ use crate::{
 };
 use liar_admin_protocol::{
     AccountDetail, DailyDay, DailyRecord, DashboardView, JobsView, LiveStatus, MatchDetail,
-    RecoveryState, SanctionView, SearchResults,
+    RecoveryState, SanctionView, SearchResults, ServiceView,
 };
 use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
@@ -175,6 +175,22 @@ impl LookupService {
             now,
             jobs: summarize_jobs(self.reads.job_runs().await?),
         })
+    }
+
+    /// Notices, maintenance and switches, with the game server's admission and match counts.
+    /// Open during a recovery: a window may have to be set while one is checked.
+    pub async fn service(
+        &self,
+        now: i64,
+        live: impl Future<Output = LiveStatus>,
+    ) -> Result<ServiceView, AdminError> {
+        let (live, rows, operators) =
+            tokio::join!(live, self.reads.service(), self.store.operators());
+        let names: HashMap<_, _> = operators?
+            .into_iter()
+            .map(|operator| (operator.id, operator.display_name))
+            .collect();
+        Ok(rows?.view(now, live, &names))
     }
 
     /// Works during a recovery too: it is where operators learn about it. The game server is

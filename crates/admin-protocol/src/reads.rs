@@ -331,3 +331,90 @@ pub struct JobsView {
     /// Every job, in the order of `JobName::ALL`.
     pub jobs: Vec<JobStatus>,
 }
+
+/// Every notice the console lists, including the ones a maintenance window made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceNoticeKind {
+    Info,
+    Incident,
+    Maintenance,
+}
+
+/// Read from the notice's times by the database clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeState {
+    Scheduled,
+    Showing,
+    Ended,
+    Withdrawn,
+}
+
+/// Operators are named by their current display name; a removed one shows as null.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct NoticeView {
+    pub id: Uuid,
+    pub kind: ServiceNoticeKind,
+    pub state: NoticeState,
+    #[ts(type = "number")]
+    pub starts_at: i64,
+    #[ts(type = "number")]
+    pub ends_at: i64,
+    #[ts(type = "number | null")]
+    pub withdrawn_at: Option<i64>,
+    pub reason: crate::ServiceReason,
+    pub created_by: Option<String>,
+    pub withdrawn_by: Option<String>,
+    /// English first, then the languages in the order the game offers them.
+    pub texts: Vec<crate::NoticeText>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowState {
+    Scheduled,
+    Active,
+    Ended,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct WindowView {
+    pub id: Uuid,
+    pub state: WindowState,
+    #[ts(type = "number")]
+    pub starts_at: i64,
+    /// Moved to the moment it was ended early.
+    #[ts(type = "number")]
+    pub ends_at: i64,
+    pub ended_early: bool,
+    pub reason: crate::ServiceReason,
+    pub close_reason: Option<crate::ServiceReason>,
+    pub created_by: Option<String>,
+    pub closed_by: Option<String>,
+}
+
+/// A switch never changed has no reason, time or operator.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SwitchView {
+    pub key: crate::SwitchKey,
+    pub enabled: bool,
+    #[ts(type = "number")]
+    pub revision: i64,
+    pub reason: Option<crate::ServiceReason>,
+    #[ts(type = "number | null")]
+    pub updated_at: Option<i64>,
+    pub updated_by: Option<String>,
+}
+
+/// Notices and windows still to come or ended within 30 days, newest start first; every switch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ServiceView {
+    #[ts(type = "number")]
+    pub now: i64,
+    pub live: LiveStatus,
+    pub notices: Vec<NoticeView>,
+    pub windows: Vec<WindowView>,
+    pub switches: Vec<SwitchView>,
+}

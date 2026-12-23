@@ -1,6 +1,7 @@
-//! What the console sends to change a player's standing, and what it hears back.
-pub use liar_ops_protocol::commands::{
-    ActionReason, CommandResult, OpsCommand, ReversalReason, SanctionDuration,
+//! What the console sends to change a player's standing or the service, and what it hears back.
+pub use liar_ops_protocol::{
+    commands::{ActionReason, CommandResult, OpsCommand, ReversalReason, SanctionDuration},
+    service::{NoticeKind, NoticeText, ServiceReason, SwitchKey},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -9,7 +10,7 @@ use uuid::Uuid;
 /// The TypeScript side of [`OpsCommand`], with the same JSON. The operator service reads the
 /// command itself as an `OpsCommand`, which refuses unknown fields; this type only gives the
 /// console its shape.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ConsoleCommand {
     AccountResetNickname {
@@ -37,6 +38,47 @@ pub enum ConsoleCommand {
     DailyRestore {
         completion_id: Uuid,
         reason: ReversalReason,
+    },
+    /// The dialog makes `notice_id` once, so a resend after an edit cannot add a second notice.
+    NoticePublish {
+        notice_id: Uuid,
+        notice_kind: NoticeKind,
+        /// Null starts the notice when the game server accepts it.
+        #[ts(type = "number | null")]
+        starts_at: Option<i64>,
+        #[ts(type = "number")]
+        ends_at: i64,
+        texts: Vec<NoticeText>,
+        reason: ServiceReason,
+    },
+    NoticeWithdraw {
+        notice_id: Uuid,
+        reason: ServiceReason,
+    },
+    MaintenanceSchedule {
+        window_id: Uuid,
+        #[ts(type = "number")]
+        starts_at: i64,
+        #[ts(type = "number")]
+        ends_at: i64,
+        texts: Vec<NoticeText>,
+        reason: ServiceReason,
+    },
+    MaintenanceCancel {
+        window_id: Uuid,
+        reason: ServiceReason,
+    },
+    MaintenanceEndNow {
+        window_id: Uuid,
+        reason: ServiceReason,
+    },
+    /// `revision` is the one the page read; a change in between makes the result `conflict`.
+    SwitchSet {
+        key: SwitchKey,
+        enabled: bool,
+        #[ts(type = "number")]
+        revision: i64,
+        reason: ServiceReason,
     },
 }
 impl From<ConsoleCommand> for OpsCommand {
@@ -84,6 +126,54 @@ impl From<ConsoleCommand> for OpsCommand {
                 completion_id,
                 reason,
             },
+            ConsoleCommand::NoticePublish {
+                notice_id,
+                notice_kind,
+                starts_at,
+                ends_at,
+                texts,
+                reason,
+            } => Self::NoticePublish {
+                notice_id,
+                notice_kind,
+                starts_at,
+                ends_at,
+                texts,
+                reason,
+            },
+            ConsoleCommand::NoticeWithdraw { notice_id, reason } => {
+                Self::NoticeWithdraw { notice_id, reason }
+            }
+            ConsoleCommand::MaintenanceSchedule {
+                window_id,
+                starts_at,
+                ends_at,
+                texts,
+                reason,
+            } => Self::MaintenanceSchedule {
+                window_id,
+                starts_at,
+                ends_at,
+                texts,
+                reason,
+            },
+            ConsoleCommand::MaintenanceCancel { window_id, reason } => {
+                Self::MaintenanceCancel { window_id, reason }
+            }
+            ConsoleCommand::MaintenanceEndNow { window_id, reason } => {
+                Self::MaintenanceEndNow { window_id, reason }
+            }
+            ConsoleCommand::SwitchSet {
+                key,
+                enabled,
+                revision,
+                reason,
+            } => Self::SwitchSet {
+                key,
+                enabled,
+                revision,
+                reason,
+            },
         }
     }
 }
@@ -105,6 +195,6 @@ pub struct CommandSubmission {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct CommandOutcome {
     pub result: CommandResult,
-    /// The sanction or daily record the command acted on.
+    /// The sanction, daily record, notice or maintenance window the command acted on.
     pub result_ref: Option<Uuid>,
 }

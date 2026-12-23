@@ -1319,3 +1319,42 @@ th.nowrap {
     outline: 2px solid;
   }
 }
+
+/* Notices, maintenance windows and feature switches (#300). */
+.service-state {
+  font-weight: 600;
+}
+.service-state--showing,
+.service-state--active,
+.service-state--off {
+  color: var(--color-danger);
+}
+.service-state--ended,
+.service-state--withdrawn,
+.service-state--cancelled {
+  color: var(--color-muted);
+  font-weight: 400;
+}
+.notice-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-md);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-size: 13px;
+}
+.notice-preview p {
+  margin: var(--space-xs) 0 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.field-problem {
+  display: block;
+  margin: 0;
+  color: var(--color-danger);
+  font-size: 13px;
+}
+.page-head > .observed + .button {
+  margin-left: var(--space-md);
+}

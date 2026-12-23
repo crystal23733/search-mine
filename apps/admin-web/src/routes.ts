@@ -17,6 +17,17 @@ export const MENU: { label: MessageKey; routes: Route[] }[] = [
         permission: "read_operations",
       },
       { path: "/live", label: "nav.live", permission: "read_operations" },
+      { path: "/notices", label: "nav.notices", permission: "read_operations" },
+      {
+        path: "/maintenance",
+        label: "nav.maintenance",
+        permission: "read_operations",
+      },
+      {
+        path: "/switches",
+        label: "nav.switches",
+        permission: "read_operations",
+      },
     ],
   },
   {
@@ -56,6 +67,9 @@ const DETAILS: { prefix: string; screen: Screen; under: string }[] = [
 export type Screen =
   | "dashboard"
   | "live"
+  | "notices"
+  | "maintenance"
+  | "switches"
   | "players"
   | "dailies"
   | "jobs"

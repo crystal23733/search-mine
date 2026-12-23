@@ -130,6 +130,9 @@ test("the owner invites a moderator, who sees only their own part", async () => 
   await expect(theirs.getByRole("navigation").getByRole("link")).toHaveText([
     "대시보드",
     "실시간 방·매치",
+    "공지",
+    "점검",
+    "기능 스위치",
     "이용자 검색",
     "데일리",
     "작업 현황",
@@ -182,6 +185,9 @@ test("changing a role ends that operator's session at once", async () => {
   await expect(theirs.getByRole("navigation").getByRole("link")).toHaveText([
     "대시보드",
     "실시간 방·매치",
+    "공지",
+    "점검",
+    "기능 스위치",
     "이용자 검색",
     "데일리",
     "작업 현황",
@@ -565,6 +571,114 @@ test("measures reach the game server, and one without an end needs the owner's f
   await expect(log).toContainText("메모 “신고 R-2291 확인”");
   await expect(log).toContainText("7일");
   await expect(log).toContainText("영구");
+});
+
+/** A `datetime-local` value this many seconds from now, in the browser's own time zone. */
+const later = (page: Page, seconds: number) =>
+  page.evaluate((ahead) => {
+    const date = new Date(Date.now() + ahead * 1000);
+    const pad = (value: number) => String(value).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }, seconds);
+/** The passkey step appears only when the last check is older than five minutes. */
+async function checkIfAsked(page: Page) {
+  const dialog = page.getByRole("dialog");
+  if (await dialog.getByRole("button", { name: "패스키로 재인증" }).count())
+    await reauthenticate(page);
+}
+
+test("notices, maintenance and switches reach the game and are written in the audit log", async () => {
+  const { page } = owner;
+  const dialog = page.getByRole("dialog");
+  await open(page, "공지");
+  await expect(page.getByText("30일 안의 공지가 없습니다.")).toBeVisible();
+  await page.getByRole("button", { name: "새 공지" }).click();
+  const publish = dialog.getByRole("button", { name: "공지 게시" });
+  await expect(publish).toBeDisabled();
+  await dialog.getByRole("radio", { name: "장애" }).check();
+  await dialog.getByLabel("끝나는 시각").fill(await later(page, 7_200));
+  await dialog.getByLabel("제목").fill("Rooms are slow");
+  await dialog.getByLabel("본문").fill("We are on it.\nBack soon.");
+  await dialog.getByRole("radio", { name: /한국어/ }).check();
+  await dialog.getByLabel("제목").fill("방이 느립니다");
+  await dialog.getByLabel("본문").fill("확인 중입니다.");
+  await expect(dialog.getByRole("region", { name: "미리보기" })).toContainText(
+    "방이 느립니다",
+  );
+  await dialog.getByLabel("사유 코드").selectOption("incident_response");
+  await shot(page, "22-notice-dialog");
+  await publish.click();
+  await expect(dialog).toBeHidden();
+  const slow = page.getByRole("row").filter({ hasText: "Rooms are slow" });
+  await expect(slow).toContainText("게시 중");
+  await expect(slow).toContainText("장애");
+  await expect(slow).toContainText("2개 언어");
+  await expect(slow).toContainText("첫 관리자");
+  await slow.getByRole("button", { name: "Rooms are slow 공지 철회" }).click();
+  await dialog.getByLabel("사유 코드").selectOption("issued_in_error");
+  await dialog.getByRole("button", { name: "공지 철회" }).click();
+  await expect(slow).toContainText("철회됨");
+  await expect(slow.getByRole("button")).toHaveCount(0);
+
+  await open(page, "점검");
+  await expect(
+    page.getByRole("region", { name: "현재 상태" }).getByText("열림"),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "점검 예약" }).click();
+  await dialog.getByRole("radio", { name: "시각 지정" }).check();
+  await dialog.getByLabel("시작 시각").fill(await later(page, 1_800));
+  await dialog.getByLabel("끝나는 시각").fill(await later(page, 1_860));
+  await dialog.getByLabel("제목").fill("Maintenance");
+  await dialog.getByLabel("본문").fill("Back within the hour.");
+  await dialog.getByLabel("사유 코드").selectOption("planned_maintenance");
+  const schedule = dialog.getByRole("button", { name: "점검 예약" });
+  await expect(dialog.getByText(/5분에서 24시간/)).toBeVisible();
+  await expect(schedule).toBeDisabled();
+  await dialog.getByLabel("끝나는 시각").fill(await later(page, 5_400));
+  await checkIfAsked(page);
+  await expect(schedule).toBeEnabled();
+  await schedule.click();
+  await expect(dialog).toBeHidden();
+  const planned = page.getByRole("row").filter({ hasText: "계획 점검" });
+  await expect(planned).toContainText("예정");
+  await expect(planned).toContainText("첫 관리자");
+  await shot(page, "23-maintenance");
+  await planned.getByRole("button", { name: /점검 취소/ }).click();
+  await dialog.getByLabel("사유 코드").selectOption("issued_in_error");
+  await checkIfAsked(page);
+  await dialog.getByRole("button", { name: "점검 취소" }).click();
+  await expect(planned).toContainText("취소됨");
+
+  await open(page, "기능 스위치");
+  const bots = page.getByRole("row").filter({ hasText: "봇 채우기" });
+  await expect(bots).toContainText("켜짐");
+  await expect(bots).toContainText("바뀐 적 없음");
+  await bots.getByRole("button", { name: "봇 채우기 끄기" }).click();
+  await expect(dialog).toContainText("10초가 지나도 봇을 넣지 않고");
+  await dialog.getByLabel("사유 코드").selectOption("incident_response");
+  await checkIfAsked(page);
+  await dialog.getByRole("button", { name: "끄기", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(bots).toContainText("꺼짐");
+  await expect(bots).toContainText("장애 대응");
+  await shot(page, "24-switches");
+  await bots.getByRole("button", { name: "봇 채우기 켜기" }).click();
+  await dialog.getByLabel("사유 코드").selectOption("issued_in_error");
+  await checkIfAsked(page);
+  await dialog.getByRole("button", { name: "켜기", exact: true }).click();
+  await expect(bots).toContainText("켜짐");
+
+  await open(page, "감사 로그");
+  const log = page.locator("tbody");
+  for (const action of [
+    "notice.publish",
+    "notice.withdraw",
+    "maintenance.schedule",
+    "maintenance.cancel",
+    "switch.set",
+  ])
+    await expect(log).toContainText(action);
+  await expect(log).toContainText("장애 대응");
 });
 
 test("an unattended session ends after thirty minutes", async () => {

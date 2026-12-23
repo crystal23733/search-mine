@@ -71,6 +71,8 @@ export function sessionView(change: Partial<SessionView> = {}): SessionView {
       "manage_operators",
       "issue_sanctions",
       "issue_permanent_sanctions",
+      "manage_notices",
+      "manage_service",
     ],
     now: NOW,
     idle_expires_at: NOW + 1_800,
@@ -453,6 +455,17 @@ export function fakeApi(change: Partial<AdminApi> = {}): AdminApi {
     })),
     liveRooms: vi.fn(async () => liveRooms()),
     liveMatches: vi.fn(async () => liveMatches()),
+    service: vi.fn(async () => ({
+      now: NOW,
+      live: {
+        state: "unavailable" as const,
+        observed_at: null,
+        snapshot: null,
+      },
+      notices: [],
+      windows: [],
+      switches: [],
+    })),
     ...change,
   };
 }

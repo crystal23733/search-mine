@@ -2,6 +2,9 @@ import type { ComponentType } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { Audit } from "./pages/Audit";
 import { Dailies } from "./pages/Dailies";
+import { Maintenance } from "./pages/Maintenance";
+import { Notices } from "./pages/Notices";
+import { Switches } from "./pages/Switches";
 import { Dashboard } from "./pages/Dashboard";
 import { Jobs } from "./pages/Jobs";
 import { Live } from "./pages/Live";
@@ -29,6 +32,9 @@ import { SignInLayout } from "./ui/templates/SignInLayout";
 const PAGES: Record<Screen, ComponentType<{ id: string }>> = {
   dashboard: Dashboard,
   live: Live,
+  notices: Notices,
+  maintenance: Maintenance,
+  switches: Switches,
   players: Players,
   player: Player,
   match: Match,

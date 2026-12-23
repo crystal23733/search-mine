@@ -1,5 +1,6 @@
 //! TS49/TS50: the console's sanction and daily record commands, from the operator's request to
 //! the signed command the game server receives and the audit rows on either side of it.
+//! TS52/TS53: the notice, maintenance and switch commands and the service page (#300).
 mod support;
 use axum::{
     Router,
@@ -760,5 +761,284 @@ async fn the_player_page_shows_a_year_of_measures_and_which_daily_records_are_ou
             (completions[1].to_string(), json!(false)),
         ]
     );
+    harness.close().await;
+}
+
+fn notice(id: Uuid, texts: Value) -> Value {
+    json!({"kind": "notice_publish", "notice_id": id, "notice_kind": "info", "starts_at": null,
+           "ends_at": START + 3_600, "texts": texts, "reason": "service_announcement"})
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL; executed in database CI"]
+async fn notices_need_a_moderator_and_maintenance_and_switches_an_owner_with_a_fresh_passkey() {
+    let (harness, stub, _) = harness().await;
+    // No recovery row: player data is closed, but service commands still go out.
+    let mut owner = harness.owner().await;
+    let mut moderator = harness.member(&mut owner, "moderator").await;
+    let mut viewer = harness.member(&mut owner, "viewer").await;
+    let id = Uuid::new_v4();
+    let english = json!([{"locale": "en", "title": " Heads up ", "body": "Rooms open later."}]);
+    let key = Uuid::new_v4();
+    let reply = send(
+        &harness,
+        &mut moderator,
+        json!({"command_key": key, "command": notice(id, english.clone()), "memo": "ticket 12"}),
+    )
+    .await;
+    assert_eq!(reply.body["result"], "applied");
+    // The game server gets the texts as they are stored.
+    assert_eq!(
+        stub.received.lock().unwrap()[0]["command"]["texts"][0]["title"],
+        "Heads up"
+    );
+    let rows = commands(&harness).await;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        (
+            &rows[0].0,
+            &rows[0].1,
+            rows[0].2.as_deref(),
+            rows[0].3.as_deref(),
+            rows[0].4
+        ),
+        (
+            &"notice.publish".to_owned(),
+            &"requested".to_owned(),
+            Some("service_announcement"),
+            Some(id.to_string().as_str()),
+            Some(key)
+        )
+    );
+    assert_eq!(
+        rows[0].5,
+        json!({"notice_kind": "info", "ends_at": (START + 3_600).to_string(), "locales": "en",
+               "memo": "ticket 12"})
+    );
+    assert_eq!(
+        (&rows[1].0, &rows[1].1),
+        (&"notice.publish".to_owned(), &"succeeded".to_owned())
+    );
+    send(
+        &harness,
+        &mut viewer,
+        submission(notice(Uuid::new_v4(), english.clone())),
+    )
+    .await
+    .error(403, "forbidden");
+    let switch = json!({"kind": "switch_set", "key": "bot_backfill", "enabled": false,
+                        "revision": 0, "reason": "incident_response"});
+    send(&harness, &mut moderator, submission(switch.clone()))
+        .await
+        .error(403, "forbidden");
+    harness.clock.advance(400);
+    send(&harness, &mut owner, submission(switch.clone()))
+        .await
+        .error(428, "reauth_required");
+    owner.reauthenticate().await;
+    // Shapes the game server would refuse never leave: no English text, a window under five
+    // minutes, and a retyped value no service command takes.
+    let bad = [
+        submission(notice(
+            Uuid::new_v4(),
+            json!([{"locale": "ko", "title": "안내", "body": "본문"}]),
+        )),
+        submission(
+            json!({"kind": "maintenance_schedule", "window_id": Uuid::new_v4(),
+                          "starts_at": START + 600, "ends_at": START + 840, "texts": english,
+                          "reason": "planned_maintenance"}),
+        ),
+        json!({"command_key": Uuid::new_v4(), "command": switch, "confirmation": "bot_backfill"}),
+    ];
+    for body in bad {
+        send(&harness, &mut owner, body).await.error(400, "invalid");
+    }
+    assert_eq!(stub.received.lock().unwrap().len(), 1);
+    let key = Uuid::new_v4();
+    let reply = send(
+        &harness,
+        &mut owner,
+        json!({"command_key": key, "command": switch}),
+    )
+    .await;
+    assert_eq!(reply.body["result"], "applied");
+    let rows = commands(&harness).await;
+    let asked = rows
+        .iter()
+        .find(|row| row.4 == Some(key) && row.1 == "requested")
+        .unwrap();
+    assert_eq!(
+        (asked.0.as_str(), asked.3.as_deref(), &asked.5),
+        (
+            "switch.set",
+            Some("bot_backfill"),
+            &json!({"enabled": "false", "revision": "0"})
+        )
+    );
+    assert_eq!(stub.received.lock().unwrap().len(), 2);
+    harness.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL; executed in database CI"]
+async fn the_service_page_shows_notices_windows_and_switches_with_their_state_and_operator() {
+    let (harness, _, _) = harness().await;
+    let mut owner = harness.owner().await;
+    let mut viewer = harness.member(&mut owner, "viewer").await;
+    let (operator, name): (Uuid, String) =
+        sqlx::query_as("SELECT id,display_name FROM ops_admin.operators WHERE role='owner'")
+            .fetch_one(&harness.root)
+            .await
+            .unwrap();
+    let insert = |kind: &'static str, starts: i64, ends: i64, withdrawn: Option<i64>| {
+        let root = harness.root.clone();
+        async move {
+            let id = Uuid::new_v4();
+            sqlx::query("INSERT INTO service_notices(id,kind,starts_at,ends_at,reason_code,created_by_operator,withdrawn_at,withdrawn_by_operator,withdraw_reason_code,command_key)
+                VALUES($1,$2,now()+make_interval(secs=>$3),now()+make_interval(secs=>$4),'service_announcement',$5,now()+make_interval(secs=>$6),CASE WHEN $6 IS NULL THEN NULL ELSE $5 END,CASE WHEN $6 IS NULL THEN NULL ELSE 'issued_in_error' END,gen_random_uuid())")
+                .bind(id)
+                .bind(kind)
+                .bind(starts as f64)
+                .bind(ends as f64)
+                .bind(operator)
+                .bind(withdrawn.map(|at| at as f64))
+                .execute(&root)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO service_notice_texts(notice_id,locale,title,body) VALUES($1,'ko','안내','본문'),($1,'en','Notice','Body')")
+                .bind(id)
+                .execute(&root)
+                .await
+                .unwrap();
+            id
+        }
+    };
+    const DAY: i64 = 86_400;
+    let showing = insert("info", -60, 3_600, None).await;
+    let ahead = insert("incident", 600, 7_200, None).await;
+    let withdrawn = insert("info", -7_200, 3_600, Some(-60)).await;
+    let ended = insert("info", -2 * DAY, -DAY, None).await;
+    insert("info", -50 * DAY, -40 * DAY, None).await;
+    let paused = insert("maintenance", -120, 600, None).await;
+    let called_off = insert("maintenance", 900, 1_800, Some(-30)).await;
+    for (notice, cancelled) in [(paused, false), (called_off, true)] {
+        sqlx::query("INSERT INTO maintenance_windows(id,notice_id,starts_at,ends_at,reason_code,created_by_operator,cancelled_at,closed_by_operator,close_reason_code,command_key)
+            SELECT $1,id,starts_at,ends_at,'planned_maintenance',$2,CASE WHEN $3 THEN withdrawn_at END,CASE WHEN $3 THEN $2 END,CASE WHEN $3 THEN 'issued_in_error' END,gen_random_uuid() FROM service_notices WHERE id=$1")
+            .bind(notice)
+            .bind(operator)
+            .bind(cancelled)
+            .execute(&harness.root)
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE service_switches SET enabled=false,revision=2,reason_code='abuse_mitigation',updated_by_operator=$1,updated_at=now()-interval '30 seconds' WHERE key='ads'")
+        .bind(operator)
+        .execute(&harness.root)
+        .await
+        .unwrap();
+    // Not player data: it stays open while a recovery is checked.
+    let page = viewer.get("/api/service").await.ok();
+    let notices: Vec<(String, String, String)> = page["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|notice| {
+            (
+                notice["id"].as_str().unwrap().to_owned(),
+                notice["kind"].as_str().unwrap().to_owned(),
+                notice["state"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let expected = [
+        (called_off, "maintenance", "withdrawn"),
+        (ahead, "incident", "scheduled"),
+        (showing, "info", "showing"),
+        (paused, "maintenance", "showing"),
+        (withdrawn, "info", "withdrawn"),
+        (ended, "info", "ended"),
+    ]
+    .map(|(id, kind, state)| (id.to_string(), kind.to_owned(), state.to_owned()));
+    assert_eq!(notices, expected);
+    let first = &page["notices"][1];
+    assert_eq!(first["created_by"], json!(name));
+    assert_eq!(first["withdrawn_by"], Value::Null);
+    assert_eq!(first["reason"], "service_announcement");
+    // English first, then the order the game offers its languages in.
+    assert_eq!(
+        first["texts"],
+        json!([{"locale": "en", "title": "Notice", "body": "Body"},
+               {"locale": "ko", "title": "안내", "body": "본문"}])
+    );
+    assert_eq!(page["notices"][4]["withdrawn_by"], json!(name));
+    let windows: Vec<(String, String)> = page["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|window| {
+            (
+                window["id"].as_str().unwrap().to_owned(),
+                window["state"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        windows,
+        [
+            (called_off.to_string(), "cancelled".to_owned()),
+            (paused.to_string(), "active".to_owned())
+        ]
+    );
+    assert_eq!(page["windows"][0]["closed_by"], json!(name));
+    assert_eq!(page["windows"][0]["close_reason"], "issued_in_error");
+    assert_eq!(page["windows"][1]["ended_early"], false);
+    let switches = page["switches"].as_array().unwrap();
+    let keys: Vec<_> = switches
+        .iter()
+        .map(|row| row["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "quick_match",
+            "friend_rooms",
+            "multiplayer_rooms",
+            "bot_backfill",
+            "daily_official",
+            "player_reports",
+            "ads"
+        ]
+    );
+    assert_eq!(
+        (
+            &switches[6]["enabled"],
+            &switches[6]["revision"],
+            &switches[6]["reason"],
+            &switches[6]["updated_by"]
+        ),
+        (
+            &json!(false),
+            &json!(2),
+            &json!("abuse_mitigation"),
+            &json!(name)
+        )
+    );
+    assert!(switches[6]["updated_at"].is_i64());
+    assert_eq!(
+        (
+            &switches[0]["enabled"],
+            &switches[0]["updated_by"],
+            &switches[0]["updated_at"]
+        ),
+        (&json!(true), &Value::Null, &Value::Null)
+    );
+    // The console's own clock, which moved while the operators signed in.
+    assert!(page["now"].as_i64().unwrap() >= START);
+    assert_eq!(page["live"]["state"], "unavailable");
+    harness
+        .browser()
+        .get("/api/service")
+        .await
+        .error(401, "unauthenticated");
     harness.close().await;
 }

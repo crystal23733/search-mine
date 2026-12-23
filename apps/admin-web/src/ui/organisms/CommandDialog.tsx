@@ -42,6 +42,8 @@ export interface CommandDialogProps<Reason extends string> {
   reauth: boolean;
   /** The account whose name is typed again before a measure without an end. */
   retype?: AccountSummary;
+  /** False while the fields in `children` are incomplete. */
+  complete?: boolean;
   command(reason: Reason): ConsoleCommand;
   onClose(): void;
   onFailed?(code: AdminErrorCode): void;
@@ -59,6 +61,7 @@ export function CommandDialog<Reason extends string>({
   reasonLabel,
   reasonPrefix,
   retype,
+  complete = true,
   command,
   onDone,
   children,
@@ -71,7 +74,8 @@ export function CommandDialog<Reason extends string>({
   const [keys] = useState(() => new CommandKeys());
   const length = memoLength(memo);
   const fits = memoFits(memo);
-  const ready = reason !== "" && fits && (!retype || confirms(typed, retype));
+  const ready =
+    complete && reason !== "" && fits && (!retype || confirms(typed, retype));
 
   async function send() {
     if (reason === "") return;

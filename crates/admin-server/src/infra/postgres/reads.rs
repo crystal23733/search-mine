@@ -2,7 +2,7 @@
 //! each row as the contract's JSON, so the selected columns are all that can leave it.
 use super::db;
 use crate::{
-    domain::{AdminError, SanctionRow, SearchCursor},
+    domain::{AdminError, SanctionRow, SearchCursor, ServiceRows},
     ports::{PortFuture, ReadModel},
 };
 use liar_admin_protocol::{
@@ -284,6 +284,37 @@ impl ReadModel for PgReadModel {
             .fetch_all(&self.pool)
             .await
             .map_err(db)
+        })
+    }
+
+    fn service(&self) -> PortFuture<'_, ServiceRows> {
+        Box::pin(async move {
+            let (notices, windows, switches) = tokio::try_join!(
+                self.many(sqlx::query_scalar(
+                    "SELECT to_jsonb(v) FROM (
+                       SELECT id,kind,state,starts_at,ends_at,withdrawn_at,reason_code AS reason,
+                              created_by_operator AS created_by,withdrawn_by_operator AS withdrawn_by,texts
+                       FROM ops_read.service_notices ORDER BY starts_at DESC,id LIMIT 50) v"
+                )),
+                self.many(sqlx::query_scalar(
+                    "SELECT to_jsonb(v) FROM (
+                       SELECT id,state,starts_at,ends_at,ended_early,reason_code AS reason,
+                              close_reason_code AS close_reason,created_by_operator AS created_by,
+                              closed_by_operator AS closed_by
+                       FROM ops_read.maintenance_windows ORDER BY starts_at DESC,id LIMIT 50) v"
+                )),
+                self.many(sqlx::query_scalar(
+                    "SELECT to_jsonb(v) FROM (
+                       SELECT key,enabled,revision,reason_code AS reason,updated_at,
+                              updated_by_operator AS updated_by
+                       FROM ops_read.service_switches) v"
+                )),
+            )?;
+            Ok(ServiceRows {
+                notices,
+                windows,
+                switches,
+            })
         })
     }
 }

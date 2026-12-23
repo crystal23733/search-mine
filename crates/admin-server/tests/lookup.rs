@@ -819,14 +819,19 @@ async fn the_read_role_reaches_views_only_and_changes_nothing() {
         .await
         .unwrap();
     // Each name here was reviewed: the fixed reason words a player is shown about a measure,
-    // a fixed job result word and a public rules version.
+    // a fixed job result word, a public rules version and the fixed reason words of notices,
+    // maintenance windows and switches.
     assert_eq!(
         columns,
         [
             "account_sanctions.lift_reason_code",
             "account_sanctions.reason_code",
             "job_runs.result_code",
-            "match_summary.rules_hash"
+            "maintenance_windows.close_reason_code",
+            "maintenance_windows.reason_code",
+            "match_summary.rules_hash",
+            "service_notices.reason_code",
+            "service_switches.reason_code"
         ]
     );
     harness.close().await;

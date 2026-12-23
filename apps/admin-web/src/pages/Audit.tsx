@@ -45,11 +45,24 @@ function query(choices: Choices): AuditFilter {
 }
 
 /** A command is recorded with the reason the player is told, which has its own names. */
-const REASON_PREFIXES = ["reason", "action_reason", "reversal_reason"];
+const REASON_PREFIXES = [
+  "reason",
+  "action_reason",
+  "reversal_reason",
+  "service_reason",
+];
 
 function Detail({ event }: { event: AuditEventView }) {
-  const { t, label } = useAdmin();
+  const { t, label, locale } = useAdmin();
   const { from, to, role, duration, result, memo } = event.detail;
+  const { notice_kind, starts_at, ends_at, locales, enabled } = event.detail;
+  const at = (seconds: string) => dateTime(Number(seconds), locale);
+  const span =
+    ends_at &&
+    t("audit.window", {
+      from: starts_at ? at(starts_at) : t("time.now"),
+      to: at(ends_at),
+    });
   const change = from && to ? t("audit.role_change", { from, to }) : role;
   const code = event.reason_code;
   const reason =
@@ -62,6 +75,10 @@ function Detail({ event }: { event: AuditEventView }) {
     reason,
     change,
     duration && label("duration", duration),
+    notice_kind && label("notice_kind", notice_kind),
+    span,
+    locales,
+    enabled && t(enabled === "true" ? "audit.switch_on" : "audit.switch_off"),
     result && label("command_result", result),
     memo && t("audit.memo", { memo }),
   ].filter(Boolean);

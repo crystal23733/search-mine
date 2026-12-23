@@ -1,6 +1,6 @@
 //! Boundaries the operator use cases depend on. Adapters live in `infra`.
 use crate::domain::{
-    AdminError, AuditRecord, SanctionRow, SearchCursor, SessionTimes, SubjectDigest,
+    AdminError, AuditRecord, SanctionRow, SearchCursor, ServiceRows, SessionTimes, SubjectDigest,
 };
 use liar_admin_protocol::{
     AccountMatch, AccountSummary, AuditEventView, AuditOutcome, DailyDay, DailyRecord, JobRunView,
@@ -270,6 +270,9 @@ pub trait ReadModel: Send + Sync {
     fn job_runs(&self) -> PortFuture<'_, Vec<JobRunView>>;
     /// Names of the given accounts that still exist and have one; empty during a recovery.
     fn nicknames(&self, ids: Vec<Uuid>) -> PortFuture<'_, Vec<(Uuid, String)>>;
+    /// Notices and windows still to come or ended within 30 days, and every switch. About the
+    /// service, not about anyone, so readable during a recovery.
+    fn service(&self) -> PortFuture<'_, ServiceRows>;
 }
 
 /// The game server's private operations listener. Any failure is `LiveUnavailable`.

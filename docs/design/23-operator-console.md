@@ -707,7 +707,7 @@ stateDiagram-v2
 | `maintenance_cancel` / `maintenance_end_now` | `window_id`, `reason` | owner |
 | `switch_set` | `key`(7개), `enabled`, `revision`(읽은 값), `reason` | owner |
 
-- **ID**: `notice_id`·`window_id`는 admin-server가 만든다. 점검 예약은 같은 ID로 `maintenance` 종류 공지를 함께 만든다. 그 공지는 예약 순간부터 점검이 끝날 때까지 보인다.
+- **ID**: `notice_id`·`window_id`는 콘솔 대화상자가 만든다([#300](https://github.com/crystal23733/search-mine/issues/300) 계약). 점검 예약은 같은 ID로 `maintenance` 종류 공지를 함께 만든다. 그 공지는 예약 순간부터 점검이 끝날 때까지 보인다.
 - **사유 코드**: `planned_maintenance`·`incident_response`·`service_announcement`·`abuse_mitigation`·`issued_in_error` 하나를 모든 P4 명령에 쓴다. 메모는 게임 서버로 보내지 않는다.
 - **문구 검사**(ops-protocol 한 함수를 두 서버가 쓴다): 언어는 8언어 allowlist 안에서 겹치지 않고 en이 있어야 한다. 앞뒤 공백을 지우고 NFC로 맞춘다. 제목은 1~40 grapheme·160바이트, 본문은 1~280 grapheme·1120바이트이고 본문만 줄바꿈(`\n`)을 4개까지 쓴다. 제어·zero-width·방향 제어 문자는 거절한다. 화면은 문구를 텍스트로만 그리고 링크를 만들지 않는다.
 - **시간 검사**: 형식이 틀리면(`ends_at ≤ starts_at`, 공지 30일 초과, 점검 5분 미만·24시간 초과) 400이다. 지금 시각과 비교하는 검사는 DB 시각으로 하고 결과 `conflict`로 남긴다. 시작이 60초보다 과거이거나 30일보다 뒤, 끝이 이미 지난 경우다.
@@ -738,6 +738,23 @@ stateDiagram-v2
 - **응답 모양**: 로비는 503 `{"error":"maintenance"|"feature_disabled"}`, 다인 방은 503 `RoomPayload::Error`의 같은 두 코드, 데일리는 503 `{"code":"daily_maintenance"|"daily_feature_disabled"}`다.
 - **`bot_backfill` off**: 10초가 지난 대기표도 봇을 받지 않고 사람끼리만 짝을 짓는다. 다시 켜면 다음 tick에 지난 대기표가 봇을 받는다. `player_reports`·`ads`는 서버 진입이 없고 service-status로만 알린다(신고 API는 P5).
 - **service-status**: `GET /api/v1/service-status?locale=<8언어>`. `locale`이 없으면 en, 다른 값이나 다른 query는 400 `{"error":"malformed"}`다. 쿠키를 읽지 않고 `Cache-Control: public, max-age=15`로 답한다. 공개 nginx도 이 경로의 200만 15초 캐시로 두고 나머지 `/api/`는 `no-store` 그대로다. 본문은 `{v:1, server_time, notices, maintenance, features}`다. `notices`는 지금 보이는 공지(시작 순, 최대 3개)의 `{id, kind(info·incident·maintenance), locale, title, body, starts_at, ends_at}`이고 요청 언어가 없으면 en 문구와 `locale:"en"`을 준다. `maintenance`는 진행 중인 창 또는 가장 먼저 시작할 창의 `{starts_at, ends_at, active}`이거나 null이다. `features`는 스위치 7개의 켜짐 값만이다. 운영자·사유·revision·메모는 없다. DB가 없는 구성에서는 503 `{"error":"unavailable"}`이고, 화면은 이때 광고를 요청하지 않는다(fail-closed).
+
+**콘솔 명령과 화면 계약 ([#300](https://github.com/crystal23733/search-mine/issues/300), P4-3).** 운영자 화면은 제재와 같은 `POST /api/commands`로 P4 명령 여섯 개를 보낸다.
+
+- **권한**: `manage_notices`(moderator)는 공지 게시·철회, `manage_service`(owner, 재인증)는 점검 예약·취소·즉시 종료와 스위치 변경이다. 세 화면의 조회는 `read_operations`(viewer)다. 게임 서버도 `required_role`로 다시 확인한다.
+- **처리 순서**: 세션·명령 상한(시간당 30회)·명령별 권한(`manage_service`는 재인증, 403·428) → 본문 검사(빈 키·메모, `checked()`의 문구·시간 형식, 재입력 값이 오면 400) → 감사 `requested` → 정규화한 명령 전송 → 결과 감사 → 응답. 복구 격리는 보지 않는다. 이용자 데이터가 아니고, 복구 중에도 점검을 걸어야 할 수 있기 때문이다.
+- **ID**: 공지·창 ID는 대화상자가 열릴 때 한 번 만들고 `command_key`와 따로 둔다. 문구를 고쳐 키가 바뀌어도 ID는 그대로다. 응답을 못 받은 게시가 실제로는 적용됐다면 고친 재전송은 이미 쓰인 ID라 `conflict`가 되어 같은 공지가 둘로 늘지 않는다. 대화상자를 닫으면 ID도 버린다.
+- **감사**: 동작은 `notice.publish`·`notice.withdraw`·`maintenance.schedule`·`maintenance.cancel`·`maintenance.end_now`·`switch.set`이다. 대상은 `notice`·`maintenance_window`(ID)와 `switch`(키), `reason_code`는 서비스 사유 코드다. `requested`의 detail은 게시가 `notice_kind`·`starts_at`(지금 시작이면 없음)·`ends_at`·`locales`, 예약이 `starts_at`·`ends_at`·`locales`, 스위치가 `enabled`·`revision`이고 메모를 더한다. 문구 자체는 게임 DB 공지에 1년 남으므로 감사에 복사하지 않는다. 결과 대응과 감사 보정은 제재 명령과 같고, 결과에 `conflict`가 있다.
+- **조회** `GET /api/service`: 조회 상한을 쓰고 격리 중에도 열리며 감사를 남기지 않는다. 본문은 `{now, live, notices, windows, switches}`다.
+  - `notices`: 아직 보이거나 시작 전이거나, 끝나거나 철회된 지 30일 안의 공지를 시작 최신순 50개. `{id, kind, state(scheduled·showing·ended·withdrawn), starts_at, ends_at, withdrawn_at, reason, created_by, withdrawn_by, texts}`.
+  - `windows`: 같은 기준의 점검 창. `{id, state(scheduled·active·ended·cancelled), starts_at, ends_at, ended_early, reason, created_by, closed_by, close_reason}`.
+  - `switches`: 7개 `{key, enabled, revision, reason, updated_at, updated_by}`. 바뀐 적 없으면 사유·시각·변경자가 null이다.
+  - 운영자는 지금 이름으로 보이고 지워진 운영자는 null이다. 상태는 view가 DB 시각으로 계산한다. view는 `ops_read.service_notices`·`ops_read.maintenance_windows`·`ops_read.service_switches`다.
+- **화면**: 메뉴 운영 그룹에 공지·점검·기능 스위치를 더한다. 권한이 없는 버튼은 보이지 않는다(viewer는 조회만, moderator는 공지까지).
+  - `/notices`: 상태·종류·기간·en 제목·언어 수·작성자 표. 시작 전이거나 보이는 안내·장애 공지에만 철회 버튼이 있다. 점검 공지는 점검 화면에서 닫는다. 새 공지 대화상자는 종류(안내·장애), 시작(지금 또는 시각), 끝, 8언어 중 고른 언어의 제목·본문(남은 글자 수, en 필수), 사유, 메모 순서다. 문구는 텍스트로만 보이고 링크를 만들지 않는다.
+  - `/maintenance`: 현재 입장 상태와 진행 매치 수(관측 시각), 점검 창 표. 예약 버튼과 시작 전 창의 취소, 진행 중 창의 지금 종료 버튼이 있고 모두 재인증을 거친다. 예약 대화상자는 시작·끝(5분~24시간)과 8언어 안내 문구다. 이 화면은 10초마다 백그라운드로 다시 읽는다.
+  - `/switches`: 키마다 이름, 끄면 생기는 일, 상태, 마지막 변경자·사유·시각, 켜기·끄기 버튼(재인증)이다. `conflict`면 "다른 변경이 먼저 반영됐습니다"를 보이고 표를 다시 읽어 최신 revision으로 다시 시도하게 한다.
+  - 시각 입력은 운영자 브라우저 시간대이고 표시는 24시간제와 시간대 이름이다. 결과 문구와 응답 없음·거절 안내는 제재 대화상자와 같다.
 
 ### 방·매치 운영 (FR24)
 

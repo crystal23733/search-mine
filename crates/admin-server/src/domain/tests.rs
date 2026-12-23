@@ -789,16 +789,20 @@ mod commands {
             ),
         ];
         for (command, action, target, reason, duration) in cases {
-            let audited = Audited::of(&command).unwrap();
+            let audited = Audited::of(&command);
             assert_eq!(audited.action, action);
             assert_eq!(audited.target, target);
             assert_eq!(audited.reason, reason);
-            assert_eq!(audited.duration, duration);
+            let facts: Vec<_> = duration
+                .map(|duration: SanctionDuration| ("duration", duration.as_str().to_owned()))
+                .into_iter()
+                .collect();
+            assert_eq!(audited.facts, facts);
         }
         assert_eq!(AuditTarget::Sanction(id).parts().0, "sanction");
         assert_eq!(AuditTarget::DailyRecord(id).parts().0, "daily_record");
         let asked = AuditDetail::Command {
-            duration: Some(SanctionDuration::Days7),
+            facts: vec![("duration", "7d".into())],
             memo: Some("seen in R-2291".into()),
         };
         assert_eq!(
@@ -806,7 +810,7 @@ mod commands {
             json!({"duration": "7d", "memo": "seen in R-2291"})
         );
         let bare = AuditDetail::Command {
-            duration: None,
+            facts: Vec::new(),
             memo: None,
         };
         assert_eq!(bare.json(), json!({}));
@@ -832,7 +836,7 @@ mod commands {
             Uuid::from_u128(1),
             Uuid::from_u128(2),
             key,
-            &Audited::of(&command).unwrap(),
+            &Audited::of(&command),
             None,
         );
         assert_eq!(asked.command_key, Some(key));
@@ -874,26 +878,179 @@ mod commands {
     }
 
     #[test]
-    fn the_console_has_no_audit_shape_for_notice_maintenance_or_switch_commands_yet() {
-        use liar_ops_protocol::service::{ServiceReason, SwitchKey};
-        for command in [
-            OpsCommand::NoticeWithdraw {
-                notice_id: ACCOUNT,
-                reason: ServiceReason::IssuedInError,
+    fn notice_maintenance_and_switch_commands_have_their_own_permissions_and_audit_shape() {
+        use liar_ops_protocol::service::{NoticeKind, NoticeText, ServiceReason, SwitchKey};
+        let id = Uuid::from_u128(7);
+        let texts = vec![
+            NoticeText {
+                locale: "en".into(),
+                title: "Heads up".into(),
+                body: "Rooms open later.".into(),
             },
-            OpsCommand::MaintenanceEndNow {
-                window_id: ACCOUNT,
-                reason: ServiceReason::PlannedMaintenance,
+            NoticeText {
+                locale: "ko".into(),
+                title: "안내".into(),
+                body: "방은 나중에 열립니다.".into(),
             },
-            OpsCommand::SwitchSet {
-                key: SwitchKey::Ads,
-                enabled: false,
-                revision: 0,
-                reason: ServiceReason::AbuseMitigation,
-            },
-        ] {
-            // The command service refuses a command without one before writing anything.
-            assert_eq!(Audited::of(&command), None, "{}", command.kind());
+        ];
+        let publish = |starts_at| OpsCommand::NoticePublish {
+            notice_id: id,
+            notice_kind: NoticeKind::Incident,
+            starts_at,
+            ends_at: NOW + 3_600,
+            texts: texts.clone(),
+            reason: ServiceReason::IncidentResponse,
+        };
+        let withdraw = OpsCommand::NoticeWithdraw {
+            notice_id: id,
+            reason: ServiceReason::IssuedInError,
+        };
+        let schedule = OpsCommand::MaintenanceSchedule {
+            window_id: id,
+            starts_at: NOW + 600,
+            ends_at: NOW + 1_800,
+            texts: texts.clone(),
+            reason: ServiceReason::PlannedMaintenance,
+        };
+        let cancel = OpsCommand::MaintenanceCancel {
+            window_id: id,
+            reason: ServiceReason::PlannedMaintenance,
+        };
+        let end = OpsCommand::MaintenanceEndNow {
+            window_id: id,
+            reason: ServiceReason::PlannedMaintenance,
+        };
+        let switch = OpsCommand::SwitchSet {
+            key: SwitchKey::BotBackfill,
+            enabled: false,
+            revision: 4,
+            reason: ServiceReason::AbuseMitigation,
+        };
+        for command in [publish(None), withdraw.clone()] {
+            assert_eq!(
+                command_permission(&command, false),
+                Permission::ManageNotices
+            );
+            assert_eq!(entry_permission(&command), Permission::ManageNotices);
         }
+        for command in [
+            schedule.clone(),
+            cancel.clone(),
+            end.clone(),
+            switch.clone(),
+        ] {
+            assert_eq!(
+                command_permission(&command, false),
+                Permission::ManageService
+            );
+            assert_eq!(entry_permission(&command), Permission::ManageService);
+            assert_eq!(prerequisite(&command), Prerequisite::Nothing);
+        }
+        let lift = OpsCommand::SanctionLift {
+            sanction_id: id,
+            reason: ReversalReason::IssuedInError,
+        };
+        // A lift is admitted as a moderator's and asks for more once its target is read.
+        assert_eq!(entry_permission(&lift), Permission::IssueSanctions);
+        let facts = |pairs: &[(&'static str, &str)]| -> Vec<(&'static str, String)> {
+            pairs
+                .iter()
+                .map(|(name, value)| (*name, (*value).to_owned()))
+                .collect()
+        };
+        let ends = (NOW + 3_600).to_string();
+        let cases = [
+            (
+                publish(Some(NOW)),
+                AuditAction::NoticePublished,
+                AuditTarget::Notice(id),
+                "incident_response",
+                facts(&[
+                    ("notice_kind", "incident"),
+                    ("starts_at", &NOW.to_string()),
+                    ("ends_at", &ends),
+                    ("locales", "en,ko"),
+                ]),
+            ),
+            (
+                publish(None),
+                AuditAction::NoticePublished,
+                AuditTarget::Notice(id),
+                "incident_response",
+                facts(&[
+                    ("notice_kind", "incident"),
+                    ("ends_at", &ends),
+                    ("locales", "en,ko"),
+                ]),
+            ),
+            (
+                withdraw,
+                AuditAction::NoticeWithdrawn,
+                AuditTarget::Notice(id),
+                "issued_in_error",
+                Vec::new(),
+            ),
+            (
+                schedule,
+                AuditAction::MaintenanceScheduled,
+                AuditTarget::MaintenanceWindow(id),
+                "planned_maintenance",
+                facts(&[
+                    ("starts_at", &(NOW + 600).to_string()),
+                    ("ends_at", &(NOW + 1_800).to_string()),
+                    ("locales", "en,ko"),
+                ]),
+            ),
+            (
+                cancel,
+                AuditAction::MaintenanceCancelled,
+                AuditTarget::MaintenanceWindow(id),
+                "planned_maintenance",
+                Vec::new(),
+            ),
+            (
+                end,
+                AuditAction::MaintenanceEnded,
+                AuditTarget::MaintenanceWindow(id),
+                "planned_maintenance",
+                Vec::new(),
+            ),
+            (
+                switch,
+                AuditAction::SwitchChanged,
+                AuditTarget::Switch(SwitchKey::BotBackfill),
+                "abuse_mitigation",
+                facts(&[("enabled", "false"), ("revision", "4")]),
+            ),
+        ];
+        for (command, action, target, reason, expected) in cases {
+            let audited = Audited::of(&command);
+            assert_eq!(audited.action, action, "{}", command.kind());
+            assert_eq!(audited.target, target);
+            assert_eq!(audited.reason, reason);
+            assert_eq!(audited.facts, expected, "{}", command.kind());
+        }
+        let asked = AuditDetail::Command {
+            facts: facts(&[("enabled", "false"), ("revision", "4")]),
+            memo: Some("queue stuck".into()),
+        };
+        assert_eq!(
+            asked.json(),
+            json!({"enabled": "false", "revision": "4", "memo": "queue stuck"})
+        );
+        for target in [
+            AuditTarget::Notice(id),
+            AuditTarget::MaintenanceWindow(id),
+            AuditTarget::Switch(SwitchKey::Ads),
+        ] {
+            let (kind, reference) = target.parts();
+            assert_eq!(AuditTarget::command(kind, &reference), Some(target));
+        }
+        assert_eq!(
+            AuditTarget::parts(&AuditTarget::Switch(SwitchKey::Ads)).1,
+            "ads"
+        );
+        assert_eq!(AuditTarget::command("switch", "lights"), None);
+        assert_eq!(AuditTarget::command("notice", "ads"), None);
     }
 }

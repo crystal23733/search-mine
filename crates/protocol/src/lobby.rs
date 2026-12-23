@@ -30,6 +30,10 @@ pub enum LobbyErrorCode {
     Full,
     Stale,
     AccountRestricted,
+    /// An operator maintenance window is under way.
+    Maintenance,
+    /// An operator switched this way into play off.
+    FeatureDisabled,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]

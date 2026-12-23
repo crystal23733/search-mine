@@ -167,6 +167,10 @@ async fn authenticated_lobby_http_reads_real_nickname_and_logout_cancels_an_init
             registry: registry.clone(),
             bots: BotExecutor::new(1, Arc::new(CoreBotFactory)).unwrap(),
             journal: writer.clone(),
+            admission: Arc::new(liar_server::admission::ServiceControl::fixed(
+                liar_server::admission::ServiceSnapshot::open(),
+                Arc::new(liar_server::auth::SystemAuthClock),
+            )),
         },
         LobbyAuthentication {
             authorities: lobby,

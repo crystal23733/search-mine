@@ -1,3 +1,6 @@
+use liar_server::admission::{
+    PgServiceSource, ServiceControl, disabled_service_status_router, service_status_router,
+};
 use liar_server::auth::*;
 use liar_server::consent::*;
 use liar_server::daily::*;
@@ -123,6 +126,13 @@ async fn serve() -> ServerResult {
         liar_server::recovery::ensure_serving(&auth_pool)
             .await
             .map_err(|_| "Database is quarantined or unverified")?;
+        // Read before serving, so a window under way is enforced from the first request.
+        let control = ServiceControl::load(
+            Arc::new(PgServiceSource::new(auth_pool.clone())),
+            auth_clock.clone(),
+        )
+        .await
+        .map_err(|_| "Service state unavailable")?;
         let store = PgAuthStore::new(auth_pool.clone());
         tokio::spawn(async move {
             let clock = SystemAuthClock;
@@ -237,6 +247,7 @@ async fn serve() -> ServerResult {
                 bots: BotExecutor::new(lobby_config.bot_workers, Arc::new(CoreBotFactory))
                     .map_err(|_| "Bot initialization failed")?,
                 journal: writer.clone(),
+                admission: Arc::new(control.clone()),
             },
             LobbyAuthentication {
                 authorities: lobby_authorities,
@@ -265,7 +276,8 @@ async fn serve() -> ServerResult {
                     .with_access(
                         ops.as_ref()
                             .map_or(CommandAccess::Disabled, |ops| ops.commands),
-                    ),
+                    )
+                    .with_refresh(Arc::new(control.clone())),
             ));
         }
         live = Some(Arc::new(RuntimeLive {
@@ -276,6 +288,7 @@ async fn serve() -> ServerResult {
             connection_limit: online.connections,
             owner: result_owner.clone(),
             clock: auth_clock.clone(),
+            admission: Arc::new(control.clone()),
         }));
         let lobby = lobby_router(
             service,
@@ -355,7 +368,10 @@ async fn serve() -> ServerResult {
             sessions.clone(),
             runtime.security.clone(),
             DailyAuthentication::new(daily_tickets, auth_clock),
-            gate,
+            DailyGates {
+                sanctions: gate,
+                admission: Arc::new(control.clone()),
+            },
             daily_config.requests,
         )
         .map_err(|_| "Daily HTTP initialization failed")?;
@@ -372,6 +388,7 @@ async fn serve() -> ServerResult {
             .merge(optional_events)
             .merge(daily)
             .merge(rankings)
+            .merge(service_status_router(control))
     } else {
         disabled_auth_router()
             .merge(disabled_lobby_router())
@@ -380,6 +397,7 @@ async fn serve() -> ServerResult {
             .merge(disabled_consent_router())
             .merge(disabled_optional_event_router())
             .merge(disabled_daily_router())
+            .merge(disabled_service_status_router())
     };
     // Install process signals before accepting requests; setup failure follows the fatal exit path.
     let shutdown = shutdown_signal().map_err(|_| "OS shutdown handler unavailable")?;

@@ -1,4 +1,5 @@
 //! HTTP composition root. Domain logic is owned by liar-core.
+pub mod admission;
 pub mod auth;
 pub mod consent;
 pub mod daily;
@@ -33,7 +34,8 @@ pub fn app(pool: Option<PgPool>) -> Router {
             .merge(me::disabled_me_router())
             .merge(consent::disabled_consent_router())
             .merge(events::disabled_optional_event_router())
-            .merge(daily::disabled_daily_router()),
+            .merge(daily::disabled_daily_router())
+            .merge(admission::disabled_service_status_router()),
     )
 }
 pub fn app_with_auth(pool: Option<PgPool>, auth: Router) -> Router {

@@ -199,6 +199,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .ok_or("fixture seed")?;
     let connection_slots = ConnectionSlots::new(32).map_err(|_| "fixture WebSocket slots")?;
+    let admission = liar_server::admission::ServiceControl::load(
+        Arc::new(liar_server::admission::PgServiceSource::new(pool.clone())),
+        clock.clone(),
+    )
+    .await
+    .map_err(|_| "fixture service state")?;
     let lobby = LobbyService::new_with_round_connections(
         LobbyLimits {
             capacity: 32,
@@ -214,6 +220,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             registry: registry.clone(),
             bots: BotExecutor::new(2, Arc::new(CoreBotFactory)).map_err(|_| "fixture bots")?,
             journal: writer.clone(),
+            admission: Arc::new(admission.clone()),
         },
         LobbyAuthentication {
             authorities,
@@ -257,8 +264,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(me_router(Arc::new(PgMeReader::with_workers(pool.clone(),clock.clone(),me_workers.clone())),sessions.clone(),security.clone(),MeAuthentication{authorities:me_authorities.clone(),clock:clock.clone(),workers:me_workers},4).map_err(|_| "fixture my info HTTP")?)
         .merge(consent_router(Arc::new(PgConsentStore::new(pool.clone(),clock.clone())),Arc::new(DisabledConsentVerifier),sessions.clone(),security.clone(),ConsentAuthentication{authorities:me_authorities.clone(),clock:clock.clone()},4).map_err(|_| "fixture consent HTTP")?)
         .merge(optional_event_router(Arc::new(PgOptionalEventStore::new(pool.clone(),clock.clone())),sessions.clone(),security.clone(),OptionalEventAuthentication{authorities:me_authorities,clock:clock.clone()},4).map_err(|_| "fixture optional event HTTP")?)
-        .merge(daily_router(daily_repository,daily_workers,sessions.clone(),security,DailyAuthentication::new(daily_tickets,clock.clone()),Arc::new(PgSanctionGate::new(pool.clone())),4).map_err(|_| "fixture daily HTTP")?)
+        .merge(daily_router(daily_repository,daily_workers,sessions.clone(),security,DailyAuthentication::new(daily_tickets,clock.clone()),liar_server::daily::DailyGates{sanctions:Arc::new(PgSanctionGate::new(pool.clone())),admission:Arc::new(admission.clone())},4).map_err(|_| "fixture daily HTTP")?)
         .merge(rankings)
+        .merge(liar_server::admission::service_status_router(admission))
         .merge(websocket_router_with_slots(ORIGIN, sessions, registry, connection_slots).map_err(|_| "fixture WebSocket")?)
         .merge(
             Router::new()

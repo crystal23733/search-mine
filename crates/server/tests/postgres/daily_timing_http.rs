@@ -23,7 +23,13 @@ impl TimingHttp {
             sessions,
             security.clone(),
             DailyAuthentication::new(tickets.clone(), clock.clone()),
-            Arc::new(liar_server::sanctions::PgSanctionGate::new(pool.clone())),
+            liar_server::daily::DailyGates {
+                sanctions: Arc::new(liar_server::sanctions::PgSanctionGate::new(pool.clone())),
+                admission: Arc::new(liar_server::admission::ServiceControl::fixed(
+                    liar_server::admission::ServiceSnapshot::open(),
+                    Arc::new(liar_server::auth::SystemAuthClock),
+                )),
+            },
             4,
         )
         .unwrap();
@@ -212,7 +218,15 @@ async fn missing_gap_ttl_restart_and_too_fast_tickets_only_store_completion() {
                     Arc::new(PgSessionReader::new(f.store.clone(), f.clock.clone())),
                     f.security.clone(),
                     DailyAuthentication::new(f.tickets.clone(), f.clock.clone()),
-                    Arc::new(liar_server::sanctions::PgSanctionGate::new(f.pool.clone())),
+                    liar_server::daily::DailyGates {
+                        sanctions: Arc::new(liar_server::sanctions::PgSanctionGate::new(
+                            f.pool.clone(),
+                        )),
+                        admission: Arc::new(liar_server::admission::ServiceControl::fixed(
+                            liar_server::admission::ServiceSnapshot::open(),
+                            Arc::new(liar_server::auth::SystemAuthClock),
+                        )),
+                    },
                     4,
                 )
                 .unwrap();

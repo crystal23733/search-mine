@@ -19,8 +19,8 @@ use liar_server::{
     operations::{
         Accepted, CommandAccess, CommandFuture, CommandRefusal, CommandService, CommandStore,
         DailyState, Forbidden, LiveSource, NoticeState, OpsConfigError, PlayWithdrawal,
-        SanctionKind, SanctionState, StoreRefusal, Stored, WindowState, command_digest,
-        invalidate_result, lift_result, load_ops_config, maintenance_close_result,
+        SanctionKind, SanctionState, ServiceRefresh, StoreRefusal, Stored, WindowState,
+        command_digest, invalidate_result, lift_result, load_ops_config, maintenance_close_result,
         notice_withdraw_result, ops_router, ops_router_with_commands, publish_result, reset_result,
         restore_result, sanction_result, schedule_result, switch_result,
     },
@@ -833,4 +833,79 @@ async fn operations_access_keeps_sanctions_closed_and_carries_eight_language_not
     oversized.extend(std::iter::repeat_n(b' ', 16 * 1024 - large.len() + 1));
     let (status, _) = send(&router, post(&oversized)).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[derive(Default)]
+struct Refresh(std::sync::atomic::AtomicUsize);
+impl ServiceRefresh for Refresh {
+    fn refresh(&self) -> CommandFuture<'_, ()> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async {})
+    }
+}
+
+#[tokio::test]
+async fn memory_is_read_again_only_after_an_operations_command_first_applies() {
+    let publish = notice(vec![notice_text("en", "Update", "Body")]);
+    let lift = OpsCommand::SanctionLift {
+        sanction_id: ACCOUNT,
+        reason: ReversalReason::AppealAccepted,
+    };
+    for (role, command, answer, refreshed) in [
+        (
+            Role::Moderator,
+            publish.clone(),
+            stored("notice_publish", CommandResult::Applied, true),
+            1,
+        ),
+        // A retried key, nothing changed, or another kind of command leaves memory alone.
+        (
+            Role::Moderator,
+            publish.clone(),
+            stored("notice_publish", CommandResult::Applied, false),
+            0,
+        ),
+        (
+            Role::Moderator,
+            publish.clone(),
+            stored("notice_publish", CommandResult::Conflict, true),
+            0,
+        ),
+        (
+            Role::Owner,
+            OpsCommand::SwitchSet {
+                key: SwitchKey::Ads,
+                enabled: false,
+                revision: 0,
+                reason: ServiceReason::AbuseMitigation,
+            },
+            stored("switch_set", CommandResult::Unchanged, true),
+            0,
+        ),
+        (
+            Role::Moderator,
+            lift,
+            stored("sanction_lift", CommandResult::Applied, true),
+            0,
+        ),
+    ] {
+        let refresh = Arc::new(Refresh::default());
+        let service = CommandService::new(
+            Store::answering(answer.clone()),
+            Arc::new(Withdrawal::default()),
+        )
+        .with_refresh(refresh.clone());
+        assert_eq!(
+            service.run(request(role, command.clone())).await,
+            Ok(answer.unwrap().receipt),
+            "{}",
+            command.kind()
+        );
+        assert_eq!(
+            refresh.0.load(std::sync::atomic::Ordering::SeqCst),
+            refreshed,
+            "{}",
+            command.kind()
+        );
+    }
 }

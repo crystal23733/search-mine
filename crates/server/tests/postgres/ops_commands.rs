@@ -887,3 +887,111 @@ async fn notices_and_windows_go_a_year_after_they_end_and_the_serving_role_canno
     }
     db.drop().await;
 }
+
+struct Nobody;
+impl PlayWithdrawal for Nobody {
+    fn withdraw(&self, _: Uuid) {}
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL; executed in database CI"]
+async fn the_game_server_reads_service_state_after_each_command_and_again_on_restart() {
+    use liar_protocol::notices::ServiceNoticeKind;
+    use liar_server::{
+        admission::{AdmissionGate, GateState, PgServiceSource, ServiceControl},
+        auth::SystemAuthClock,
+    };
+    let db = Fresh::create().await;
+    let now = clock(&db).await;
+    let source = Arc::new(PgServiceSource::new(db.serving.clone()));
+    let control = ServiceControl::load(source.clone(), Arc::new(SystemAuthClock))
+        .await
+        .unwrap();
+    assert_eq!(control.state(), GateState::Open);
+    assert!(SwitchKey::ALL.into_iter().all(|key| control.enabled(key)));
+    assert!(control.status("en").notices.is_empty());
+    let service = CommandService::new(
+        Arc::new(PgCommands::new(db.serving.clone())),
+        Arc::new(Nobody),
+    )
+    .with_refresh(Arc::new(control.clone()));
+    let run = |role: Role, command: OpsCommand| {
+        let operator = if role == Role::Owner {
+            OWNER
+        } else {
+            MODERATOR
+        };
+        service.run(CommandRequest {
+            command_key: Uuid::new_v4(),
+            actor: OpsActor {
+                operator_id: operator,
+                role,
+            },
+            command,
+        })
+    };
+
+    let notice = Uuid::new_v4();
+    let applied = run(Role::Moderator, publish(notice, None, now + 3600)).await;
+    assert_eq!(applied.unwrap().result, CommandResult::Applied);
+    let status = control.status("ko");
+    assert_eq!(status.notices.len(), 1);
+    assert_eq!(
+        (
+            status.notices[0].kind,
+            status.notices[0].locale.as_str(),
+            status.notices[0].title.as_str()
+        ),
+        (ServiceNoticeKind::Info, "ko", "공지")
+    );
+
+    // A window that starts now closes entry before the reply comes back.
+    let window = Uuid::new_v4();
+    let scheduled = run(Role::Owner, schedule(window, now, now + 600)).await;
+    assert_eq!(scheduled.unwrap().result, CommandResult::Applied);
+    assert_eq!(control.state(), GateState::Paused);
+    let status = control.status("en");
+    assert!(status.maintenance.unwrap().active);
+    assert!(
+        status
+            .notices
+            .iter()
+            .any(|shown| shown.kind == ServiceNoticeKind::Maintenance)
+    );
+    let switched = run(
+        Role::Owner,
+        OpsCommand::SwitchSet {
+            key: SwitchKey::Ads,
+            enabled: false,
+            revision: 0,
+            reason: ServiceReason::AbuseMitigation,
+        },
+    )
+    .await;
+    assert_eq!(switched.unwrap().result, CommandResult::Applied);
+    assert!(!control.enabled(SwitchKey::Ads));
+
+    // A restarted server reads the same state from the database.
+    let restarted = ServiceControl::load(source.clone(), Arc::new(SystemAuthClock))
+        .await
+        .unwrap();
+    assert_eq!(restarted.state(), GateState::Paused);
+    assert!(!restarted.enabled(SwitchKey::Ads));
+    assert_eq!(restarted.status("ko").notices, control.status("ko").notices);
+
+    let ended = run(Role::Owner, close(window, true)).await;
+    assert_eq!(ended.unwrap().result, CommandResult::Applied);
+    assert_eq!(control.state(), GateState::Open);
+    assert!(control.status("en").maintenance.is_none());
+    let withdrawn = run(
+        Role::Moderator,
+        OpsCommand::NoticeWithdraw {
+            notice_id: notice,
+            reason: ServiceReason::IssuedInError,
+        },
+    )
+    .await;
+    assert_eq!(withdrawn.unwrap().result, CommandResult::Applied);
+    assert!(control.status("en").notices.is_empty());
+    db.drop().await;
+}

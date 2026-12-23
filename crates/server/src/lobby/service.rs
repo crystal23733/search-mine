@@ -1,6 +1,7 @@
 use super::admission::{AdmissionWork, Job};
 use super::*;
 use crate::{
+    admission::{AdmissionGate, Entry, GateState, Refusal},
     auth::AuthClock,
     online::{
         AdmissionJournal, AuthorityRegistry, BotExecutor, ConnectionAuthority, ConnectionSlots,
@@ -11,6 +12,7 @@ use liar_core::{
     bot::Difficulty,
     game::{PreparedEngine, RuleEngine},
 };
+use liar_ops_protocol::service::SwitchKey;
 use liar_protocol::online::OnlineError;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -70,11 +72,19 @@ pub struct LobbyMatchServices {
     pub registry: Arc<MatchRegistry>,
     pub bots: Arc<BotExecutor>,
     pub journal: Arc<dyn AdmissionJournal>,
+    /// Maintenance and feature switches, asked under the lobby's own lock.
+    pub admission: Arc<dyn AdmissionGate>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LobbyServiceError {
     Policy(LobbyError),
     Online(OnlineError),
+    Admission(Refusal),
+}
+impl From<Refusal> for LobbyServiceError {
+    fn from(refusal: Refusal) -> Self {
+        Self::Admission(refusal)
+    }
 }
 impl From<LobbyError> for LobbyServiceError {
     fn from(error: LobbyError) -> Self {
@@ -121,6 +131,8 @@ struct Failure {
 }
 struct ServiceState {
     draining: bool,
+    /// Whether the last look at the gate found a window under way.
+    paused: bool,
     policy: LobbyState,
     rooms: rooms::RoomState,
     leases: HashMap<Uuid, ConnectionAuthority>,
@@ -138,6 +150,7 @@ pub struct LobbyService {
     registry: Arc<MatchRegistry>,
     bots: Arc<BotExecutor>,
     journal: Arc<dyn AdmissionJournal>,
+    pub(super) admission: Arc<dyn AdmissionGate>,
     authentication: LobbyAuthentication,
     round_connections: Option<ConnectionSlots>,
 }
@@ -200,6 +213,7 @@ impl LobbyService {
             registry,
             bots,
             journal,
+            admission,
         } = matches;
         if !(1..=4096).contains(&limits.capacity)
             || !(1..=64).contains(&limits.workers)
@@ -215,6 +229,7 @@ impl LobbyService {
         let service = Arc::new(Self {
             inner: Mutex::new(ServiceState {
                 draining: false,
+                paused: false,
                 policy: LobbyState::new(limits.capacity)?,
                 rooms: rooms::RoomState::new(limits.capacity)?,
                 leases: HashMap::new(),
@@ -230,6 +245,7 @@ impl LobbyService {
             registry,
             bots,
             journal,
+            admission,
             authentication,
             round_connections,
         });
@@ -292,7 +308,7 @@ impl LobbyService {
         difficulty: Difficulty,
     ) -> Result<LobbyView, LobbyServiceError> {
         let account = authority.account();
-        self.change(authority, true, |policy, now| {
+        self.change(authority, Some(Entry::QuickMatch), true, |policy, now| {
             let id = match policy.status(account) {
                 Some(LobbyStatus::Queued { id, .. }) => id,
                 _ => Uuid::new_v4(),
@@ -306,7 +322,7 @@ impl LobbyService {
         authority: &ConnectionAuthority,
     ) -> Result<LobbyView, LobbyServiceError> {
         let account = authority.account();
-        self.change(authority, true, |policy, now| {
+        self.change(authority, Some(Entry::FriendRoom), true, |policy, now| {
             if matches!(
                 policy.status(account),
                 Some(LobbyStatus::Room { own_seat: 0, .. })
@@ -330,7 +346,7 @@ impl LobbyService {
         code: RoomCode,
     ) -> Result<LobbyView, LobbyServiceError> {
         let account = authority.account();
-        self.change(authority, true, |policy, now| {
+        self.change(authority, Some(Entry::FriendRoom), true, |policy, now| {
             policy.join_room(account, code, now)?;
             Ok(())
         })
@@ -342,7 +358,8 @@ impl LobbyService {
         ready: bool,
     ) -> Result<LobbyView, LobbyServiceError> {
         let account = authority.account();
-        self.change(authority, false, |policy, now| {
+        let entry = ready.then_some(Entry::FriendReady);
+        self.change(authority, entry, false, |policy, now| {
             policy.ready(account, room, ready, now)?;
             Ok(())
         })
@@ -353,7 +370,7 @@ impl LobbyService {
         identity: LobbyIdentity,
     ) -> Result<LobbyView, LobbyServiceError> {
         let account = authority.account();
-        self.change(authority, false, |policy, now| {
+        self.change(authority, None, false, |policy, now| {
             if let Some(status) = policy.status(account) {
                 let current = LobbyView::Waiting(status).identity();
                 if current != Some(identity) {
@@ -383,6 +400,7 @@ impl LobbyService {
     fn change(
         &self,
         authority: &ConnectionAuthority,
+        entry: Option<Entry>,
         may_join: bool,
         apply: impl FnOnce(&mut LobbyState, u64) -> Result<(), LobbyServiceError>,
     ) -> Result<LobbyView, LobbyServiceError> {
@@ -401,6 +419,9 @@ impl LobbyService {
             || (),
         )?;
         self.advance(&mut inner, now)?;
+        if let Some(entry) = entry {
+            self.admission.admit(entry)?;
+        }
         let result = self.authentication.authorities.with_authority(
             authority,
             self.authentication.clock.now(),
@@ -466,6 +487,17 @@ impl LobbyService {
         Ok(())
     }
     fn advance(&self, inner: &mut ServiceState, now: u64) -> Result<(), LobbyServiceError> {
+        // A window that has just started clears waiting play; what is already starting goes on.
+        let paused = self.admission.state() == GateState::Paused;
+        if paused && !inner.paused {
+            inner.policy.close_waiting();
+            inner.rooms.close_waiting();
+            Self::release_inactive(inner);
+        }
+        inner.paused = paused;
+        inner
+            .policy
+            .set_backfill(self.admission.enabled(SwitchKey::BotBackfill));
         self.discard_revoked(inner, now)?;
         inner.policy.tick(now)?;
         inner.rooms.advance(&self.authentication, now)?;

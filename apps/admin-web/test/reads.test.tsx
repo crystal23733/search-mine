@@ -79,6 +79,29 @@ describe("dashboard", () => {
     expect(tile("24시간 완료 매치")).toContain("1,284중단 17 · 신규 계정 0");
   });
 
+  it("tells a maintenance window ahead from one under way", async () => {
+    for (const [admission, text] of [
+      ["scheduled", "점검 예정 · 아직 열림"],
+      ["paused", "점검 중 · 새 입장 없음"],
+    ] as const) {
+      await show(
+        {
+          dashboard: async () =>
+            dashboardView({
+              live: {
+                state: "available",
+                observed_at: NOW - 2,
+                snapshot: liveSnapshot({ observed_at: NOW - 2, admission }),
+              },
+            }),
+        },
+        "/",
+      );
+      expect(tile("입장")).toContain(text);
+      cleanup();
+    }
+  });
+
   it("reads again every ten seconds in the background and marks a late or stale view", async () => {
     const dashboard = vi.fn(async () => dashboardView());
     const services = await show({ dashboard }, "/dashboard");

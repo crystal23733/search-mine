@@ -541,6 +541,20 @@ impl RoomPolicy {
         Ok(())
     }
 
+    /// Closes every room without a round; rooms preparing, playing or showing results stay.
+    pub fn close_waiting(&mut self) {
+        let membership = &mut self.membership;
+        self.rooms.retain(|_, room| {
+            if !matches!(room.phase, Phase::Waiting) {
+                return true;
+            }
+            for member in &room.members {
+                membership.remove(&member.account);
+            }
+            false
+        });
+    }
+
     /// Takes an account out of a room whose round has not started, as if it had left. A room
     /// that is playing or showing results keeps the account, so a running round is not touched.
     pub fn withdraw_before_play(&mut self, account: Uuid, now: u64) -> bool {

@@ -118,6 +118,8 @@ pub enum RoomWireError {
     Conflict,
     RateLimited,
     Unavailable,
+    Maintenance,
+    FeatureDisabled,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]

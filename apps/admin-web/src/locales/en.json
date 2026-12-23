@@ -234,6 +234,8 @@
   "dashboard.activity_closed": "Hidden during the recovery check",
   "dashboard.all_jobs": "See all →",
   "admission.open": "Open",
+  "admission.scheduled": "Maintenance ahead · still open",
+  "admission.paused": "Maintenance · nothing new starts",
   "admission.draining": "Draining · no new entries",
   "recovery.active": "Cleared · readable",
   "recovery.quarantined": "Quarantined · player data closed",

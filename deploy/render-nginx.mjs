@@ -46,6 +46,7 @@ map "$status:$uri" $response_cache {
     default $document_cache;
     ~^200:/assets/[a-zA-Z0-9_/-]+-[a-zA-Z0-9_-]+\\.(?:js|css|wasm)$ "public, max-age=31536000, immutable";
     ~^200:/(?:core/|icons/|art/signal-mines/|manifest\\.webmanifest|service-worker\\.js|robots\\.txt|sitemap\\.xml) "no-cache";
+    "200:/api/v1/service-status" "public, max-age=15";
     ~^[0-9]+:/(?:api/|health/) "no-store";
 }
 map $http_upgrade $connection_upgrade {

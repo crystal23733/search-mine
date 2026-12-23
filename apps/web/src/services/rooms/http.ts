@@ -1,3 +1,4 @@
+import { AccountRestricted } from "../restriction";
 import {
   MAX_ROOM_OUTPUT_BYTES,
   ROOM_PROTOCOL_VERSION,
@@ -56,7 +57,13 @@ export function createRoomsHttp(
       throw new AuthError("auth_required");
     if (response.status !== 200 && payload.type === "error")
       throw new RoomFailure(payload.error);
-    if (response.status !== 200 || payload.type === "error")
+    if (response.status === 403 && payload.type === "restricted")
+      throw new AccountRestricted(payload.restriction);
+    if (
+      response.status !== 200 ||
+      payload.type === "error" ||
+      payload.type === "restricted"
+    )
       throw new RoomFailure("malformed");
     return payload;
   }

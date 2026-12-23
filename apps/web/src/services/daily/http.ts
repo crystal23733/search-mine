@@ -10,6 +10,7 @@ import {
   dateValue,
   decodeDefinition,
   decodeFailure,
+  decodeRestricted,
   decodeHeartbeat,
   decodeOwn,
   decodeRankings,
@@ -19,7 +20,8 @@ import {
   metadataValue,
   sameMetadata,
 } from "./decode";
-import { int, uuid } from "../wire-decode";
+import { int, object, uuid } from "../wire-decode";
+import { AccountRestricted } from "../restriction";
 import { DailyFailure, type DailyApi } from "./types";
 const statuses = {
   daily_invalid: 400,
@@ -68,6 +70,11 @@ export function createDailyHttp(
       });
       const raw = await readJsonResponse(response, signal, 64 * 1024);
       if (!response.ok) {
+        if (
+          response.status === 403 &&
+          object(raw).code === "account_restricted"
+        )
+          throw new AccountRestricted(decodeRestricted(raw).restriction);
         const { code } = decodeFailure(raw);
         if (statuses[code] !== response.status)
           throw new DailyFailure("unavailable");
@@ -77,7 +84,11 @@ export function createDailyHttp(
       if (response.status !== 200) throw new DailyFailure("unavailable");
       return decode(raw);
     } catch (error) {
-      if (error instanceof DailyFailure || error instanceof AuthError)
+      if (
+        error instanceof DailyFailure ||
+        error instanceof AuthError ||
+        error instanceof AccountRestricted
+      )
         throw error;
       throw new DailyFailure(signal.aborted ? "cancelled" : "unavailable");
     }

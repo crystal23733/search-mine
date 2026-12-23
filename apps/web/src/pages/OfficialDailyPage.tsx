@@ -18,6 +18,7 @@ import { Dialog } from "../ui/atoms/Dialog";
 import { NavLink } from "../ui/molecules/NavLink";
 import { Board } from "../ui/organisms/Board";
 import { MatchLayout } from "../ui/templates/MatchLayout";
+import { RestrictionNotice } from "../ui/organisms/RestrictionNotice";
 export function OfficialDailyPage() {
   const { services, t, locale } = useUi();
   const controller = useMemo(
@@ -148,7 +149,10 @@ export function OfficialDailyPage() {
         {state.status === "submitting" && (
           <output>{t("official.submitting")}</output>
         )}
-        {state.status === "error" && (
+        {state.restriction && (
+          <RestrictionNotice restriction={state.restriction} />
+        )}
+        {state.status === "error" && !state.restriction && (
           <p role="alert">{t("official.unavailable")}</p>
         )}
         {state.status === "interrupted" && (

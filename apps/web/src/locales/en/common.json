@@ -482,5 +482,20 @@
   "rooms.rank": "Rank {{rank}}",
   "rooms.tied": "Tied for {{rank}}",
   "rooms.dnf": "Did not finish",
-  "rooms.anonymous": "Anonymous player"
+  "rooms.anonymous": "Anonymous player",
+  "restriction.title": "Your account is restricted",
+  "restriction.until": "Online matches and the official daily challenge are unavailable until {{end}}.",
+  "restriction.permanent": "Online matches and the official daily challenge are unavailable until the restriction is lifted.",
+  "restriction.kind": "Restriction",
+  "restriction.kind.play_suspension": "Play suspension",
+  "restriction.ends": "Ends",
+  "restriction.noEnd": "When lifted",
+  "restriction.reason": "Reason",
+  "restriction.reason.offensive_nickname": "Offensive nickname",
+  "restriction.reason.offensive_room_name": "Offensive room name",
+  "restriction.reason.abusive_play": "Play that disrupts a game",
+  "restriction.reason.cheating_suspected": "Suspected cheating",
+  "restriction.still": "Local practice, the tutorial and My info, including consent, signing out and deleting your account, are still available.",
+  "restriction.appeal": "If you think this is a mistake, contact us at the address in the Terms.",
+  "restriction.practice": "Practice locally"
 }

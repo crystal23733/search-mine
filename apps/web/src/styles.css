@@ -974,6 +974,35 @@ input[type="checkbox"]:checked::before {
   padding: 0.75rem 0;
   border-bottom: 1px solid var(--color-border);
 }
+/* A refused online entry: readable at 360px, every link a full touch target. */
+.restriction-notice {
+  margin-block: var(--space-md);
+  overflow-wrap: anywhere;
+}
+.restriction-notice h2 {
+  margin-top: 0;
+}
+.restriction-notice dl > div {
+  margin-block: var(--space-sm);
+}
+.restriction-notice dt {
+  font-weight: 700;
+  color: var(--color-accent);
+}
+.restriction-notice dd {
+  margin: 4px 0 0;
+}
+.restriction-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm) var(--space-md);
+}
+.restriction-links a {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  text-decoration: underline;
+}
 .offline-notice {
   margin: var(--space-lg);
   padding: var(--space-lg);

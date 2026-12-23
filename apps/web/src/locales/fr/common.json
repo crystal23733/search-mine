@@ -482,5 +482,20 @@
   "rooms.rank": "Place {{rank}}",
   "rooms.tied": "Ex æquo à la place {{rank}}",
   "rooms.dnf": "N’a pas terminé",
-  "rooms.anonymous": "Joueur anonyme"
+  "rooms.anonymous": "Joueur anonyme",
+  "restriction.title": "Votre compte fait l’objet d’une restriction",
+  "restriction.until": "Les parties en ligne et le défi quotidien officiel sont indisponibles jusqu’au {{end}}.",
+  "restriction.permanent": "Les parties en ligne et le défi quotidien officiel sont indisponibles jusqu’à la levée de la restriction.",
+  "restriction.kind": "Restriction",
+  "restriction.kind.play_suspension": "Suspension de jeu",
+  "restriction.ends": "Fin",
+  "restriction.noEnd": "À la levée",
+  "restriction.reason": "Motif",
+  "restriction.reason.offensive_nickname": "Pseudo offensant",
+  "restriction.reason.offensive_room_name": "Nom de salon offensant",
+  "restriction.reason.abusive_play": "Jeu qui perturbe une partie",
+  "restriction.reason.cheating_suspected": "Soupçon de triche",
+  "restriction.still": "L’entraînement local, le tutoriel et Mes informations, y compris le consentement, la déconnexion et la suppression du compte, restent disponibles.",
+  "restriction.appeal": "Si vous pensez qu’il s’agit d’une erreur, contactez-nous à l’adresse indiquée dans les Conditions.",
+  "restriction.practice": "S’entraîner en local"
 }

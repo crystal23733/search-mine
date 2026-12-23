@@ -18,6 +18,7 @@ import {
   text,
   uuid,
 } from "../wire-decode";
+import { decodeRestriction } from "../restriction";
 
 export const roomError = one(
   "malformed",
@@ -186,6 +187,11 @@ function payload(value: unknown): RoomPayload {
       );
     case "error":
       return struct({ type: one("error"), error: roomError })(value);
+    case "restricted":
+      return struct({
+        type: one("restricted"),
+        restriction: decodeRestriction,
+      })(value);
     default:
       return fail();
   }

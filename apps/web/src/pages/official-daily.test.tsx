@@ -18,6 +18,7 @@ import { OfficialDailyPage } from "./OfficialDailyPage";
 import type { AppServices } from "../services/ports";
 import type { AuthState } from "../services/auth/types";
 import type { DailyChallengeApi } from "../services/daily/official";
+import { AccountRestricted } from "../services/restriction";
 async function setup(guest = false) {
   const base = dailyTestPorts(),
     view = officialView();
@@ -276,5 +277,34 @@ test("a verified completion replaces the running timing hint beside the finished
   expect(
     screen.getAllByText("Completion and server time verified"),
   ).toHaveLength(2);
+  s.unmount();
+});
+test("a suspended account sees why the official start was refused instead of an outage", async () => {
+  const s = await setup();
+  s.start.mockRejectedValueOnce(
+    new AccountRestricted({
+      kind: "play_suspension",
+      ends_at: 1_800_000_000,
+      reason: "abusive_play",
+    }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Start official challenge" }),
+  );
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Confirm and start",
+    }),
+  );
+  const notice = await screen.findByRole("region", {
+    name: "Your account is restricted",
+  });
+  expect(within(notice).getByRole("alert").textContent).toMatch(
+    /^Online matches and the official daily challenge are unavailable until January 15, 2027/,
+  );
+  expect(notice.textContent).toContain("Play that disrupts a game");
+  expect(screen.queryByText(/could not|unavailable right now/i)).toBeNull();
+  expect(screen.queryByRole("grid")).toBeNull();
+  expect(s.core.init).not.toHaveBeenCalled();
   s.unmount();
 });

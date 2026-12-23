@@ -20,6 +20,7 @@ import {
   text,
   uuid,
 } from "../wire-decode";
+import { decodeRestriction } from "../restriction";
 import { decodeRulesSnapshot } from "../rules-decode";
 const v = one(PROTOCOL_VERSION),
   u16 = int(65535),
@@ -248,6 +249,10 @@ export function decodeRankings(
   }
   return d;
 }
+export const decodeRestricted = struct({
+  code: one("account_restricted"),
+  restriction: decodeRestriction,
+});
 export const decodeFailure = struct({
   code: one(
     "daily_invalid",

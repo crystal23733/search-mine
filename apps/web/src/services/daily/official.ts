@@ -1,3 +1,5 @@
+import type { AccountRestriction } from "@liar/protocol";
+import { restrictionOf } from "../restriction";
 import type { DailyCore } from "@liar/core-bridge";
 import {
   DAILY_SEED_VERSION,
@@ -47,6 +49,8 @@ export interface OfficialDailyState {
   rules: RulesSnapshot | null;
   timing: boolean;
   warning: boolean;
+  /** The suspension that refused the last start or submission; cleared by any other change. */
+  restriction: AccountRestriction | null;
 }
 const initial = (): OfficialDailyState => ({
   generation: 0,
@@ -58,6 +62,7 @@ const initial = (): OfficialDailyState => ({
   rules: null,
   timing: false,
   warning: false,
+  restriction: null,
 });
 interface Dependencies {
   auth: Pick<AuthPort, "account" | "revision" | "connected" | "subscribe">;
@@ -106,7 +111,12 @@ export class OfficialDailyController {
   }
   private publish(patch: Partial<OfficialDailyState>) {
     if (this.disposed) return;
-    this.state = { ...this.state, ...patch };
+    const settled = "status" in patch && !("restriction" in patch);
+    this.state = {
+      ...this.state,
+      ...(settled ? { restriction: null } : {}),
+      ...patch,
+    };
     for (const listener of this.listeners) listener();
   }
   private current(owner = this.owner, request = this.request) {
@@ -277,14 +287,18 @@ export class OfficialDailyController {
         }
       });
       await run.start();
-    } catch {
+    } catch (cause) {
       if (this.current(owner, request)) {
         if (this.grant) this.attempt = "";
         this.stopBeat?.();
         this.stopBeat = undefined;
         this.release?.();
         this.release = undefined;
-        this.publish({ status: "error", timing: false });
+        this.publish({
+          status: "error",
+          timing: false,
+          restriction: restrictionOf(cause),
+        });
       }
     }
   }
@@ -403,8 +417,9 @@ export class OfficialDailyController {
           disposition: reply.disposition,
           warning,
         });
-    } catch {
-      if (this.current(owner, request)) this.publish({ status: "pending" });
+    } catch (cause) {
+      if (this.current(owner, request))
+        this.publish({ status: "pending", restriction: restrictionOf(cause) });
     }
   }
   async retry() {

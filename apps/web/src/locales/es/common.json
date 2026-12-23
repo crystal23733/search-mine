@@ -482,5 +482,20 @@
   "rooms.rank": "Puesto {{rank}}",
   "rooms.tied": "Empate en el puesto {{rank}}",
   "rooms.dnf": "No terminó",
-  "rooms.anonymous": "Jugador anónimo"
+  "rooms.anonymous": "Jugador anónimo",
+  "restriction.title": "Tu cuenta tiene una restricción",
+  "restriction.until": "Las partidas en línea y el desafío diario oficial no están disponibles hasta el {{end}}.",
+  "restriction.permanent": "Las partidas en línea y el desafío diario oficial no están disponibles hasta que se levante la restricción.",
+  "restriction.kind": "Restricción",
+  "restriction.kind.play_suspension": "Suspensión de juego",
+  "restriction.ends": "Termina",
+  "restriction.noEnd": "Cuando se levante",
+  "restriction.reason": "Motivo",
+  "restriction.reason.offensive_nickname": "Apodo ofensivo",
+  "restriction.reason.offensive_room_name": "Nombre de sala ofensivo",
+  "restriction.reason.abusive_play": "Juego que perjudica la partida",
+  "restriction.reason.cheating_suspected": "Sospecha de trampas",
+  "restriction.still": "La práctica local, el tutorial y Mi información, incluidos el consentimiento, cerrar sesión y eliminar la cuenta, siguen disponibles.",
+  "restriction.appeal": "Si crees que es un error, escríbenos a la dirección de contacto de las Condiciones.",
+  "restriction.practice": "Practicar sin conexión"
 }

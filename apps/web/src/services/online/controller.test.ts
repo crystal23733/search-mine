@@ -5,6 +5,7 @@ import { OnlineController, type OnlineAuth } from "./controller";
 import { OnlineFailure, type OnlineConnection, type OnlinePort } from "./types";
 import { matchId, view } from "../../../test/online-fixture";
 import type { RequestOwner } from "../auth/requests";
+import { AccountRestricted } from "../restriction";
 afterEach(() => vi.useRealTimers());
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -928,5 +929,32 @@ test("own attack confirmation comes from the live applied ACK, not submission or
     error: null,
   });
   expect(s.controller.read().confirmedAttack).toBe(command.command_id);
+  s.controller.dispose();
+});
+test("a suspended account's refused queue keeps the restriction until starting over clears it", async () => {
+  const s = setup();
+  await s.controller.start();
+  const restriction = {
+    kind: "play_suspension",
+    ends_at: null,
+    reason: "cheating_suspected",
+  } as const;
+  vi.mocked(s.port.lobby).mockRejectedValueOnce(
+    new AccountRestricted(restriction),
+  );
+  await s.controller.join("normal");
+  expect(s.controller.read()).toMatchObject({
+    status: "error",
+    error: "account_restricted",
+    restriction,
+  });
+  await s.controller.join("normal");
+  expect(s.port.lobby).toHaveBeenCalledTimes(2);
+  await s.controller.start();
+  expect(s.controller.read()).toMatchObject({
+    status: "ready",
+    error: null,
+    restriction: null,
+  });
   s.controller.dispose();
 });

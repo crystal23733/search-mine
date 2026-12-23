@@ -10,6 +10,7 @@ import type {
 import { deferred, officialView } from "../../../test/official-daily";
 import { createActivity } from "../activity";
 import { createDailyRecords, dailyId } from "../daily-records";
+import { AccountRestricted } from "../restriction";
 import { OfficialDailyController, type DailyChallengeApi } from "./official";
 function setup() {
   let account: string | null = "account-a",
@@ -512,5 +513,27 @@ test("an aborted old heartbeat cannot change the new account run or its sequence
   expect(s.c.read()).toMatchObject({ status: "playing", timing: true });
   s.pulse(15000);
   expect(s.api.heartbeat.mock.calls[1][2]).toBe(1);
+  s.c.dispose();
+});
+test("a suspension refusing the start or the submission is kept for the screen; the candidate stays pending", async () => {
+  const s = setup();
+  const restriction = {
+    kind: "play_suspension",
+    ends_at: 1_800_000_000,
+    reason: "abusive_play",
+  } as const;
+  s.api.start.mockRejectedValueOnce(new AccountRestricted(restriction));
+  await s.c.start(s.owner());
+  expect(s.c.read()).toMatchObject({ status: "error", restriction });
+  expect(s.core.init).not.toHaveBeenCalled();
+  s.api.submitTimed.mockRejectedValueOnce(new AccountRestricted(restriction));
+  await s.c.start(s.owner());
+  expect(s.c.read().restriction).toBeNull();
+  await s.c.submit({ type: "open", cell: 1 });
+  await vi.waitFor(() => expect(s.c.read().status).toBe("pending"));
+  expect(s.c.read().restriction).toEqual(restriction);
+  expect((await s.records.pending()).value).toHaveLength(1);
+  await s.c.retry();
+  expect(s.c.read()).toMatchObject({ status: "result", restriction: null });
   s.c.dispose();
 });

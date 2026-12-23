@@ -56,6 +56,24 @@ docker compose --env-file /secure/liar/runtime.env -f deploy/compose.yml stop se
 
 nginx는56locale HTML(미게시 정책/동의 문서 검색 제외)·동일원천 문서 route·개인 noindex/no-store·실제403/404·API/WS를 제공한다. hash asset만 immutable, worker/HTML은 재검증하고 API/cookie는 캐시하지 않는다. access log는 끄고 구조화 앱/DB 로그는 용량 회전한다. rotation 설정은 크기 제한이며7일 보존 실측을 주장하지 않는다. nginx의3MiB transport 상한은 기존2MiB replay+envelope를 통과시키며 실제 허용 입력은 서버가 판정한다. 요청 대기·임시 공간/용량은 실장비26에서 측정한다.
 
+## 제재 명령 켜기
+
+운영자 콘솔의 제재·기록 명령은 게임 서버의 `LIAR_OPS_COMMANDS`가 `enabled`일 때만 받는다. 값이 없으면 `disabled`이고, 그 밖의 값이면 서버가 시작하지 않는다. [ADR0112](../adr/0112-operator-console-scope-and-enforcement.md)에 따라 아래 조건을 모두 갖추기 전에는 켜지 않는다.
+
+1. [제재 정책 초안](sanction-policy-draft.md)을 법률 검토하고 확정한 문구를 8언어 `public-site.json`의 개인정보 처리방침·약관에 반영한 웹 이미지를 배포했다. `revision`·`effectiveDate`를 바꿨고 8언어 `/privacy`·`/terms`에서 새 절을 확인했다.
+2. [운영자 콘솔](operator-console.md)이 같은 `ops_keys`로 실시간 현황을 읽고 있다. 게임 스택을 최신화한 뒤 `admin run --rm db-setup`을 다시 실행해 제재 이력 view 권한을 받았다.
+3. owner 운영자가 둘 이상이거나, owner 한 명의 패스키가 둘 이상 등록돼 있다(영구 조치와 해제는 owner만 한다).
+
+```sh
+# 저장소 밖 운영자 환경파일에서 값을 바꾼다.
+#   LIAR_OPS_COMMANDS=enabled
+docker compose --env-file /secure/liar/runtime.env -f deploy/compose.yml config --format json | grep LIAR_OPS_COMMANDS
+# 진행 중인 판이 없을 때 서버만 새로 만든다(정상 종료 drain은 위 기동 절차와 같다).
+docker compose --env-file /secure/liar/runtime.env -f deploy/compose.yml up -d --wait server
+```
+
+켠 뒤 콘솔에서 테스트용 계정에 1일 순위 제외를 적용하고 이력·감사 로그에 `requested`와 `succeeded`가 남는지 본 다음 해제한다. 문제가 있으면 값을 `disabled`로 되돌리고 같은 명령으로 서버를 다시 만든다. 꺼져 있는 동안 콘솔의 명령은 "게임 서버의 명령 기능이 꺼져 있다"는 거절로 끝나고 게임 데이터는 바뀌지 않는다.
+
 ## 실제 외부 연결
 
 네 제공자 등록을 완료하면 [OAuth 설정](oauth-configuration.md)대로 키/최소 scope/callback·Apple 파일·notification audience를 검수하고 [provider override 예시](../../deploy/providers.example.yml)를 저장소 밖에서 실제 환경과 함께 사용한다. 파일 내용은 경로로만 전달한다. 예시는 실계정 검수나 키를 제공하지 않는다.

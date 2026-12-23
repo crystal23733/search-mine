@@ -104,6 +104,15 @@ impl AppleProvider for Providers {
 struct Advance {
     seconds: u16,
 }
+/// Test-only stand-in for the operator console: suspends or lifts the one account that has
+/// this nickname, the way the game server's command path records it.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Suspension {
+    nickname: String,
+    days: Option<u16>,
+    lift: bool,
+}
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pool = PgPoolOptions::new()
@@ -218,6 +227,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let result_fixture_pool = pool.clone();
     let persisted_fixture_pool = pool.clone();
     let clock_probe = clock.clone();
+    let sanction_fixture_pool = pool.clone();
     let daily_repository = Arc::new(PgDailyRepository::new(pool.clone(), clock.clone()));
     let daily_workers = BoundedReplayVerifier::new(Arc::new(NativeReplayVerifier));
     let rankings = daily_rankings_router(
@@ -294,6 +304,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 StatusCode::OK
                             } else {
                                 StatusCode::NOT_FOUND
+                            }
+                        }
+                    }),
+                )
+                .route(
+                    "/__fixture/suspension",
+                    post(move |Json(body): Json<Suspension>| {
+                        let pool = sanction_fixture_pool.clone();
+                        async move {
+                            let changed = if body.lift {
+                                sqlx::query("WITH target AS (SELECT id FROM auth_accounts WHERE nickname=$1) UPDATE account_sanctions SET lifted_at=now(),lifted_by_operator=gen_random_uuid(),lift_reason_code='early_release' WHERE account_id=(SELECT id FROM target) AND (SELECT count(*) FROM target)=1 AND kind='play_suspension' AND lifted_at IS NULL")
+                                    .bind(&body.nickname)
+                                    .execute(&pool)
+                                    .await
+                            } else {
+                                sqlx::query("WITH target AS (SELECT id FROM auth_accounts WHERE nickname=$1) INSERT INTO account_sanctions (account_id,kind,reason_code,starts_at,ends_at,issued_by_operator,issued_at,command_key) SELECT id,'play_suspension','abusive_play',now(),now()+make_interval(days=>$2),gen_random_uuid(),now(),gen_random_uuid() FROM target WHERE (SELECT count(*) FROM target)=1")
+                                    .bind(&body.nickname)
+                                    .bind(body.days.map(i32::from))
+                                    .execute(&pool)
+                                    .await
+                            };
+                            match changed {
+                                Ok(done) if done.rows_affected() > 0 => StatusCode::OK,
+                                Ok(_) => StatusCode::NOT_FOUND,
+                                Err(_) => StatusCode::SERVICE_UNAVAILABLE,
                             }
                         }
                     }),

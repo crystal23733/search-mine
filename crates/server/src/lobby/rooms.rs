@@ -426,3 +426,19 @@ pub(super) fn online_error(error: OnlineError) -> RoomWireError {
         _ => RoomWireError::Unavailable,
     }
 }
+
+/// Reports read the rooms under the lobby's own lock, without moving the room clock.
+impl crate::reports::RoomRoster for LobbyService {
+    fn subject(
+        &self,
+        room: Uuid,
+        reporter: Uuid,
+        seat: u8,
+    ) -> Result<Option<crate::rooms::RoomSubject>, crate::reports::RosterUnavailable> {
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|_| crate::reports::RosterUnavailable)?;
+        Ok(inner.rooms.policy.report_subject(room, reporter, seat))
+    }
+}

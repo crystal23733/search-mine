@@ -282,3 +282,25 @@ async fn the_control_loads_refreshes_and_retries_until_it_reads_again() {
     assert_eq!(control.state(), GateState::Open);
     assert_eq!(control.status("ko").server_time, 200);
 }
+
+#[test]
+fn reports_are_open_only_when_taken_in_and_switched_on() {
+    use liar_server::reports::ReportSwitch;
+    let clock = Arc::new(Clock(AtomicI64::new(150)));
+    let closed = ServiceControl::fixed(ServiceSnapshot::open(), clock.clone());
+    // Without the policy setting nothing takes reports in, and players are told so.
+    assert!(!closed.accepting());
+    assert!(!closed.status("en").features.player_reports);
+    let open = closed.clone().taking_reports(true);
+    assert!(open.accepting());
+    assert!(open.status("en").features.player_reports);
+    let off = ServiceControl::fixed(
+        ServiceSnapshot::open().with_switch(SwitchKey::PlayerReports, false),
+        clock,
+    )
+    .taking_reports(true);
+    assert!(!off.accepting());
+    assert!(!off.status("en").features.player_reports);
+    // The other switches do not depend on it.
+    assert!(closed.status("en").features.ads);
+}

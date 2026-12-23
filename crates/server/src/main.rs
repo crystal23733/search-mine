@@ -18,6 +18,7 @@ use liar_server::operations::{
     PgCommandRetention, PgCommands, PgJobRuns, RuntimeLive, load_ops_config, ops_router,
     ops_router_with_commands,
 };
+use liar_server::reports::{PgReportStore, ReportAuthentication, ReportService, report_router};
 use liar_server::results::*;
 use liar_server::sanctions::{PgSanctionGate, SanctionGate};
 use sqlx::postgres::PgPoolOptions;
@@ -132,7 +133,12 @@ async fn serve() -> ServerResult {
             auth_clock.clone(),
         )
         .await
-        .map_err(|_| "Service state unavailable")?;
+        .map_err(|_| "Service state unavailable")?
+        // Reports are taken in under the same policy setting as the commands that handle them.
+        .taking_reports(
+            ops.as_ref()
+                .is_some_and(|ops| ops.commands == CommandAccess::All),
+        );
         let store = PgAuthStore::new(auth_pool.clone());
         tokio::spawn(async move {
             let clock = SystemAuthClock;
@@ -290,6 +296,28 @@ async fn serve() -> ServerResult {
             clock: auth_clock.clone(),
             admission: Arc::new(control.clone()),
         }));
+        let reports = if control.takes_reports() {
+            Some(
+                report_router(
+                    Arc::new(ReportService::new(
+                        Arc::new(PgReportStore::new(auth_pool.clone())),
+                        service.clone(),
+                        gate.clone(),
+                        Arc::new(control.clone()),
+                    )),
+                    sessions.clone(),
+                    runtime.security.clone(),
+                    ReportAuthentication {
+                        authorities: result_authorities.clone(),
+                        clock: auth_clock.clone(),
+                    },
+                    4,
+                )
+                .map_err(|_| "Report HTTP initialization failed")?,
+            )
+        } else {
+            None
+        };
         let lobby = lobby_router(
             service,
             sessions.clone(),
@@ -389,6 +417,7 @@ async fn serve() -> ServerResult {
             .merge(daily)
             .merge(rankings)
             .merge(service_status_router(control))
+            .merge(reports.unwrap_or_default())
     } else {
         disabled_auth_router()
             .merge(disabled_lobby_router())

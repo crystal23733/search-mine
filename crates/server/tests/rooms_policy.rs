@@ -701,3 +701,52 @@ fn withdrawal_leaves_a_room_only_before_its_round_starts() {
     assert!(!rooms.withdraw_before_play(id(5), 6));
     assert_eq!(rooms.status(id(5), 6).unwrap().unwrap(), results);
 }
+
+#[test]
+fn a_report_finds_the_member_at_a_seat_only_for_someone_in_the_same_room() {
+    use liar_server::rooms::RoomSubject;
+    let mut rooms = RoomPolicy::new(8).unwrap();
+    rooms
+        .create(
+            id(1),
+            nick(1),
+            id(11),
+            code(0),
+            settings("Host Room", RoomVisibility::Public, 4),
+            0,
+        )
+        .unwrap();
+    rooms.join_public(id(2), nick(2), id(11), 0).unwrap();
+    rooms
+        .create(
+            id(3),
+            nick(3),
+            id(12),
+            code(1),
+            settings("Elsewhere", RoomVisibility::Public, 4),
+            0,
+        )
+        .unwrap();
+    let host = RoomSubject {
+        account: id(1),
+        nickname: "Player 1".into(),
+        host: true,
+        title: "Host Room".into(),
+    };
+    assert_eq!(rooms.report_subject(id(11), id(2), 0), Some(host));
+    assert_eq!(
+        rooms.report_subject(id(11), id(1), 1),
+        Some(RoomSubject {
+            account: id(2),
+            nickname: "Player 2".into(),
+            host: false,
+            title: "Host Room".into(),
+        })
+    );
+    // Someone in another room, a seat nobody holds and a room that does not exist.
+    assert_eq!(rooms.report_subject(id(11), id(3), 0), None);
+    assert_eq!(rooms.report_subject(id(11), id(2), 3), None);
+    assert_eq!(rooms.report_subject(id(99), id(2), 0), None);
+    rooms.leave(id(2), id(11), "2", 0).unwrap();
+    assert_eq!(rooms.report_subject(id(11), id(2), 0), None);
+}

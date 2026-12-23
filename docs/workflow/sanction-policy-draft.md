@@ -10,7 +10,7 @@
 4. 웹 이미지를 다시 만들어 배포하고, 8언어 `/privacy`·`/terms` 화면에서 새 절을 확인한다.
 5. 그 뒤에 [제재 명령 켜기](container-deployment.md#제재-명령-켜기)를 따른다.
 
-신고 처리(P5)는 신고 기능을 만들 때 같은 방식으로 절을 더한다. 이 초안에는 넣지 않았다.
+신고 처리(P5)의 절은 아래 [신고](#개인정보-처리방침--신고-처리-한국어) 부분이다(#306). 신고 접수도 같은 `LIAR_OPS_COMMANDS=enabled`로 열리므로 제재 절과 함께 반영한다.
 
 ## 개인정보 처리방침 — 이용 제한 처리 (한국어)
 
@@ -79,3 +79,47 @@ The restrictions are:
 During a restriction, local practice, the tutorial, My info, consent settings, signing out and deleting the account remain available. When a restricted feature is used, the screen shows the kind of restriction, its end time and the reason. A suspension without an end is decided and lifted only by the person responsible for operations.
 
 If you disagree, contact us at the address in these Terms with your nickname and the time you saw the restriction. We will review it and reply, and lift a measure or restore a record that was applied in error (the reply period will be confirmed after legal review).
+
+## 개인정보 처리방침 — 신고 처리 (한국어)
+
+**제목**: 이용자 신고
+
+**본문**:
+
+다른 이용자를 신고하면 서비스는 운영자가 확인하고 조치하기 위해 다음 정보를 처리합니다.
+
+- 처리 항목: 신고한 사람과 신고된 사람의 내부 계정 식별자, 신고한 매치 또는 방의 내부 식별자, 사유 코드(부적절한 닉네임·부적절한 방 이름·부적절한 플레이·부정행위 의심), 닉네임이나 방 이름을 신고한 경우 그때 화면에 보이던 닉네임 또는 방 이름, 신고 시각, 처리 상태와 처리한 운영자의 내부 식별자
+- 신고자는 자유롭게 글을 쓰지 않으며, 서비스는 신고자에게 처리 결과나 신고된 사람의 정보를 알리지 않습니다. 신고된 사람에게도 누가 신고했는지 알리지 않습니다.
+- 처리 근거: 이용약관에 따른 서비스 제공과 운영(법률 검토 후 확정)
+- 보존 기간: 신고한 날부터 90일. 신고한 사람이나 신고된 사람이 계정을 삭제하면 함께 삭제합니다.
+- 제3자 제공·국외 이전: 없음
+
+## 이용약관 — 신고 (한국어)
+
+**제목**: 신고
+
+**본문**:
+
+최근 24시간 안에 함께 플레이한 상대나 지금 같은 다인전 방에 있는 사람을 정해진 사유로 신고할 수 있습니다. 같은 상대를 같은 매치나 방에서 다시 신고하면 한 건으로 합치며, 한 사람이 하루에 새로 할 수 있는 신고는 10건입니다. 신고 수만으로 자동으로 이용을 제한하지 않고 운영자가 확인한 뒤 결정합니다. 사실과 다른 신고를 반복하면 이용 제한 사유가 될 수 있습니다(법률 검토 후 확정).
+
+## Privacy policy — handling reports (English)
+
+**Heading**: Player reports
+
+**Body**:
+
+When you report another player, the service processes the following information so that operators can review it and act.
+
+- Items: the internal account identifiers of the person reporting and the person reported, the internal identifier of the match or room, the reason code (offensive nickname, offensive room name, abusive play, suspected cheating), for a report about a nickname or room name the nickname or room name shown at that time, the time of the report, its handling status and the internal identifier of the operator who handled it
+- Reports carry no free text. The service does not tell the person reporting how a report was handled or anything about the person reported, and does not tell the person reported who reported them.
+- Legal basis: providing and operating the service under the Terms (to be confirmed after legal review)
+- Retention: 90 days from the report. Deleting the account of either person deletes the report with it.
+- Sharing with third parties or transfer abroad: none
+
+## Terms — reports (English)
+
+**Heading**: Reports
+
+**Body**:
+
+You can report someone you played with in the last 24 hours, or someone in the same group room now, for one of the set reasons. Reporting the same person again for the same match or room counts as one report, and each person can make 10 new reports a day. Reports alone never restrict anyone: an operator reviews them and decides. Repeatedly reporting things that are not true may itself lead to a restriction (to be confirmed after legal review).

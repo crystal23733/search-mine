@@ -198,6 +198,8 @@ mod journal;
 mod online;
 #[path = "postgres/ops_commands.rs"]
 mod ops_commands;
+#[path = "postgres/reports.rs"]
+mod reports;
 #[path = "postgres/result_owner.rs"]
 mod result_owner;
 #[path = "postgres/results.rs"]

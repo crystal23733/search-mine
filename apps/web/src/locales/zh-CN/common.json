@@ -482,5 +482,20 @@
   "rooms.rank": "第 {{rank}} 名",
   "rooms.tied": "并列第 {{rank}} 名",
   "rooms.dnf": "中途退出",
-  "rooms.anonymous": "匿名玩家"
+  "rooms.anonymous": "匿名玩家",
+  "restriction.title": "你的账号已被限制使用",
+  "restriction.until": "在 {{end}} 之前无法使用在线对战和官方每日挑战。",
+  "restriction.permanent": "在限制解除之前无法使用在线对战和官方每日挑战。",
+  "restriction.kind": "限制",
+  "restriction.kind.play_suspension": "暂停使用",
+  "restriction.ends": "结束",
+  "restriction.noEnd": "直至解除",
+  "restriction.reason": "原因",
+  "restriction.reason.offensive_nickname": "不当昵称",
+  "restriction.reason.offensive_room_name": "不当房间名称",
+  "restriction.reason.abusive_play": "妨碍游戏进行的行为",
+  "restriction.reason.cheating_suspected": "涉嫌作弊",
+  "restriction.still": "本地练习、教程和我的信息（包括同意设置、退出登录和删除账号）仍可使用。",
+  "restriction.appeal": "如果你认为这是误判，请通过使用条款中的联系方式告诉我们。",
+  "restriction.practice": "本地练习"
 }

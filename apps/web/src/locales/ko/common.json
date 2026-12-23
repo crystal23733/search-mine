@@ -482,5 +482,20 @@
   "rooms.rank": "{{rank}}위",
   "rooms.tied": "공동 {{rank}}위",
   "rooms.dnf": "중도 이탈",
-  "rooms.anonymous": "익명 참가자"
+  "rooms.anonymous": "익명 참가자",
+  "restriction.title": "이용이 제한된 계정이에요",
+  "restriction.until": "{{end}}까지 온라인 대전과 공식 데일리 도전을 이용할 수 없어요.",
+  "restriction.permanent": "제한이 해제될 때까지 온라인 대전과 공식 데일리 도전을 이용할 수 없어요.",
+  "restriction.kind": "제한",
+  "restriction.kind.play_suspension": "이용 정지",
+  "restriction.ends": "종료",
+  "restriction.noEnd": "해제 전까지",
+  "restriction.reason": "사유",
+  "restriction.reason.offensive_nickname": "부적절한 닉네임",
+  "restriction.reason.offensive_room_name": "부적절한 방 이름",
+  "restriction.reason.abusive_play": "게임 진행을 방해하는 플레이",
+  "restriction.reason.cheating_suspected": "부정행위 의심",
+  "restriction.still": "로컬 연습, 튜토리얼, 내 정보(동의 변경·로그아웃·계정 삭제)는 계속 이용할 수 있어요.",
+  "restriction.appeal": "잘못된 조치라고 생각되면 이용약관의 문의처로 알려 주세요.",
+  "restriction.practice": "로컬 연습하기"
 }

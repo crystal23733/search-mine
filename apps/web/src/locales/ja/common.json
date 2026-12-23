@@ -482,5 +482,20 @@
   "rooms.rank": "{{rank}}位",
   "rooms.tied": "同率{{rank}}位",
   "rooms.dnf": "途中離脱",
-  "rooms.anonymous": "匿名の参加者"
+  "rooms.anonymous": "匿名の参加者",
+  "restriction.title": "アカウントの利用が制限されています",
+  "restriction.until": "{{end}}までオンライン対戦と公式デイリーチャレンジを利用できません。",
+  "restriction.permanent": "制限が解除されるまでオンライン対戦と公式デイリーチャレンジを利用できません。",
+  "restriction.kind": "制限",
+  "restriction.kind.play_suspension": "利用停止",
+  "restriction.ends": "終了",
+  "restriction.noEnd": "解除まで",
+  "restriction.reason": "理由",
+  "restriction.reason.offensive_nickname": "不適切なニックネーム",
+  "restriction.reason.offensive_room_name": "不適切なルーム名",
+  "restriction.reason.abusive_play": "ゲームの進行を妨げるプレイ",
+  "restriction.reason.cheating_suspected": "不正行為の疑い",
+  "restriction.still": "ローカル練習、チュートリアル、マイページ(同意の変更・ログアウト・アカウント削除)は引き続き利用できます。",
+  "restriction.appeal": "誤りだと思われる場合は、利用規約に記載の問い合わせ先までご連絡ください。",
+  "restriction.practice": "ローカルで練習する"
 }

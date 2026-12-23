@@ -3,6 +3,7 @@ import { expect, test, vi } from "vitest";
 import type { RoomView } from "@liar/protocol";
 import { authTestPorts, TEST_ACCOUNT } from "../../../test/auth-ports";
 import { RoomsController } from "./controller";
+import { AccountRestricted } from "../restriction";
 import type { RoomPort } from "./types";
 
 const id = "b0000000-0000-4000-8000-000000000001";
@@ -47,5 +48,39 @@ test("a late status response cannot replace a newer mutation, and sign-out clear
   expect(controller.read().room).toEqual(room);
   auth.invalidate();
   expect(controller.read().room).toBeNull();
+  controller.dispose();
+});
+
+test("a refused room command shows the restriction without offering a retry, and the next command clears it", async () => {
+  const { auth } = authTestPorts(TEST_ACCOUNT, true);
+  await auth.refresh();
+  const restriction = {
+    kind: "play_suspension",
+    ends_at: 1_800_000_000,
+    reason: "offensive_room_name",
+  } as const;
+  const command = vi.fn<RoomPort["command"]>(async () => null);
+  const api: RoomPort = {
+    command,
+    list: vi.fn(async () => ({ rooms: [], next: null })),
+    connect: vi.fn(),
+  };
+  const controller = new RoomsController(auth, api, () => true);
+  controller.start();
+  command.mockRejectedValueOnce(new AccountRestricted(restriction));
+  const create = {
+    type: "create",
+    request_id: id,
+    options: room.options,
+  } as const;
+  expect(await controller.mutate(create)).toBe(false);
+  expect(controller.read()).toMatchObject({
+    restriction,
+    error: null,
+    retry: null,
+  });
+  command.mockResolvedValueOnce(room);
+  expect(await controller.mutate(create)).toBe(true);
+  expect(controller.read().restriction).toBeNull();
   controller.dispose();
 });

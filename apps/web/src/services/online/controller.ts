@@ -1,3 +1,5 @@
+import type { AccountRestriction } from "@liar/protocol";
+import { restrictionOf } from "../restriction";
 import {
   PROTOCOL_VERSION,
   type GameView,
@@ -32,6 +34,8 @@ export interface OnlineState {
   opponent: LobbyOpponent | null;
   recording: RecordingStatus | null;
   error: string | null;
+  /** Shown while `error` is `account_restricted`; what the game server said about the suspension. */
+  restriction: AccountRestriction | null;
   working: boolean;
   pending: number;
   waitMs: number;
@@ -66,6 +70,7 @@ export class OnlineController {
     opponent: null,
     recording: null,
     error: null,
+    restriction: null,
     working: false,
     pending: 0,
     waitMs: 0,
@@ -275,13 +280,18 @@ export class OnlineController {
     this.epoch = 0;
     this.clientSeq = 0;
   }
-  private fail(code: string, clear = false) {
+  private fail(
+    code: string,
+    clear = false,
+    restriction: AccountRestriction | null = null,
+  ) {
     this.stop();
     this.state = {
       ...this.state,
       status: "error",
       working: false,
       error: code,
+      restriction,
       ...(clear
         ? {
             view: null,
@@ -330,6 +340,7 @@ export class OnlineController {
       personalResult: null,
       difficulty: null,
       error: null,
+      restriction: null,
       working: true,
     };
     this.publish();
@@ -471,7 +482,7 @@ export class OnlineController {
             : "unavailable";
         if (code === "unauthorized" || code === "auth_required")
           this.auth.invalidate();
-        else this.fail(code);
+        else this.fail(code, false, restrictionOf(error));
       }
     }
   }

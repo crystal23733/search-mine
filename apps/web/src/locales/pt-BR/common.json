@@ -482,5 +482,20 @@
   "rooms.rank": "{{rank}}º lugar",
   "rooms.tied": "Empate em {{rank}}º lugar",
   "rooms.dnf": "Não terminou",
-  "rooms.anonymous": "Jogador anônimo"
+  "rooms.anonymous": "Jogador anônimo",
+  "restriction.title": "Sua conta está com restrição",
+  "restriction.until": "As partidas on-line e o desafio diário oficial ficam indisponíveis até {{end}}.",
+  "restriction.permanent": "As partidas on-line e o desafio diário oficial ficam indisponíveis até que a restrição seja removida.",
+  "restriction.kind": "Restrição",
+  "restriction.kind.play_suspension": "Suspensão de jogo",
+  "restriction.ends": "Termina",
+  "restriction.noEnd": "Quando for removida",
+  "restriction.reason": "Motivo",
+  "restriction.reason.offensive_nickname": "Apelido ofensivo",
+  "restriction.reason.offensive_room_name": "Nome de sala ofensivo",
+  "restriction.reason.abusive_play": "Jogo que atrapalha a partida",
+  "restriction.reason.cheating_suspected": "Suspeita de trapaça",
+  "restriction.still": "O treino local, o tutorial e Minhas informações, incluindo consentimento, sair e excluir a conta, continuam disponíveis.",
+  "restriction.appeal": "Se você acha que foi um engano, fale conosco pelo contato indicado nos Termos.",
+  "restriction.practice": "Treinar sem conexão"
 }

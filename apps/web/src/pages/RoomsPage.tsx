@@ -14,6 +14,7 @@ import { Button } from "../ui/atoms/Button";
 import { Card } from "../ui/atoms/Card";
 import { NavLink } from "../ui/molecules/NavLink";
 import { RoomRound, RoundStandings } from "./RoomRound";
+import { RestrictionNotice } from "../ui/organisms/RestrictionNotice";
 
 const joinError = (error: RoomWireError) => {
   switch (error) {
@@ -112,6 +113,9 @@ function RoomsExperience({ port }: { port: RoomPort }) {
       <h1>{t("rooms.title")}</h1>
       <p>{t("rooms.rules")}</p>
       {!online && <output>{t("queue.disconnected")}</output>}
+      {state.restriction && (
+        <RestrictionNotice restriction={state.restriction} />
+      )}
       {state.error && <p role="alert">{t(joinError(state.error))}</p>}
       {state.retry && (
         <Button

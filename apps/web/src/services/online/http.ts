@@ -2,7 +2,13 @@ import { responseJson } from "./response";
 import type { AuthenticatedRequests } from "../auth/requests";
 import { PROTOCOL_VERSION, type LobbyCommand } from "@liar/protocol";
 import { AuthError } from "../auth/types";
-import { decodeLobby, decodeLobbyFailure } from "./decode";
+import { AccountRestricted } from "../restriction";
+import { object } from "../wire-decode";
+import {
+  decodeLobby,
+  decodeLobbyFailure,
+  decodeLobbyRestricted,
+} from "./decode";
 import { OnlineFailure } from "./types";
 import type { OnlinePort } from "./types";
 function command(value: LobbyCommand): LobbyCommand {
@@ -55,6 +61,13 @@ export function createLobbyHttp(
           });
           const raw = await responseJson(response, context.signal);
           if (response.status !== 200) {
+            if (
+              response.status === 403 &&
+              object(raw).error === "account_restricted"
+            )
+              throw new AccountRestricted(
+                decodeLobbyRestricted(raw).restriction,
+              );
             const failure = decodeLobbyFailure(raw);
             if (response.status === 401 && failure.error === "unauthorized")
               throw new AuthError("auth_required");
@@ -62,7 +75,11 @@ export function createLobbyHttp(
           }
           return decodeLobby(raw);
         } catch (error) {
-          if (error instanceof AuthError || error instanceof OnlineFailure)
+          if (
+            error instanceof AuthError ||
+            error instanceof OnlineFailure ||
+            error instanceof AccountRestricted
+          )
             throw error;
           throw new OnlineFailure("unavailable");
         }

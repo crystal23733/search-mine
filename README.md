@@ -133,7 +133,7 @@ admin run --rm bootstrap-owner
 admin --profile tailnet stop
 ```
 
-초대 코드는 실제 사설 `https://liar-admin.<tailnet>.ts.net/`에서 Google 인증과 패스키 등록에 사용합니다. Tailnet 외부 기기의 비접속, 공개 포트0, Funnel 비활성, 게임과 운영자 스택의 독립 종료를 확인합니다. 운영자 콘솔 업데이트는 `admin build --pull` 뒤 검토한 이미지로 `admin --profile tailnet up -d --wait`, DB view 변경이 있으면 게임 스택을 먼저 최신화하고 `admin run --rm db-setup`을 다시 실행합니다. 실제 계정·장비 검수와 백업/권리 복구는 기존 운영 절차의 출구로 남아 있습니다. 제재·관리 명령은 승인된 정책과 설정이 갖춰질 때까지 운영 기본 `LIAR_OPS_COMMANDS=disabled`를 유지합니다.
+초대 코드는 실제 사설 `https://liar-admin.<tailnet>.ts.net/`에서 Google 인증과 패스키 등록에 사용합니다. Tailnet 외부 기기의 비접속, 공개 포트0, Funnel 비활성, 게임과 운영자 스택의 독립 종료를 확인합니다. 운영자 콘솔 업데이트는 `admin build --pull` 뒤 검토한 이미지로 `admin --profile tailnet up -d --wait`, DB view 변경이 있으면 게임 스택을 먼저 최신화하고 `admin run --rm db-setup`을 다시 실행합니다. 실제 계정·장비 검수와 백업/권리 복구는 기존 운영 절차의 출구로 남아 있습니다. 제재·관리 명령은 승인된 정책과 설정이 갖춰질 때까지 운영 기본 `LIAR_OPS_COMMANDS=disabled`를 유지합니다. 켜는 조건과 순서는 [제재 명령 켜기](docs/workflow/container-deployment.md#제재-명령-켜기)에 있습니다.
 
 ## 웹 이용과 앱 설치
 

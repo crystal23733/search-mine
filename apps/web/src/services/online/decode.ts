@@ -22,6 +22,7 @@ import {
   optional,
   list,
 } from "../wire-decode";
+import { decodeRestriction } from "../restriction";
 const u32 = int(4294967295),
   u16 = int(65535);
 const personalValue = struct({
@@ -239,6 +240,10 @@ export const decodeLobby: Decode<LobbyResponse> = struct({
   state,
 });
 export const decodeLobbyFailure = struct({ error: lobbyCode });
+export const decodeLobbyRestricted = struct({
+  error: one("account_restricted"),
+  restriction: decodeRestriction,
+});
 const publicError = one(
   "malformed",
   "unsupported_version",

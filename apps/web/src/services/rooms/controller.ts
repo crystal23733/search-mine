@@ -1,4 +1,5 @@
 import type {
+  AccountRestriction,
   RoomList,
   RoomListCursor,
   RoomView,
@@ -6,6 +7,7 @@ import type {
 } from "@liar/protocol";
 import type { RequestOwner } from "../auth/requests";
 import type { AuthPort } from "../auth/types";
+import { restrictionOf } from "../restriction";
 import { RoomFailure, type RoomCommand, type RoomPort } from "./types";
 
 interface State {
@@ -15,6 +17,8 @@ interface State {
   pending: boolean;
   listError: boolean;
   error: RoomWireError | null;
+  /** The suspension the game server named when it refused the last command. */
+  restriction: AccountRestriction | null;
   retry: RoomCommand | null;
 }
 
@@ -26,6 +30,7 @@ export class RoomsController {
     pending: false,
     listError: false,
     error: null,
+    restriction: null,
     retry: null,
   };
   private readonly listeners = new Set<() => void>();
@@ -75,7 +80,13 @@ export class RoomsController {
       this.cancelStatus();
       this.action?.abort();
       this.action = null;
-      this.update({ room: null, pending: false, retry: null, error: null });
+      this.update({
+        room: null,
+        pending: false,
+        retry: null,
+        error: null,
+        restriction: null,
+      });
       void this.status();
     };
     const stopAuthority = this.auth.subscribe(authorityChanged);
@@ -156,7 +167,7 @@ export class RoomsController {
     this.cancelStatus();
     const attempt = new AbortController();
     this.action = attempt;
-    this.update({ pending: true, error: null, retry: null });
+    this.update({ pending: true, error: null, restriction: null, retry: null });
     try {
       const room = await this.port.command(owner, intent, attempt.signal);
       if (!attempt.signal.aborted) {
@@ -165,8 +176,13 @@ export class RoomsController {
       }
     } catch (cause) {
       if (attempt.signal.aborted) return false;
+      const restriction = restrictionOf(cause);
       const error = cause instanceof RoomFailure ? cause.code : "unavailable";
-      this.update({ error, retry: error === "unavailable" ? intent : null });
+      this.update(
+        restriction
+          ? { restriction, retry: null }
+          : { error, retry: error === "unavailable" ? intent : null },
+      );
     } finally {
       if (this.action === attempt) {
         this.action = null;

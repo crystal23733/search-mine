@@ -482,5 +482,20 @@
   "rooms.rank": "Platz {{rank}}",
   "rooms.tied": "Geteilter Platz {{rank}}",
   "rooms.dnf": "Nicht beendet",
-  "rooms.anonymous": "Anonymer Spieler"
+  "rooms.anonymous": "Anonymer Spieler",
+  "restriction.title": "Dein Konto ist eingeschränkt",
+  "restriction.until": "Online-Spiele und die offizielle tägliche Herausforderung sind bis {{end}} nicht verfügbar.",
+  "restriction.permanent": "Online-Spiele und die offizielle tägliche Herausforderung sind nicht verfügbar, bis die Einschränkung aufgehoben wird.",
+  "restriction.kind": "Einschränkung",
+  "restriction.kind.play_suspension": "Spielsperre",
+  "restriction.ends": "Endet",
+  "restriction.noEnd": "Bei Aufhebung",
+  "restriction.reason": "Grund",
+  "restriction.reason.offensive_nickname": "Anstößiger Spitzname",
+  "restriction.reason.offensive_room_name": "Anstößiger Raumname",
+  "restriction.reason.abusive_play": "Spielweise, die eine Partie stört",
+  "restriction.reason.cheating_suspected": "Verdacht auf Betrug",
+  "restriction.still": "Lokales Üben, das Tutorial und Meine Daten, einschließlich Einwilligungen, Abmelden und Konto löschen, bleiben verfügbar.",
+  "restriction.appeal": "Wenn du das für einen Fehler hältst, schreib uns an die Kontaktadresse in den Nutzungsbedingungen.",
+  "restriction.practice": "Lokal üben"
 }

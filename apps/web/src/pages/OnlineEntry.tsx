@@ -18,6 +18,7 @@ import { PersonalResult } from "../ui/organisms/PersonalResult";
 import { ResultLookup } from "../ui/molecules/ResultLookup";
 import { ReconnectNotice } from "../ui/organisms/ReconnectNotice";
 import { MatchLayout } from "../ui/templates/MatchLayout";
+import { RestrictionNotice } from "../ui/organisms/RestrictionNotice";
 export interface OnlinePanelProps {
   controller: OnlineController;
   state: OnlineState;
@@ -137,8 +138,12 @@ function OnlineSession({
         </div>
         <NavLink path="/">{t("home")}</NavLink>
       </div>
-      {(locked || state.error) && (
-        <p role="alert">{t(locked ? "offline.error" : error)}</p>
+      {state.restriction && state.error === "account_restricted" && !locked ? (
+        <RestrictionNotice restriction={state.restriction} />
+      ) : (
+        (locked || state.error) && (
+          <p role="alert">{t(locked ? "offline.error" : error)}</p>
+        )
       )}
       {state.status === "reconnecting" && (
         <ReconnectNotice

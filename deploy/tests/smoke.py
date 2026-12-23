@@ -211,6 +211,11 @@ class Smoke:
         require(ops == {"server"} and config["services"]["server"]["networks"]["ops"].get("aliases") == ["ops-listener"], "Only the game server may join the ops network")
         require("outbound" in config["services"]["server"]["networks"], "OAuth needs explicit egress")
         require(config["services"]["server"]["environment"].get("LIAR_OPS_COMMANDS") == "disabled", "Commands must stay off until the policy describes them")
+        # The operator turns them on in the environment file once the policy is published.
+        switched = self.folder / "commands.env"
+        switched.write_text(self.env.read_text() + "LIAR_OPS_COMMANDS=enabled\n")
+        enabled = json.loads(self.run(["docker", "compose", "--env-file", str(switched), "-p", self.project, "-f", "deploy/compose.yml", "config", "--format", "json"]).stdout)
+        require(enabled["services"]["server"]["environment"].get("LIAR_OPS_COMMANDS") == "enabled", "The environment file must be able to turn commands on")
         require(config["services"]["cloudflared"]["profiles"] == ["tunnel"], "Tunnel must require an explicit profile")
         grace = config["services"]["server"]["stop_grace_period"]
         seconds = sum(float(amount) * {"h": 3600, "m": 60, "s": 1}[unit] for amount, unit in re.findall(r"([0-9.]+)(h|m|s)", grace))

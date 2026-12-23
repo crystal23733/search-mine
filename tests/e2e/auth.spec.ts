@@ -22,6 +22,7 @@ import { registerDailyTimingHttpTests } from "./helpers/daily-timing-http";
 import { registerDailyClientTests } from "./helpers/daily-client";
 import { registerDailyRankingsTests } from "./helpers/daily-rankings";
 import { registerDailyOfficialTests } from "./helpers/daily-official";
+import { registerRestrictionTests } from "./helpers/restriction";
 const origin = "https://localhost:8443";
 const providers = ["Google", "Apple", "Kakao", "Naver"] as const;
 test.describe.configure({ mode: "serial" }); // The fixture's explicit clock control must not overlap accounts.
@@ -47,6 +48,9 @@ registerDailyTimingHttpTests(approve, login);
 registerDailyClientTests(approve, login);
 registerDailyRankingsTests(approve, login);
 registerDailyOfficialTests(approve, login);
+registerRestrictionTests(approve, (page, nickname) =>
+  login(page, "Google", undefined, nickname),
+);
 
 const invitationLocales = [
   "en",

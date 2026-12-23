@@ -632,6 +632,15 @@ async fn a_recovery_closes_player_data_but_not_the_dashboard() {
         60,
     )
     .await;
+    // An operator's void is stopped like a server failure.
+    let voided = finish(
+        &harness.root,
+        false,
+        "operator_void",
+        &[Seat(Some(player), "abort", None), Seat(None, "abort", None)],
+        60,
+    )
+    .await;
     // The game counts a match someone walked away from as played, and so does the dashboard.
     finish(
         &harness.root,
@@ -704,8 +713,12 @@ async fn a_recovery_closes_player_data_but_not_the_dashboard() {
     assert_eq!(dashboard["recovery"], json!("active"));
     assert_eq!(
         dashboard["activity"],
-        json!({"completed_matches": 2, "stopped_matches": 1, "new_accounts": 0})
+        json!({"completed_matches": 2, "stopped_matches": 2, "new_accounts": 0})
     );
+    let detail = read(&harness, &mut viewer, &format!("/api/matches/{voided}"))
+        .await
+        .ok();
+    assert_eq!(detail["reason"], json!("operator_void"));
     run(
         &harness.root,
         "UPDATE service_recovery_control SET state='sealed'",

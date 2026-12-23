@@ -687,3 +687,123 @@ async fn operators_see_each_seat_exactly_as_its_opponent_does() {
     grace_view(&mut resumed, None).await;
     live_seats(&registry, |seats| seats[0].connection == Connected).await;
 }
+
+#[derive(Default)]
+struct Kept(std::sync::Mutex<Vec<FinishedMatch>>);
+impl ResultRepository for Kept {
+    fn save(
+        &self,
+        result: FinishedMatch,
+    ) -> PortFuture<'_, Result<SaveResult, liar_protocol::online::OnlineError>> {
+        self.0.lock().unwrap().push(result);
+        Box::pin(async { Ok(SaveResult::Saved) })
+    }
+}
+
+#[tokio::test]
+async fn an_operator_void_ends_a_running_match_once_and_leaves_an_ended_one_as_it_was() {
+    use liar_protocol::game::{GamePhase, Outcome, PublicEndReason};
+    let clock = Arc::new(Clock(AtomicU64::new(3000)));
+    let results = Arc::new(Kept::default());
+    let authority = AuthorityRegistry::new(4).unwrap();
+    let registry = MatchRegistry::new(
+        MatchLimits {
+            matches: 2,
+            mailbox: 16,
+            outgoing: 16,
+            proof_workers: 1,
+        },
+        clock.clone(),
+        clock.clone(),
+        authority.clone(),
+        results.clone(),
+    )
+    .unwrap();
+    let accounts = [Uuid::new_v4(), Uuid::new_v4()];
+    let id = Uuid::new_v4();
+    let handle = registry.create(state(id, accounts.map(Some))).unwrap();
+    let bind = |index: usize| {
+        authority
+            .bind(
+                authority.generation().unwrap(),
+                accounts[index],
+                [index as u8 + 1; 32],
+                20000,
+                18000,
+            )
+            .unwrap()
+    };
+    let mut one = handle.connect(bind(0)).await.unwrap();
+    let mut two = handle.connect(bind(1)).await.unwrap();
+    grace_view(&mut one, None).await;
+    grace_view(&mut two, None).await;
+    clock.0.store(4000, Ordering::SeqCst);
+    assert_eq!(registry.void(id).await, Ok(Some(VoidOutcome::Voided)));
+    for connection in [&mut one, &mut two] {
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                if let OnlinePayload::MatchEnd { view, .. } =
+                    connection.next().await.unwrap().payload
+                {
+                    break view;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(ended.phase, GamePhase::Aborted);
+        let result = ended.result.unwrap();
+        assert_eq!(
+            (result.reason, result.outcome, result.completed),
+            (PublicEndReason::OperatorVoid, Outcome::Abort, false)
+        );
+    }
+    assert_eq!(
+        registry.void(id).await,
+        Ok(Some(VoidOutcome::AlreadyEnded { by_operator: true }))
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while results.0.lock().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let saved = results.0.lock().unwrap().clone();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].reason, PublicEndReason::OperatorVoid);
+    assert_eq!(saved[0].ended_ms, 4000);
+    assert!(
+        saved[0]
+            .players
+            .iter()
+            .all(|player| player.outcome == Outcome::Abort)
+    );
+    assert_eq!(registry.void(Uuid::new_v4()).await, Ok(None));
+    // The command port answers the same, and a match it does not hold is left to the store.
+    {
+        use liar_server::operations::{MatchOperations, VoidTarget};
+        let port: &dyn MatchOperations = registry.as_ref();
+        assert_eq!(
+            port.void(id).await,
+            Ok(VoidTarget::Ended { by_operator: true })
+        );
+        assert_eq!(port.void(Uuid::new_v4()).await, Ok(VoidTarget::Missing));
+    }
+
+    // A match that ran out of time before the void stays as it ended.
+    let late = Uuid::new_v4();
+    registry
+        .create(state(late, [Some(Uuid::new_v4()), None]))
+        .unwrap();
+    clock.0.store(400_000, Ordering::SeqCst);
+    assert_eq!(
+        registry.void(late).await,
+        Ok(Some(VoidOutcome::AlreadyEnded { by_operator: false }))
+    );
+    let port: &dyn liar_server::operations::MatchOperations = registry.as_ref();
+    assert_eq!(
+        port.void(late).await,
+        Ok(liar_server::operations::VoidTarget::Ended { by_operator: false })
+    );
+}

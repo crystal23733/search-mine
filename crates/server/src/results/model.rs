@@ -39,7 +39,9 @@ impl StoredPersonalResult {
     ) -> Result<PersonalResult, ResultError> {
         let abandoned_race = race && self.reason == PublicEndReason::Abandoned;
         let compatible = match self.reason {
-            PublicEndReason::ServerFailure => self.outcome == Outcome::Abort,
+            PublicEndReason::ServerFailure | PublicEndReason::OperatorVoid => {
+                self.outcome == Outcome::Abort
+            }
             PublicEndReason::Abandoned if abandoned_race => self.outcome == Outcome::Abort,
             PublicEndReason::Cancelled => self.outcome == Outcome::Cancelled,
             _ => matches!(self.outcome, Outcome::Win | Outcome::Loss | Outcome::Draw),

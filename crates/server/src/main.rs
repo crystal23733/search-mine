@@ -280,6 +280,7 @@ async fn serve() -> ServerResult {
             commands = Some(Arc::new(
                 CommandService::new(Arc::new(PgCommands::new(command_pool)), service.clone())
                     .with_rooms(service.clone())
+                    .with_matches(registry.clone())
                     .with_access(
                         ops.as_ref()
                             .map_or(CommandAccess::Disabled, |ops| ops.commands),

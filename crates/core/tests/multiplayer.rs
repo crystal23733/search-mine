@@ -482,3 +482,23 @@ fn public_progress_is_what_the_other_seats_already_see() {
     assert!(game.public_progress()[2].forfeited);
     assert_progress_matches_what_others_see(&game);
 }
+
+#[test]
+fn an_operator_void_ends_a_race_once_without_places() {
+    let (mut race, _) = game(3, []);
+    assert_eq!(race.void(3001), Ok(true));
+    let result = race.result().unwrap().clone();
+    assert_eq!(
+        (result.reason, result.winner, result.at),
+        (EndReason::OperatorVoid, None, 3001)
+    );
+    assert!(result.standings.iter().all(|entry| entry.rank.is_none()));
+    assert_eq!(race.projection(2).unwrap().result.as_ref(), Some(&result));
+    assert_eq!(race.void(3002), Ok(false));
+    assert_eq!(race.result(), Some(&result));
+    assert_eq!(race.forfeit(0, 3003), Err(Rejection::Finished));
+    let (mut aborted, _) = game(2, []);
+    aborted.abort(3001).unwrap();
+    assert_eq!(aborted.void(3002), Ok(false));
+    assert_eq!(aborted.result().unwrap().reason, EndReason::ServerFailure);
+}

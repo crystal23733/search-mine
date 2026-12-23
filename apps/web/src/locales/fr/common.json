@@ -93,6 +93,7 @@
   "match.reason.abandoned": "Les deux joueurs sont partis.",
   "match.reason.server_failure": "La partie n’a pas pu continuer.",
   "match.reason.cancelled": "La partie a été annulée.",
+  "match.reason.operator_void": "Cette partie a été annulée par la modération.",
   "basics.title": "Première partie de Démineur ?",
   "basics.goal": "Trouvez et ouvrez les cases qui ne contiennent pas de mines.",
   "basics.numbers.title": "Lire les nombres",

@@ -207,6 +207,28 @@ pub fn resolve_result(
     }
 }
 
+/// What a void found, in memory or among the stored results.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VoidTarget {
+    /// Running, and ended by this void.
+    Voided,
+    /// Ended before; `by_operator` when a void ended it.
+    Ended {
+        by_operator: bool,
+    },
+    Missing,
+}
+
+/// A void never rewrites how a match ended: only the void that ends it applies.
+pub fn void_result(target: VoidTarget) -> CommandResult {
+    match target {
+        VoidTarget::Voided => CommandResult::Applied,
+        VoidTarget::Ended { by_operator: true } => CommandResult::Unchanged,
+        VoidTarget::Ended { by_operator: false } => CommandResult::Conflict,
+        VoidTarget::Missing => CommandResult::NotFound,
+    }
+}
+
 /// Which commands the listener takes: `LIAR_OPS_COMMANDS` is `disabled`, `operations` or
 /// `enabled`. Sanctions wait for the published policy; notices and switches do not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -259,7 +281,8 @@ pub type CommandFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// What a command whose effect is held in memory does, run by the store only when its key has
 /// no receipt yet.
-pub type MemoryEffect = Box<dyn FnOnce() -> Result<CommandResult, StoreRefusal> + Send>;
+pub type MemoryEffect =
+    Box<dyn FnOnce() -> CommandFuture<'static, Result<CommandResult, StoreRefusal>> + Send>;
 
 /// Applies a command and its receipt together, or returns the receipt the key already has.
 pub trait CommandStore: Send + Sync {
@@ -287,6 +310,15 @@ pub struct RoomsUnavailable;
 pub trait RoomOperations: Send + Sync {
     fn close(&self, room: Uuid) -> Result<CommandResult, RoomsUnavailable>;
     fn reset_name(&self, room: Uuid) -> Result<CommandResult, RoomsUnavailable>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MatchesUnavailable;
+
+/// Ends a match or multiplayer round the game server is running.
+pub trait MatchOperations: Send + Sync {
+    /// `Missing` when no such match is in memory; the store then reads the stored results.
+    fn void(&self, id: Uuid) -> CommandFuture<'_, Result<VoidTarget, MatchesUnavailable>>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -319,6 +351,7 @@ pub struct CommandService {
     access: CommandAccess,
     refresh: Option<Arc<dyn ServiceRefresh>>,
     rooms: Option<Arc<dyn RoomOperations>>,
+    matches: Option<Arc<dyn MatchOperations>>,
 }
 impl CommandService {
     /// Takes every command; `with_access` narrows it to what the deployment turned on.
@@ -329,7 +362,14 @@ impl CommandService {
             access: CommandAccess::All,
             refresh: None,
             rooms: None,
+            matches: None,
         }
+    }
+
+    /// Match voids need the running matches; without them they are unavailable.
+    pub fn with_matches(mut self, matches: Arc<dyn MatchOperations>) -> Self {
+        self.matches = Some(matches);
+        self
     }
 
     /// Room commands need the rooms; without them they are unavailable.
@@ -383,12 +423,26 @@ impl CommandService {
                 let rooms = self.rooms.clone().ok_or(CommandRefusal::Unavailable)?;
                 let close = matches!(accepted.request.command, OpsCommand::RoomClose { .. });
                 let effect: MemoryEffect = Box::new(move || {
-                    if close {
+                    let done = if close {
                         rooms.close(room_id)
                     } else {
                         rooms.reset_name(room_id)
                     }
-                    .map_err(|_| StoreRefusal::Unavailable)
+                    .map_err(|_| StoreRefusal::Unavailable);
+                    Box::pin(async move { done })
+                });
+                self.store.apply_in_memory(accepted, effect).await?
+            }
+            OpsCommand::MatchVoid { match_id, .. } => {
+                let matches = self.matches.clone().ok_or(CommandRefusal::Unavailable)?;
+                let effect: MemoryEffect = Box::new(move || {
+                    Box::pin(async move {
+                        matches
+                            .void(match_id)
+                            .await
+                            .map(void_result)
+                            .map_err(|_| StoreRefusal::Unavailable)
+                    })
                 });
                 self.store.apply_in_memory(accepted, effect).await?
             }

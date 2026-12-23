@@ -33,6 +33,7 @@ pub enum MatchEnd {
     Abandoned,
     ServerFailure,
     Cancelled,
+    OperatorVoid,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

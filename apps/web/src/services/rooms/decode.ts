@@ -112,6 +112,7 @@ const result = struct({
     "abandoned",
     "server_failure",
     "cancelled",
+    "operator_void",
   ),
   winner: optional(seat),
   standings: list(

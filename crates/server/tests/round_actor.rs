@@ -350,3 +350,111 @@ async fn operators_see_every_seat_of_a_race_as_the_other_seats_do() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn an_operator_void_ends_a_playing_round_for_every_seat_without_places() {
+    let Race {
+        clock,
+        writer,
+        registry,
+        round: _round,
+        mut connections,
+        key,
+        ..
+    } = four_player_race(Arc::new(Room)).await;
+    clock.0.store(3000, Ordering::SeqCst);
+    let first = &mut connections[0];
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(event) = first.next().await {
+            if matches!(event.payload, RoundPayload::Delta { view } if view.phase == GamePhase::Playing) { return; }
+        }
+        panic!("Round closed before it started");
+    }).await.unwrap();
+    clock.0.store(5000, Ordering::SeqCst);
+    assert_eq!(
+        registry.void(key.round_id).await,
+        Ok(Some(VoidOutcome::Voided))
+    );
+    for connection in &mut connections {
+        let result = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let RoundPayload::End { view, .. } = connection.next().await.unwrap().payload {
+                    assert_eq!(view.phase, GamePhase::Aborted);
+                    return view.result.unwrap();
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            result.reason,
+            liar_protocol::game::PublicEndReason::OperatorVoid
+        );
+        assert_eq!(result.winner, None);
+        assert!(result.standings.iter().all(|entry| entry.rank.is_none()));
+    }
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while writer.saved.lock().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let saved = writer.saved.lock().unwrap().clone();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(
+        saved[0].reason,
+        liar_protocol::game::PublicEndReason::OperatorVoid
+    );
+    assert!(saved[0].players.iter().all(|player| player.rank.is_none()));
+    // Once the round is gone from memory, the store answers from the saved result.
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while registry.void(key.round_id).await != Ok(None) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_round_voided_before_its_start_is_discarded_like_a_cancel() {
+    let Race {
+        clock,
+        writer,
+        registry,
+        round: _round,
+        mut connections,
+        key,
+        ..
+    } = four_player_race(Arc::new(Room)).await;
+    clock.0.store(1000, Ordering::SeqCst);
+    assert_eq!(
+        registry.void(key.round_id).await,
+        Ok(Some(VoidOutcome::Voided))
+    );
+    let connection = &mut connections[2];
+    let result = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let RoundPayload::End { view, .. } = connection.next().await.unwrap().payload {
+                return view.result.unwrap();
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        result.reason,
+        liar_protocol::game::PublicEndReason::OperatorVoid
+    );
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while writer.discarded.lock().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(*writer.discarded.lock().unwrap(), vec![key.round_id]);
+    assert!(writer.starts.lock().unwrap().is_empty());
+    assert!(writer.saved.lock().unwrap().is_empty());
+}

@@ -179,6 +179,7 @@ fn public_results_distinguish_abort_cancel_completion_and_both_viewer_outcomes()
         EndReason::Abandoned,
         EndReason::ServerFailure,
         EndReason::Cancelled,
+        EndReason::OperatorVoid,
     ] {
         projection.end = Some(MatchEnd {
             reason,
@@ -188,9 +189,24 @@ fn public_results_distinguish_abort_cancel_completion_and_both_viewer_outcomes()
         let own = from_projection(&projection, Seat::One);
         let other = from_projection(&projection, Seat::Two);
         match reason {
-            EndReason::ServerFailure => {
+            EndReason::ServerFailure | EndReason::OperatorVoid => {
                 assert_eq!(own.phase, GamePhase::Aborted);
-                assert!(!own.result.unwrap().completed);
+                assert_eq!(other.phase, GamePhase::Aborted);
+                let result = own.result.unwrap();
+                assert_eq!(result.outcome, Outcome::Abort);
+                assert_eq!(other.result.unwrap().outcome, Outcome::Abort);
+                assert!(!result.completed);
+                // An operator's void has its own name; nothing says who or why.
+                let wire = serde_json::to_value(&result).unwrap();
+                assert_eq!(
+                    wire["reason"],
+                    if reason == EndReason::OperatorVoid {
+                        "operator_void"
+                    } else {
+                        "server_failure"
+                    }
+                );
+                assert_eq!(wire.as_object().unwrap().len(), 3);
             }
             EndReason::Cancelled => {
                 assert_eq!(own.phase, GamePhase::Cancelled);

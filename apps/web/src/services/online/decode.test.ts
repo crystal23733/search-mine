@@ -216,3 +216,18 @@ test("decodes all event variants and rejects foreign envelope fields or malforme
     }),
   ).toThrow();
 });
+test("an operator's void arrives as an aborted end of its own that is never completed", () => {
+  const value: GameView = {
+    ...view(),
+    phase: "aborted",
+    countdown_ms: 0,
+    result: { reason: "operator_void", outcome: "abort", completed: false },
+  };
+  expect(decodeView(value)).toEqual(value);
+  expect(() =>
+    decodeView({
+      ...value,
+      result: { ...value.result, reason: "operator" },
+    }),
+  ).toThrow();
+});

@@ -313,6 +313,9 @@ impl Actor {
                     self.retire(seat, at);
                 }
             }
+            Event::Void { reply } => {
+                let _ = reply.send(self.state.void(at));
+            }
             Event::Tick => {
                 if let Some(stored) = self.stored.as_mut() {
                     let completed = match stored.try_recv() {

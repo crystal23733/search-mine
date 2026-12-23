@@ -93,6 +93,7 @@
   "match.reason.abandoned": "Os dois jogadores saíram.",
   "match.reason.server_failure": "A partida não pôde continuar.",
   "match.reason.cancelled": "A partida foi cancelada.",
+  "match.reason.operator_void": "Esta partida foi anulada pela moderação.",
   "basics.title": "Primeira vez no Campo Minado?",
   "basics.goal": "Encontre e abra as casas que não contêm minas.",
   "basics.numbers.title": "Leia os números",

@@ -93,6 +93,7 @@
   "match.reason.abandoned": "Both players left.",
   "match.reason.server_failure": "The match could not continue.",
   "match.reason.cancelled": "The match was cancelled.",
+  "match.reason.operator_void": "This match was voided by moderation.",
   "basics.title": "New to Minesweeper?",
   "basics.goal": "Find and open squares that do not contain mines.",
   "basics.numbers.title": "Read the numbers",

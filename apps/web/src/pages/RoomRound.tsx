@@ -12,6 +12,7 @@ import { ArtIcon } from "../ui/atoms/ArtIcon";
 import { ResultArtwork } from "../ui/atoms/ResultArtwork";
 import { Card } from "../ui/atoms/Card";
 import { MatchLayout } from "../ui/templates/MatchLayout";
+import { roundMessage, roundOutcome } from "./round-outcome";
 
 export function RoomRound({
   room,
@@ -207,27 +208,9 @@ export function RoundStandings({
   const { t } = useUi();
   return (
     <Card class="rooms-results">
-      <ResultArtwork
-        outcome={
-          result.reason === "server_failure" ||
-          result.reason === "abandoned" ||
-          result.reason === "cancelled"
-            ? "abort"
-            : result.winner === seat
-              ? "win"
-              : result.winner === null
-                ? "draw"
-                : "loss"
-        }
-      />
+      <ResultArtwork outcome={roundOutcome(result, seat)} />
       <h2>{t("rooms.results")}</h2>
-      <p>
-        {t(
-          result.reason === "abandoned"
-            ? "match.result.abort"
-            : `match.reason.${result.reason}`,
-        )}
-      </p>
+      <p>{t(roundMessage(result))}</p>
       {failed && <p role="alert">{t("queue.recording.failed")}</p>}
       <ul class="rooms-list">
         {result.standings.map((entry) => (

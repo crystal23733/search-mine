@@ -138,7 +138,12 @@ fn standings(result: &FinishedRace) -> Vec<StoredStanding> {
                     > 1;
             let status = match (result.reason, player.rank) {
                 (PublicEndReason::Cancelled, _) => Outcome::Cancelled,
-                (PublicEndReason::Abandoned | PublicEndReason::ServerFailure, _) => Outcome::Abort,
+                (
+                    PublicEndReason::Abandoned
+                    | PublicEndReason::ServerFailure
+                    | PublicEndReason::OperatorVoid,
+                    _,
+                ) => Outcome::Abort,
                 (_, Some(1)) if tied => Outcome::Draw,
                 (_, Some(1)) => Outcome::Win,
                 _ => Outcome::Loss,

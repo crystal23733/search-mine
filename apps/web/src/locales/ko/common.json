@@ -93,6 +93,7 @@
   "match.reason.abandoned": "두 플레이어가 떠났습니다.",
   "match.reason.server_failure": "대전을 계속할 수 없습니다.",
   "match.reason.cancelled": "대전이 취소됐습니다.",
+  "match.reason.operator_void": "운영 조치로 이 대전이 무효가 되었습니다.",
   "basics.title": "지뢰찾기가 처음인가요?",
   "basics.goal": "지뢰가 없는 칸을 모두 열면 이겨요. 숫자를 단서로 지뢰가 있는 곳을 찾아보세요.",
   "basics.numbers.title": "숫자 읽기",

@@ -62,9 +62,11 @@ pub enum Permission {
     ManageNotices,
     /// Maintenance windows and feature switches.
     ManageService,
+    /// Ending a running match with no winner.
+    VoidMatches,
 }
 impl Permission {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::ReadOwnAccess,
         Self::ManageOwnSessions,
         Self::ManageOwnPasskeys,
@@ -78,6 +80,7 @@ impl Permission {
         Self::IssuePermanentSanctions,
         Self::ManageNotices,
         Self::ManageService,
+        Self::VoidMatches,
     ];
     pub const fn required_role(self) -> Role {
         match self {
@@ -91,7 +94,8 @@ impl Permission {
             | Self::ReadOperators
             | Self::ManageOperators
             | Self::IssuePermanentSanctions
-            | Self::ManageService => Role::Owner,
+            | Self::ManageService
+            | Self::VoidMatches => Role::Owner,
         }
     }
     /// A passkey assertion within the last five minutes, separate from the sign-in itself.
@@ -102,6 +106,7 @@ impl Permission {
                 | Self::ManageOperators
                 | Self::IssuePermanentSanctions
                 | Self::ManageService
+                | Self::VoidMatches
         )
     }
     pub const fn as_str(self) -> &'static str {
@@ -119,6 +124,7 @@ impl Permission {
             Self::IssuePermanentSanctions => "issue_permanent_sanctions",
             Self::ManageNotices => "manage_notices",
             Self::ManageService => "manage_service",
+            Self::VoidMatches => "void_matches",
         }
     }
 }
@@ -164,7 +170,8 @@ mod tests {
                 ManageOwnPasskeys,
                 ManageOperators,
                 IssuePermanentSanctions,
-                ManageService
+                ManageService,
+                VoidMatches
             ]
         );
     }

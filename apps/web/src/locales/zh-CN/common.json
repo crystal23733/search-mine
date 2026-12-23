@@ -93,6 +93,7 @@
   "match.reason.abandoned": "双方已离开。",
   "match.reason.server_failure": "对战无法继续。",
   "match.reason.cancelled": "对战已取消。",
+  "match.reason.operator_void": "本场对战已因运营处理被判为无效。",
   "basics.title": "第一次玩扫雷？",
   "basics.goal": "找出并打开没有地雷的安全格子。",
   "basics.numbers.title": "读懂数字",

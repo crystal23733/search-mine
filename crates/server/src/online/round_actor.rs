@@ -83,6 +83,9 @@ enum Event {
         token: Uuid,
     },
     Tick,
+    Void {
+        reply: oneshot::Sender<Result<VoidOutcome, OnlineError>>,
+    },
 }
 
 impl Event {
@@ -133,6 +136,15 @@ impl Endpoint {
 impl RoundHandle {
     pub fn key(&self) -> RoundKey {
         self.0.key
+    }
+
+    pub(super) fn void(
+        &self,
+        reply: oneshot::Sender<Result<VoidOutcome, OnlineError>>,
+    ) -> Result<(), OnlineError> {
+        self.0
+            .send(Event::Void { reply })
+            .map_err(|_| OnlineError::Unavailable)
     }
 
     pub(super) fn reserve_socket(
@@ -379,6 +391,14 @@ impl Actor {
         if self.playing {
             let _ = self.state.advance(at);
         }
+        // A void is answered even when the round has just ended, and keeps that end.
+        let event = match event {
+            Event::Void { reply } => {
+                let _ = reply.send(self.state.void(at));
+                Event::Tick
+            }
+            event => event,
+        };
         if self.state.finished().is_none() {
             self.process(registry, event, at);
         }
@@ -494,7 +514,8 @@ impl Actor {
 
     fn process(&mut self, registry: &MatchRegistry, event: Event, at: u64) {
         match event {
-            Event::Tick => {}
+            // `step` answers a void before it gets here.
+            Event::Tick | Event::Void { .. } => {}
             Event::Detach { seat, token } => {
                 if self.matches_socket(seat, token) {
                     self.detach(seat, at);

@@ -2,9 +2,9 @@
 //! receipt are one transaction, so a key never acts twice.
 use super::commands::{
     Accepted, CommandFuture, CommandStore, DailyState, MemoryEffect, NoticeState, ReportStatus,
-    SanctionKind, SanctionState, StoreRefusal, Stored, WindowState, invalidate_result, lift_result,
-    maintenance_close_result, notice_withdraw_result, publish_result, reset_result, resolve_result,
-    restore_result, sanction_result, schedule_result, switch_result,
+    SanctionKind, SanctionState, StoreRefusal, Stored, VoidTarget, WindowState, invalidate_result,
+    lift_result, maintenance_close_result, notice_withdraw_result, publish_result, reset_result,
+    resolve_result, restore_result, sanction_result, schedule_result, switch_result, void_result,
 };
 use liar_ops_protocol::{
     commands::{CommandReceipt, CommandResult, OpsCommand, ReportResolution},
@@ -122,7 +122,23 @@ impl PgCommands {
         if let Some(saved) = saved(&mut *tx, accepted.request.command_key).await? {
             return replay(saved, accepted).map_err(Failure::Refused);
         }
-        let result = effect().map_err(Failure::Refused)?;
+        let mut result = effect().await.map_err(Failure::Refused)?;
+        // A match no longer in memory may have ended and been stored.
+        if let (OpsCommand::MatchVoid { match_id, .. }, CommandResult::NotFound) =
+            (&accepted.request.command, result)
+        {
+            let stored: Option<String> =
+                sqlx::query_scalar("SELECT reason FROM online_match_results WHERE id=$1")
+                    .bind(match_id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            result = void_result(match stored {
+                Some(reason) => VoidTarget::Ended {
+                    by_operator: reason == "operator_void",
+                },
+                None => VoidTarget::Missing,
+            });
+        }
         let reference = (result != CommandResult::NotFound)
             .then(|| accepted.request.command.target())
             .flatten();
@@ -516,7 +532,9 @@ impl PgCommands {
                 (result, target.map(|_| report_id))
             }
             // Their effect is in memory: `apply_in_memory` takes them.
-            OpsCommand::RoomClose { .. } | OpsCommand::RoomResetName { .. } => {
+            OpsCommand::RoomClose { .. }
+            | OpsCommand::RoomResetName { .. }
+            | OpsCommand::MatchVoid { .. } => {
                 return Err(Failure::Refused(StoreRefusal::Unavailable));
             }
             OpsCommand::SwitchSet {

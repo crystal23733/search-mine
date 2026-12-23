@@ -115,6 +115,7 @@ pub(crate) fn reason(value: &str) -> Result<PublicEndReason, ResultError> {
         "abandoned" => PublicEndReason::Abandoned,
         "server_failure" => PublicEndReason::ServerFailure,
         "cancelled" => PublicEndReason::Cancelled,
+        "operator_void" => PublicEndReason::OperatorVoid,
         _ => return Err(ResultError::Unavailable),
     })
 }

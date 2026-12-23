@@ -291,10 +291,10 @@ impl FixtureCommands {
                         .map_err(fail)?,
                 )
             }
-            // The fixture holds no rooms.
-            OpsCommand::RoomClose { .. } | OpsCommand::RoomResetName { .. } => {
-                (CommandResult::NotFound, None)
-            }
+            // The fixture holds no rooms and runs no matches.
+            OpsCommand::RoomClose { .. }
+            | OpsCommand::RoomResetName { .. }
+            | OpsCommand::MatchVoid { .. } => (CommandResult::NotFound, None),
         };
         let receipt = CommandReceipt {
             command_key: key,

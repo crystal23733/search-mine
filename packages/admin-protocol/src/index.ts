@@ -1,6 +1,6 @@
 // Generated from Rust; do not edit.
 export type Role = "viewer" | "moderator" | "owner";
-export type Permission = "read_own_access" | "manage_own_sessions" | "manage_own_passkeys" | "read_operations" | "read_players" | "read_own_audit" | "read_all_audit" | "read_operators" | "manage_operators" | "issue_sanctions" | "issue_permanent_sanctions" | "manage_notices" | "manage_service";
+export type Permission = "read_own_access" | "manage_own_sessions" | "manage_own_passkeys" | "read_operations" | "read_players" | "read_own_audit" | "read_all_audit" | "read_operators" | "manage_operators" | "issue_sanctions" | "issue_permanent_sanctions" | "manage_notices" | "manage_service" | "void_matches";
 export type Environment = "production" | "staging" | "development";
 export type OperatorStatus = "active" | "disabled";
 export type OperatorView = { id: string, display_name: string, role: Role, status: OperatorStatus, created_at: number, disabled_at: number | null, revision: number, };
@@ -18,13 +18,13 @@ export type CreateInvitation = { role: Role, };
 export type InvitationView = { code: string, role: Role, expires_at: number, };
 export type ChangeRole = { role: Role, revision: number, };
 export type DisableOperator = { revision: number, };
-export type AuditAction = "login.succeeded" | "login.denied" | "login.ended" | "reauth.succeeded" | "reauth.denied" | "request.denied" | "operator.enrolled" | "operator.invited" | "operator.role_changed" | "operator.disabled" | "passkey.added" | "passkey.removed" | "session.revoked" | "account.viewed" | "match.viewed" | "sanction.nickname_reset" | "sanction.suspend" | "sanction.exclude_ranking" | "sanction.lift" | "daily.invalidate" | "daily.restore" | "notice.publish" | "notice.withdraw" | "maintenance.schedule" | "maintenance.cancel" | "maintenance.end_now" | "switch.set" | "report.resolve" | "room.close" | "room.reset_name";
+export type AuditAction = "login.succeeded" | "login.denied" | "login.ended" | "reauth.succeeded" | "reauth.denied" | "request.denied" | "operator.enrolled" | "operator.invited" | "operator.role_changed" | "operator.disabled" | "passkey.added" | "passkey.removed" | "session.revoked" | "account.viewed" | "match.viewed" | "sanction.nickname_reset" | "sanction.suspend" | "sanction.exclude_ranking" | "sanction.lift" | "daily.invalidate" | "daily.restore" | "notice.publish" | "notice.withdraw" | "maintenance.schedule" | "maintenance.cancel" | "maintenance.end_now" | "switch.set" | "report.resolve" | "room.close" | "room.reset_name" | "match.void";
 export type AuditOutcome = "requested" | "succeeded" | "failed" | "denied";
 export type AuditEventView = { id: string, occurred_at: number, operator_id: string | null, operator_name: string | null, action: string, target_kind: string | null, target_ref: string | null, outcome: AuditOutcome, reason_code: string | null, detail: Record<string, string>, };
 export type AuditPage = { events: Array<AuditEventView>, next_before: string | null, };
 export type RecoveryState = "active" | "quarantined" | "sealed";
 export type MatchMode = "duel" | "room";
-export type MatchEnd = "clear" | "timeout" | "forfeit" | "abandoned" | "server_failure" | "cancelled";
+export type MatchEnd = "clear" | "timeout" | "forfeit" | "abandoned" | "server_failure" | "cancelled" | "operator_void";
 export type MatchOutcome = "win" | "loss" | "draw" | "abort" | "cancelled";
 export type AccountSummary = { id: string,
 /**
@@ -187,6 +187,6 @@ export type WindowView = { id: string, state: WindowState, starts_at: number,
 ends_at: number, ended_early: boolean, reason: ServiceReason, close_reason: ServiceReason | null, created_by: string | null, closed_by: string | null, };
 export type SwitchView = { key: SwitchKey, enabled: boolean, revision: number, reason: ServiceReason | null, updated_at: number | null, updated_by: string | null, };
 export type ServiceView = { now: number, live: LiveStatus, notices: Array<NoticeView>, windows: Array<WindowView>, switches: Array<SwitchView>, };
-export const AUDIT_ACTIONS: readonly AuditAction[] = ["login.succeeded", "login.denied", "login.ended", "reauth.succeeded", "reauth.denied", "request.denied", "operator.enrolled", "operator.invited", "operator.role_changed", "operator.disabled", "passkey.added", "passkey.removed", "session.revoked", "account.viewed", "match.viewed", "sanction.nickname_reset", "sanction.suspend", "sanction.exclude_ranking", "sanction.lift", "daily.invalidate", "daily.restore", "notice.publish", "notice.withdraw", "maintenance.schedule", "maintenance.cancel", "maintenance.end_now", "switch.set", "report.resolve", "room.close", "room.reset_name"];
+export const AUDIT_ACTIONS: readonly AuditAction[] = ["login.succeeded", "login.denied", "login.ended", "reauth.succeeded", "reauth.denied", "request.denied", "operator.enrolled", "operator.invited", "operator.role_changed", "operator.disabled", "passkey.added", "passkey.removed", "session.revoked", "account.viewed", "match.viewed", "sanction.nickname_reset", "sanction.suspend", "sanction.exclude_ranking", "sanction.lift", "daily.invalidate", "daily.restore", "notice.publish", "notice.withdraw", "maintenance.schedule", "maintenance.cancel", "maintenance.end_now", "switch.set", "report.resolve", "room.close", "room.reset_name", "match.void"];
 export const REQUEST_HEADER = "x-liar-admin";
 export const BACKGROUND_HEADER = "x-liar-admin-background";

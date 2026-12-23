@@ -82,6 +82,8 @@ unset DATABASE_URL
 
 운영자 콘솔을 수동으로 시험할 때는 시험 DB 환경이 설정된 터미널에서 `yarn build:admin` 후 `node scripts/start-admin-fixture.mjs`를 실행합니다. 다른 터미널에서 `curl -k -X POST https://localhost:8444/__fixture/bootstrap`으로 최초 시험 owner 초대 코드를 생성하고 `https://localhost:8444/`에서 등록합니다. 종료는 실행 터미널의 Ctrl+C, 이어 시험 DB의 `stop`입니다. `-k`는 저장소의 loopback 시험 인증서에 대한 시험 명령에만 사용합니다.
 
+2026-12-23 develop 기준 공개 PC/mobile·오프라인·인증·운영자 E2E 전체 182건 통과 및 성능 측정은 [#294 회귀 검증](docs/verification/294-full-e2e-regression.md)에 기록합니다.
+
 배포 구조 자체를 검사할 때는 `python3 deploy/tests/smoke.py --browser`와 `python3 deploy/tests/admin_smoke.py`를 실행합니다. 두 검사는 독립적인 합성 DB·컨테이너·임시 secret을 생성하고 소유한 시험 프로젝트를 정리합니다. 사용자 지시로 GitHub Actions는 중지되어 있으며 [로컬 검사 절차](docs/workflow/git-workflow.md#github-actions-사용-중지)를 따릅니다.
 
 ### 운영망 게임 배포

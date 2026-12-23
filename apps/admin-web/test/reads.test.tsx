@@ -226,7 +226,13 @@ describe("live rooms and matches", () => {
     expect(row("주말 지뢰 모임")).toContain(
       "비공개주말 지뢰 모임3 / 4진행 중밤하늘지뢰",
     );
-    expect(screen.queryByRole("button", { name: /종료|초기화/ })).toBeNull();
+    // The owner may act on what is listed; the actions themselves are tested with reports.
+    expect(
+      screen.getByRole("button", { name: /4b7d93 무효 종료/ }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "주말 지뢰 모임 라운드 후 닫기" }),
+    ).toBeTruthy();
 
     await tick(services, 10_000);
     expect(services.api.liveMatches).toHaveBeenLastCalledWith(undefined, true);
@@ -543,6 +549,7 @@ describe("menu", () => {
       "점검",
       "기능 스위치",
       "이용자 검색",
+      "신고 큐",
       "데일리",
       "작업 현황",
       "내 계정",

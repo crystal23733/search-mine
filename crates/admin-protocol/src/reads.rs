@@ -134,6 +134,82 @@ pub struct SanctionView {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
+pub enum ReportStatus {
+    Open,
+    Actioned,
+    Dismissed,
+}
+impl ReportStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Actioned => "actioned",
+            Self::Dismissed => "dismissed",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportContextKind {
+    Match,
+    Room,
+}
+
+/// A report as the queue shows it. Who sent it is not part of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ReportView {
+    pub id: Uuid,
+    pub reason: crate::ActionReason,
+    pub context_kind: ReportContextKind,
+    pub context_id: Uuid,
+    pub target_id: Uuid,
+    /// The target's name now; null when it has none.
+    pub target_nickname: Option<String>,
+    /// The name shown when the report was sent, for the two reasons about a name.
+    pub reported_text: Option<String>,
+    #[ts(type = "number")]
+    pub created_at: i64,
+    pub status: ReportStatus,
+    #[ts(type = "number | null")]
+    pub resolved_at: Option<i64>,
+    pub resolution: Option<crate::ReportResolution>,
+    /// The operator who decided it, by their current name; null when they are gone.
+    pub resolved_by: Option<String>,
+    /// Kept reports that name the same target, this one included.
+    pub target_reports: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ReportReasonCount {
+    pub reason: crate::ActionReason,
+    pub open: i32,
+}
+
+/// About the whole queue, whatever page is shown.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ReportSummary {
+    pub open: i32,
+    /// Received in the last 24 hours.
+    pub received_day: i32,
+    /// Open for more than 40 hours, of the 48 a report should wait at most.
+    pub overdue: i32,
+    /// Open reports for each reason, in the order of the reasons.
+    pub by_reason: Vec<ReportReasonCount>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ReportQueue {
+    #[ts(type = "number")]
+    pub now: i64,
+    pub summary: ReportSummary,
+    pub reports: Vec<ReportView>,
+    /// Sent back unchanged to read the next page.
+    pub next: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
 pub enum PlayerKind {
     Account,
     Bot,

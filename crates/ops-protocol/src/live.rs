@@ -65,6 +65,9 @@ pub struct LiveRoom {
     pub members: u8,
     pub phase: LiveRoomPhase,
     pub host_nickname: String,
+    /// An operator closed it: it takes no one new and goes once its round is over.
+    #[serde(default)]
+    pub closing: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -136,12 +139,20 @@ mod tests {
             members: 2,
             phase: LiveRoomPhase::Countdown,
             host_nickname: "host".into(),
+            closing: true,
         };
         assert_eq!(
             serde_json::to_value(&room).unwrap(),
             json!({"room_id": "r", "public": false, "title": "t", "capacity": 4, "members": 2,
-                   "phase": "countdown", "host_nickname": "host"})
+                   "phase": "countdown", "host_nickname": "host", "closing": true})
         );
+        // The operator stack restarts on its own: a game server from before `closing` lists
+        // its rooms as open.
+        let older: LiveRoom = serde_json::from_value(json!({"room_id": "r", "public": false,
+            "title": "t", "capacity": 4, "members": 2, "phase": "countdown",
+            "host_nickname": "host"}))
+        .unwrap();
+        assert!(!older.closing);
         let game = LiveMatch {
             match_id: "m".into(),
             kind: LiveMatchKind::Bot,

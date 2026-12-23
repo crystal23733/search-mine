@@ -1,12 +1,15 @@
 use super::{Failure, Shared, browser::Caller};
-use crate::{application::RequestKind, domain::AdminError};
+use crate::{
+    application::RequestKind,
+    domain::{AdminError, ReportFilter},
+};
 use axum::{
     Json,
     extract::{Path, Query, State, rejection::QueryRejection},
 };
 use liar_admin_protocol::{
-    AccountDetail, DailyDay, DailyRecord, DashboardView, JobsView, LiveMatchesView, LiveRooms,
-    MatchDetail, SearchResults, ServiceView,
+    AccountDetail, ActionReason, DailyDay, DailyRecord, DashboardView, JobsView, LiveMatchesView,
+    LiveRooms, MatchDetail, ReportQueue, SearchResults, ServiceView,
 };
 use liar_ops_protocol::Permission;
 use serde::Deserialize;
@@ -57,6 +60,32 @@ pub(super) async fn search(
     Ok(Json(
         app.lookup
             .search(&search.q, search.after.as_deref())
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Reports {
+    #[serde(default)]
+    status: ReportFilter,
+    reason: Option<ActionReason>,
+    after: Option<String>,
+}
+
+/// The queue holds player data, so it closes during a recovery like the player pages.
+pub(super) async fn reports(
+    State(app): Shared,
+    caller: Caller,
+    query: Result<Query<Reports>, QueryRejection>,
+) -> Result<Json<ReportQueue>, Failure> {
+    let (_, at) = app
+        .admit(&caller, Permission::ReadPlayers, RequestKind::Query)
+        .await?;
+    let Query(query) = query.map_err(|_| AdminError::Invalid)?;
+    Ok(Json(
+        app.lookup
+            .reports(query.status, query.reason, query.after.as_deref(), at.now)
             .await?,
     ))
 }

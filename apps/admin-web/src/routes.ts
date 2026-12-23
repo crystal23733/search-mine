@@ -34,6 +34,7 @@ export const MENU: { label: MessageKey; routes: Route[] }[] = [
     label: "nav.players_group",
     routes: [
       { path: "/players", label: "nav.players", permission: "read_players" },
+      { path: "/reports", label: "nav.reports", permission: "read_players" },
       { path: "/dailies", label: "nav.dailies", permission: "read_players" },
     ],
   },
@@ -71,6 +72,7 @@ export type Screen =
   | "maintenance"
   | "switches"
   | "players"
+  | "reports"
   | "dailies"
   | "jobs"
   | "audit"

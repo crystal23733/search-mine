@@ -935,6 +935,92 @@ a.chip,
 .card__note a {
   color: var(--color-link);
 }
+/* Report queue */
+.report-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+.tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.tab {
+  padding: 6px 14px;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-muted);
+  background: transparent;
+  font-size: 13px;
+  cursor: pointer;
+}
+.tab[aria-selected="true"] {
+  color: var(--color-text);
+  background: var(--color-selected);
+  font-weight: 700;
+}
+.reason-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.chip--toggle {
+  color: var(--color-text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.chip--toggle[aria-pressed="true"] {
+  border-color: var(--color-accent-border);
+  color: var(--color-link);
+  background: var(--color-accent-surface);
+}
+td.overdue {
+  color: var(--color-danger);
+  font-weight: 700;
+}
+.reason {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.reason--offensive_nickname {
+  color: var(--color-danger);
+  background: var(--color-danger-surface);
+}
+.reason--offensive_room_name {
+  color: var(--color-link);
+  background: var(--color-accent-surface);
+}
+.reason--abusive_play,
+.reason--cheating_suspected {
+  color: var(--color-info);
+  background: var(--color-info-surface);
+}
+.quoted {
+  padding: 2px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+.room-closing {
+  margin-left: var(--space-sm);
+}
+.match-id--full {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .phase--playing,
 .phase--countdown {
   color: var(--color-success);

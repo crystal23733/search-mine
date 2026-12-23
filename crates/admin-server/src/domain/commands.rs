@@ -53,6 +53,8 @@ pub enum Prerequisite {
     Account(Uuid),
     /// Lifting needs to know whether the measure has an end.
     Sanction(Uuid),
+    /// Voiding a match names it again by the end of its ID; nothing has to be read.
+    MatchTail(Uuid),
 }
 
 pub fn prerequisite(command: &OpsCommand) -> Prerequisite {
@@ -68,6 +70,7 @@ pub fn prerequisite(command: &OpsCommand) -> Prerequisite {
             ..
         } => Prerequisite::Account(account_id),
         OpsCommand::SanctionLift { sanction_id, .. } => Prerequisite::Sanction(sanction_id),
+        OpsCommand::MatchVoid { match_id, .. } => Prerequisite::MatchTail(match_id),
         _ => Prerequisite::Nothing,
     }
 }
@@ -97,10 +100,28 @@ pub fn entry_permission(command: &OpsCommand) -> Permission {
 pub fn confirms(typed: &str, account: &AccountSummary) -> bool {
     match &account.nickname {
         Some(nickname) => same_name(typed, nickname),
-        None => {
-            let id = account.id.hyphenated().to_string();
-            let tail = &id[id.len() - 6..];
-            typed.len() <= 64 && typed.trim().eq_ignore_ascii_case(tail)
+        None => tail_matches(typed, account.id),
+    }
+}
+
+/// The last six characters of an ID, as the console highlights them; case does not matter.
+pub fn tail_matches(typed: &str, id: Uuid) -> bool {
+    let id = id.hyphenated().to_string();
+    let tail = &id[id.len() - 6..];
+    typed.len() <= 64 && typed.trim().eq_ignore_ascii_case(tail)
+}
+
+/// What has to be typed again before a command is sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Retype {
+    Account(AccountSummary),
+    MatchTail(Uuid),
+}
+impl Retype {
+    pub fn confirms(&self, typed: &str) -> bool {
+        match self {
+            Self::Account(account) => confirms(typed, account),
+            Self::MatchTail(id) => tail_matches(typed, *id),
         }
     }
 }

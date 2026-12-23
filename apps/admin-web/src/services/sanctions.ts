@@ -43,12 +43,14 @@ export function memoFits(memo: string): boolean {
   );
 }
 
+type Named = Pick<AccountSummary, "id" | "nickname">;
+
 /** What has to be typed again before a measure without an end. */
-export function retypeTarget(account: AccountSummary): string {
+export function retypeTarget(account: Named): string {
   return account.nickname ?? account.id.slice(-6);
 }
 /** The same comparison the operator service makes; it decides, this only enables the button. */
-export function confirms(typed: string, account: AccountSummary): boolean {
+export function confirms(typed: string, account: Named): boolean {
   if (account.nickname === null)
     return fold(typed).toLowerCase() === account.id.slice(-6).toLowerCase();
   return fold(typed).toLowerCase() === fold(account.nickname).toLowerCase();

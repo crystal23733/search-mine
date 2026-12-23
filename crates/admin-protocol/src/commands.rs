@@ -1,6 +1,9 @@
 //! What the console sends to change a player's standing or the service, and what it hears back.
 pub use liar_ops_protocol::{
-    commands::{ActionReason, CommandResult, OpsCommand, ReversalReason, SanctionDuration},
+    commands::{
+        ActionReason, CommandResult, DismissReason, OpsCommand, ReportResolution, ReversalReason,
+        SanctionDuration, VoidReason,
+    },
     service::{NoticeKind, NoticeText, ServiceReason, SwitchKey},
 };
 use serde::{Deserialize, Serialize};
@@ -79,6 +82,24 @@ pub enum ConsoleCommand {
         #[ts(type = "number")]
         revision: i64,
         reason: ServiceReason,
+    },
+    /// A measure is sent first by its own command; this links the sanction it made, if any.
+    ReportResolve {
+        report_id: Uuid,
+        resolution: ReportResolution,
+    },
+    RoomClose {
+        room_id: Uuid,
+        reason: ActionReason,
+    },
+    RoomResetName {
+        room_id: Uuid,
+        reason: ActionReason,
+    },
+    /// Sent with the last six characters of `match_id` typed again as the confirmation.
+    MatchVoid {
+        match_id: Uuid,
+        reason: VoidReason,
     },
 }
 impl From<ConsoleCommand> for OpsCommand {
@@ -174,12 +195,25 @@ impl From<ConsoleCommand> for OpsCommand {
                 revision,
                 reason,
             },
+            ConsoleCommand::ReportResolve {
+                report_id,
+                resolution,
+            } => Self::ReportResolve {
+                report_id,
+                resolution,
+            },
+            ConsoleCommand::RoomClose { room_id, reason } => Self::RoomClose { room_id, reason },
+            ConsoleCommand::RoomResetName { room_id, reason } => {
+                Self::RoomResetName { room_id, reason }
+            }
+            ConsoleCommand::MatchVoid { match_id, reason } => Self::MatchVoid { match_id, reason },
         }
     }
 }
 
 /// `command_key` stays the same while the console resends the same command. The memo is for
-/// the audit log only; `confirmation` is the retyped target of a measure without an end.
+/// the audit log only; `confirmation` is the retyped target of a measure without an end, or
+/// the last six characters of a voided match's ID.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct CommandSubmission {
@@ -195,6 +229,7 @@ pub struct CommandSubmission {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct CommandOutcome {
     pub result: CommandResult,
-    /// The sanction, daily record, notice or maintenance window the command acted on.
+    /// The sanction, daily record, notice, maintenance window, report, room or match the
+    /// command acted on.
     pub result_ref: Option<Uuid>,
 }

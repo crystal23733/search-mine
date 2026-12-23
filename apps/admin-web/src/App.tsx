@@ -14,6 +14,7 @@ import { Me } from "./pages/Me";
 import { Operators } from "./pages/Operators";
 import { Player } from "./pages/Player";
 import { Players } from "./pages/Players";
+import { Reports } from "./pages/Reports";
 import { Unavailable } from "./pages/Unavailable";
 import { HOME, resolve, type Screen } from "./routes";
 import type { Locale } from "./services/i18n";
@@ -36,6 +37,7 @@ const PAGES: Record<Screen, ComponentType<{ id: string }>> = {
   maintenance: Maintenance,
   switches: Switches,
   players: Players,
+  reports: Reports,
   player: Player,
   match: Match,
   dailies: Dailies,

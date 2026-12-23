@@ -86,6 +86,7 @@ impl Room {
                 Phase::Results(_) => LiveRoomPhase::Results,
             },
             host_nickname: self.members[0].nickname.as_str().into(),
+            closing: self.closing,
         }
     }
 }

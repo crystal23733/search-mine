@@ -58,11 +58,131 @@ impl Clock for FixtureClock {
     }
 }
 
+/// The rooms and matches the stand-in holds in memory, as the game server would.
+struct World {
+    rooms: Vec<LiveRoom>,
+    matches: Vec<LiveMatch>,
+    voided: Vec<String>,
+    /// Matches that ended on their own while an operator looked at them.
+    ended: Vec<String>,
+}
+const PLAYING_ROOM: &str = "3d4e5f60-7182-4c93-8da4-b5c6d7e8f9a0";
+const WAITING_ROOM: &str = "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d";
+const RACE: &str = "9c2e71a0-1b2c-4d3e-8f40-5a6b7c4b7d93";
+const DUEL: &str = "e41b09d3-2c3d-4e5f-8a6b-7c8d9e1f08ac";
+impl World {
+    fn new(player: Uuid, rival: Uuid) -> Self {
+        let room = |id: &str, title: &str, members, phase, host: &str| LiveRoom {
+            room_id: id.into(),
+            public: true,
+            title: title.into(),
+            capacity: 4,
+            members,
+            phase,
+            host_nickname: host.into(),
+            closing: false,
+        };
+        let seat = |opened_safe, connection| LiveSeat {
+            opened_safe,
+            connection,
+        };
+        Self {
+            rooms: vec![
+                room(
+                    PLAYING_ROOM,
+                    "<b>주말 지뢰 모임</b>",
+                    3,
+                    LiveRoomPhase::Playing,
+                    "밤하늘지뢰",
+                ),
+                room(
+                    WAITING_ROOM,
+                    "느림보 출입금지 방",
+                    2,
+                    LiveRoomPhase::Waiting,
+                    "쿼카",
+                ),
+            ],
+            matches: vec![
+                LiveMatch {
+                    match_id: RACE.into(),
+                    kind: LiveMatchKind::Race,
+                    elapsed_seconds: 192,
+                    accounts: vec![Some(player.to_string()), None],
+                    safe_cells: Some(381),
+                    seats: vec![
+                        seat(186, SeatConnection::Connected),
+                        seat(143, SeatConnection::Reconnecting),
+                    ],
+                },
+                LiveMatch {
+                    match_id: DUEL.into(),
+                    kind: LiveMatchKind::Duel,
+                    elapsed_seconds: 107,
+                    accounts: vec![Some(player.to_string()), Some(rival.to_string())],
+                    safe_cells: Some(216),
+                    seats: vec![
+                        seat(72, SeatConnection::Connected),
+                        seat(69, SeatConnection::Connected),
+                    ],
+                },
+            ],
+            voided: Vec::new(),
+            ended: Vec::new(),
+        }
+    }
+
+    /// Rooms without a round close at once; one with a round closes after it.
+    fn close(&mut self, id: &str) -> CommandResult {
+        let Some(index) = self.rooms.iter().position(|room| room.room_id == id) else {
+            return CommandResult::NotFound;
+        };
+        let room = &mut self.rooms[index];
+        if room.closing {
+            return CommandResult::Unchanged;
+        }
+        if matches!(
+            room.phase,
+            LiveRoomPhase::Countdown | LiveRoomPhase::Playing
+        ) {
+            room.closing = true;
+        } else {
+            self.rooms.remove(index);
+        }
+        CommandResult::Applied
+    }
+
+    fn rename(&mut self, id: &str) -> CommandResult {
+        match self.rooms.iter_mut().find(|room| room.room_id == id) {
+            None => CommandResult::NotFound,
+            Some(room) if room.title == room.host_nickname => CommandResult::Unchanged,
+            Some(room) => {
+                room.title = room.host_nickname.clone();
+                CommandResult::Applied
+            }
+        }
+    }
+
+    fn void(&mut self, id: &str) -> CommandResult {
+        if let Some(index) = self.matches.iter().position(|game| game.match_id == id) {
+            self.matches.remove(index);
+            self.voided.push(id.into());
+            CommandResult::Applied
+        } else if self.voided.iter().any(|voided| voided == id) {
+            CommandResult::Unchanged
+        } else if self.ended.iter().any(|ended| ended == id) {
+            CommandResult::Conflict
+        } else {
+            CommandResult::NotFound
+        }
+    }
+}
+
 /// Stands in for the game server's private listener, which a browser test cannot start.
 struct FixtureLive {
     up: AtomicBool,
     clock: Arc<FixtureClock>,
-    player: Uuid,
+    world: Arc<Mutex<World>>,
 }
 impl FixtureLive {
     fn answer<T: Send + 'static>(&self, value: T) -> PortFuture<'_, T> {
@@ -91,38 +211,13 @@ impl LiveFeed for FixtureLive {
         })
     }
     fn rooms(&self, _: Option<Uuid>) -> PortFuture<'_, LiveRooms> {
-        self.answer(LiveRooms {
-            rooms: vec![LiveRoom {
-                room_id: "3d4e5f60-7182-4c93-8da4-b5c6d7e8f9a0".into(),
-                public: true,
-                title: "<b>주말 지뢰 모임</b>".into(),
-                capacity: 4,
-                members: 3,
-                phase: LiveRoomPhase::Playing,
-                host_nickname: "밤하늘지뢰".into(),
-            }],
-            next: None,
-        })
+        let rooms = self.world.lock().unwrap().rooms.clone();
+        self.answer(LiveRooms { rooms, next: None })
     }
     fn matches(&self, _: Option<Uuid>) -> PortFuture<'_, LiveMatches> {
+        let matches = self.world.lock().unwrap().matches.clone();
         self.answer(LiveMatches {
-            matches: vec![LiveMatch {
-                match_id: "9c2e71a0-1b2c-4d3e-8f40-5a6b7c4b7d93".into(),
-                kind: LiveMatchKind::Race,
-                elapsed_seconds: 192,
-                accounts: vec![Some(self.player.to_string()), None],
-                safe_cells: Some(381),
-                seats: vec![
-                    LiveSeat {
-                        opened_safe: 186,
-                        connection: SeatConnection::Connected,
-                    },
-                    LiveSeat {
-                        opened_safe: 143,
-                        connection: SeatConnection::Reconnecting,
-                    },
-                ],
-            }],
+            matches,
             next: None,
         })
     }
@@ -133,6 +228,7 @@ impl LiveFeed for FixtureLive {
 struct FixtureCommands {
     root: PgPool,
     receipts: Mutex<HashMap<Uuid, CommandReceipt>>,
+    world: Arc<Mutex<World>>,
 }
 impl FixtureCommands {
     async fn apply(&self, request: CommandRequest) -> Result<Delivery, AdminError> {
@@ -291,10 +387,18 @@ impl FixtureCommands {
                         .map_err(fail)?,
                 )
             }
-            // The fixture holds no rooms and runs no matches.
-            OpsCommand::RoomClose { .. }
-            | OpsCommand::RoomResetName { .. }
-            | OpsCommand::MatchVoid { .. } => (CommandResult::NotFound, None),
+            OpsCommand::RoomClose { room_id, .. } => {
+                let result = self.world.lock().unwrap().close(&room_id.to_string());
+                (result, Some(room_id))
+            }
+            OpsCommand::RoomResetName { room_id, .. } => {
+                let result = self.world.lock().unwrap().rename(&room_id.to_string());
+                (result, Some(room_id))
+            }
+            OpsCommand::MatchVoid { match_id, .. } => {
+                let result = self.world.lock().unwrap().void(&match_id.to_string());
+                (result, (result != CommandResult::NotFound).then_some(match_id))
+            }
         };
         let receipt = CommandReceipt {
             command_key: key,
@@ -395,12 +499,17 @@ impl CommandSender for FixtureCommands {
 }
 
 /// Finished games the read screens show. The seed and replay markers must never reach a page.
-async fn seed(root: &PgPool) -> Uuid {
+async fn seed(root: &PgPool) -> (Uuid, Uuid) {
     let player = Uuid::new_v4();
     let rival = Uuid::new_v4();
+    let rude = Uuid::new_v4();
     let statements = format!(
         "INSERT INTO service_recovery_control SELECT true,'active',oid::bigint,'public'::regnamespace::oid::bigint,gen_random_uuid(),0 FROM pg_database WHERE datname=current_database();
-        INSERT INTO auth_accounts(id,nickname,created_at,last_seen_at) VALUES('{player}','밤하늘지뢰','2026-09-03T15:59:59Z',now()),('{rival}','쿼카','2026-10-01T00:00:00Z',now());
+        INSERT INTO auth_accounts(id,nickname,created_at,last_seen_at) VALUES('{player}','밤하늘지뢰','2026-09-03T15:59:59Z',now()),('{rival}','쿼카','2026-10-01T00:00:00Z',now()),('{rude}','초보는나가라','2026-10-02T00:00:00Z',now());
+        INSERT INTO player_reports(id,reporter_account_id,target_account_id,context_kind,context_id,reason_code,reported_text,created_at) VALUES
+            (gen_random_uuid(),'{rival}','{rude}','match','0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d','offensive_nickname','초보는나가라',now()-interval '41 hours'),
+            (gen_random_uuid(),'{player}','{rival}','room','{WAITING_ROOM}','offensive_room_name','느림보 출입금지 방',now()-interval '26 hours'),
+            (gen_random_uuid(),'{player}','{rude}','match','1b2c3d4e-5f60-4b7c-9d8e-0f1a2b3c4d5e','abusive_play',NULL,now()-interval '3 hours');
         INSERT INTO online_match_results(id,rules_hash,secret_seed,end_elapsed_ms,reason,recorded_at,seed_expires_at,retention_started_at,room_id,participant_count) VALUES
             ('0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d',repeat('a',64),decode('5ec2e75eed5ec2e7','hex'),61000,'clear',now()-interval '1 hour',now()+interval '1 hour',now()-interval '1 hour',NULL,2),
             ('1b2c3d4e-5f60-4b7c-9d8e-0f1a2b3c4d5e',repeat('a',64),decode('5ec2e75eed5ec2e7','hex'),312000,'clear',now()-interval '2 hours',now()+interval '1 hour',now()-interval '2 hours','{rival}',3);
@@ -426,8 +535,20 @@ async fn seed(root: &PgPool) -> Uuid {
         .execute(root)
         .await
         .unwrap();
-    player
+    (player, rival)
 }
+/// The match ends on its own, as one can while an operator types its ID.
+async fn end_match(State(fixture): Shared, Path(id): Path<String>) -> StatusCode {
+    let mut world = fixture.live.world.lock().unwrap();
+    let before = world.matches.len();
+    world.matches.retain(|game| game.match_id != id);
+    if world.matches.len() == before {
+        return StatusCode::NOT_FOUND;
+    }
+    world.ended.push(id);
+    StatusCode::NO_CONTENT
+}
+
 async fn live_switch(State(fixture): Shared, Path(state): Path<String>) -> StatusCode {
     fixture.live.up.store(state == "up", Ordering::SeqCst);
     StatusCode::NO_CONTENT
@@ -546,16 +667,18 @@ async fn main() {
         serving,
         reads,
     } = Database::create("admin_browser").await;
-    let player = seed(&root).await;
+    let (player, rival) = seed(&root).await;
+    let world = Arc::new(Mutex::new(World::new(player, rival)));
     let commands = Arc::new(FixtureCommands {
         root: root.clone(),
         receipts: Mutex::default(),
+        world: world.clone(),
     });
     let clock = Arc::new(FixtureClock::default());
     let live = Arc::new(FixtureLive {
         up: AtomicBool::new(true),
         clock: clock.clone(),
-        player,
+        world,
     });
     let store = Arc::new(PgStore::new(serving));
     let reads = Arc::new(PgReadModel::new(reads));
@@ -596,6 +719,7 @@ async fn main() {
         .route("/__fixture/clock/{seconds}", post(advance))
         .route("/__fixture/bootstrap", post(bootstrap))
         .route("/__fixture/live/{state}", post(live_switch))
+        .route("/__fixture/matches/{id}/end", post(end_match))
         .with_state(Arc::new(Fixture {
             clock,
             live,

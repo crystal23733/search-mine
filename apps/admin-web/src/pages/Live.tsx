@@ -1,4 +1,5 @@
 import type {
+  CommandResult,
   LiveMatchView,
   LiveParticipant,
   LiveRoom,
@@ -11,11 +12,24 @@ import type { MessageKey } from "../services/i18n";
 import { AppLink } from "../ui/atoms/AppLink";
 import { Button } from "../ui/atoms/Button";
 import { lastSix, MatchId } from "../ui/atoms/MatchId";
+import { Notice } from "../ui/atoms/Notice";
 import { useAdmin, useSession } from "../ui/context";
 import { Loaded } from "../ui/molecules/Loaded";
 import { TableScroll } from "../ui/molecules/TableScroll";
 import { PageLayout } from "../ui/templates/PageLayout";
 import { useRefresh, useResource } from "../ui/useResource";
+import {
+  closesAfterRound,
+  RoomDialog,
+  VoidDialog,
+  type RoomMeasure,
+} from "./LiveActions";
+
+type Open =
+  | { kind: "room"; room: LiveRoom; measure: RoomMeasure }
+  | { kind: "void"; match: LiveMatchView };
+/** Lets a list read again after a command changed what it shows. */
+type Reloads = { current: Set<() => void> };
 
 /** A seat's name: a link to the account when this role may read players. */
 function SeatName({ seat }: { seat: LiveParticipant }) {
@@ -79,10 +93,16 @@ function kind(match: LiveMatchView, t: ReturnType<typeof useAdmin>["t"]) {
 /** Pages of fifty, by the cursor the game server gave; a refresh stays on the same page. */
 function usePaged<T extends { next: string | null }>(
   load: (cursor: string | undefined, background: boolean) => Promise<T>,
+  reloads: Reloads,
 ) {
   const [cursor, setCursor] = useState<string>();
   const [page, reload] = useResource((background) => load(cursor, background));
   useRefresh(reload);
+  useEffect(() => {
+    const again = () => void reload();
+    reloads.current.add(again);
+    return () => reloads.current.delete(again);
+  }, [reload]);
   const shown = useRef(cursor);
   useEffect(() => {
     if (shown.current === cursor) return;
@@ -123,10 +143,19 @@ function Pager({
   );
 }
 
-function Matches() {
+function Matches({
+  reloads,
+  onOpen,
+}: {
+  reloads: Reloads;
+  onOpen(open: Open): void;
+}) {
   const { services, t } = useAdmin();
-  const { page, reload, cursor, setCursor } = usePaged((after, background) =>
-    services.api.liveMatches(after, background),
+  const { permissions } = useSession();
+  const voids = permissions.includes("void_matches");
+  const { page, reload, cursor, setCursor } = usePaged(
+    (after, background) => services.api.liveMatches(after, background),
+    reloads,
   );
   return (
     <section class="card" aria-labelledby="live-matches">
@@ -149,6 +178,7 @@ function Matches() {
                   <th scope="col">{t("live.kind")}</th>
                   <th scope="col">{t("live.elapsed")}</th>
                   <th scope="col">{t("live.players")}</th>
+                  {voids && <th scope="col">{t("live.actions")}</th>}
                 </tr>
               </thead>
               <tbody>
@@ -175,6 +205,19 @@ function Matches() {
                         ))}
                       </ul>
                     </td>
+                    {voids && (
+                      <td>
+                        <Button
+                          variant="danger-outline"
+                          aria-label={t("void.action_on", {
+                            id: lastSix(match.match_id),
+                          })}
+                          onClick={() => onOpen({ kind: "void", match })}
+                        >
+                          {t("void.action")}
+                        </Button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -195,8 +238,19 @@ function Matches() {
   );
 }
 
-function Room({ room }: { room: LiveRoom }) {
+function Room({
+  room,
+  acts,
+  onOpen,
+}: {
+  room: LiveRoom;
+  acts: boolean;
+  onOpen(open: Open): void;
+}) {
   const { t } = useAdmin();
+  const open = (measure: RoomMeasure) =>
+    onOpen({ kind: "room", room, measure });
+  const close = closesAfterRound(room) ? "room.close_after" : "room.close";
   return (
     <tr>
       <th scope="row" class="mono" title={room.room_id}>
@@ -211,16 +265,51 @@ function Room({ room }: { room: LiveRoom }) {
         <span class={`phase phase--${room.phase}`}>
           {t(`phase.${room.phase}`)}
         </span>
+        {room.closing && (
+          <span class="badge badge--danger room-closing">
+            {t("room.closing")}
+          </span>
+        )}
       </td>
       <td>{room.host_nickname}</td>
+      {acts && (
+        <td>
+          <div class="table__actions">
+            <Button
+              aria-label={t("room.reset_name_on", { title: room.title })}
+              onClick={() => open("room_reset_name")}
+            >
+              {t("room.reset_name")}
+            </Button>
+            {!room.closing && (
+              <Button
+                variant="danger-outline"
+                aria-label={t(`${close}_on`, { title: room.title })}
+                onClick={() => open("room_close")}
+              >
+                {t(close)}
+              </Button>
+            )}
+          </div>
+        </td>
+      )}
     </tr>
   );
 }
 
-function Rooms() {
+function Rooms({
+  reloads,
+  onOpen,
+}: {
+  reloads: Reloads;
+  onOpen(open: Open): void;
+}) {
   const { services, t } = useAdmin();
-  const { page, reload, cursor, setCursor } = usePaged((after, background) =>
-    services.api.liveRooms(after, background),
+  const { permissions } = useSession();
+  const acts = permissions.includes("issue_sanctions");
+  const { page, reload, cursor, setCursor } = usePaged(
+    (after, background) => services.api.liveRooms(after, background),
+    reloads,
   );
   return (
     <section class="card" aria-labelledby="live-rooms">
@@ -242,11 +331,17 @@ function Rooms() {
                   <th scope="col">{t("live.members")}</th>
                   <th scope="col">{t("live.phase")}</th>
                   <th scope="col">{t("live.host")}</th>
+                  {acts && <th scope="col">{t("live.actions")}</th>}
                 </tr>
               </thead>
               <tbody>
                 {value.rooms.map((room) => (
-                  <Room key={room.room_id} room={room} />
+                  <Room
+                    key={room.room_id}
+                    room={room}
+                    acts={acts}
+                    onOpen={onOpen}
+                  />
                 ))}
               </tbody>
             </TableScroll>
@@ -268,11 +363,49 @@ function Rooms() {
 
 export function Live() {
   const { t } = useAdmin();
+  const [open, setOpen] = useState<Open>();
+  const [done, setDone] = useState<{
+    kind: Open["kind"];
+    result: CommandResult;
+  }>();
+  const reloads = useRef(new Set<() => void>());
+  const show = (next: Open) => {
+    setDone(undefined);
+    setOpen(next);
+  };
+  const outcome = (kind: Open["kind"]) => ({
+    onClose: () => setOpen(undefined),
+    onFailed: () => reloads.current.forEach((again) => again()),
+    onDone: (result: CommandResult) => {
+      setOpen(undefined);
+      setDone({ kind, result });
+      reloads.current.forEach((again) => again());
+    },
+  });
   return (
     <PageLayout title={t("live.title")} caption={t("live.caption")}>
       <div class="stack">
-        <Matches />
-        <Rooms />
+        {done && (
+          <Notice tone={done.result === "applied" ? "success" : "warning"}>
+            {t(
+              done.kind === "void"
+                ? `void.done_${done.result}`
+                : `command.done_${done.result}`,
+            )}
+          </Notice>
+        )}
+        {open?.kind === "room" && (
+          <RoomDialog
+            room={open.room}
+            measure={open.measure}
+            {...outcome("room")}
+          />
+        )}
+        {open?.kind === "void" && (
+          <VoidDialog match={open.match} {...outcome("void")} />
+        )}
+        <Matches reloads={reloads} onOpen={show} />
+        <Rooms reloads={reloads} onOpen={show} />
       </div>
     </PageLayout>
   );

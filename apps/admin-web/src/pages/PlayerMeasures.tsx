@@ -12,6 +12,7 @@ import { NO_VALUE } from "../services/format";
 import type { MessageKey } from "../services/i18n";
 import {
   ACTION_REASONS,
+  confirms,
   DURATIONS,
   isPermanent,
   retypeTarget,
@@ -22,7 +23,7 @@ import { Button } from "../ui/atoms/Button";
 import { Icon } from "../ui/atoms/Icon";
 import { useAdmin, useSession } from "../ui/context";
 import { TableScroll } from "../ui/molecules/TableScroll";
-import { CommandDialog } from "../ui/organisms/CommandDialog";
+import { CommandDialog, type Retype } from "../ui/organisms/CommandDialog";
 
 export type IssueKind =
   "account_reset_nickname" | "account_exclude_ranking" | "account_suspend";
@@ -41,6 +42,18 @@ const EFFECTS: Record<IssueKind, MessageKey[]> = {
 };
 const sanctionOf = (kind: IssueKind) =>
   KINDS.find((item) => item.kind === kind)!.sanction;
+
+/** A measure without an end names its target again: the nickname, or the ID's end. */
+export function accountRetype(
+  account: Pick<AccountSummary, "id" | "nickname">,
+  t: ReturnType<typeof useAdmin>["t"],
+): Retype {
+  return {
+    label: t("command.retype", { target: retypeTarget(account) }),
+    hint: t("command.retype_hint"),
+    matches: (typed) => confirms(typed, account),
+  };
+}
 
 export function displayName(account: AccountSummary): string {
   return account.nickname ?? retypeTarget(account);
@@ -129,7 +142,7 @@ export function IssueDialog({
       reasonLabel={t("command.reason")}
       reasonPrefix="action_reason"
       reauth={permanent}
-      retype={permanent ? account : undefined}
+      retype={permanent ? accountRetype(account, t) : undefined}
       command={command}
     >
       <fieldset class="choice-group" aria-labelledby={kindsId}>

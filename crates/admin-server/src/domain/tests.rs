@@ -1147,7 +1147,20 @@ mod commands {
         assert_eq!(permission, Permission::VoidMatches);
         assert_eq!(entry_permission(&command), Permission::VoidMatches);
         assert!(permission.requires_reauth());
-        assert_eq!(prerequisite(&command), Prerequisite::Nothing);
+        assert_eq!(prerequisite(&command), Prerequisite::MatchTail(id));
+        let retype = Retype::MatchTail(id);
+        for typed in ["bbcccc", " BBCCCC ", "bBcCcC"] {
+            assert!(retype.confirms(typed), "{typed}");
+        }
+        for typed in [
+            "",
+            "bcccc",
+            "abbcccc",
+            "bbcccd",
+            &format!("{}bbcccc", " ".repeat(60)),
+        ] {
+            assert!(!retype.confirms(typed), "{typed}");
+        }
         let audited = Audited::of(&command);
         assert_eq!(
             (audited.action, audited.target.clone(), audited.reason),
@@ -1161,5 +1174,80 @@ mod commands {
         assert_eq!(AuditAction::MatchVoided.as_str(), "match.void");
         let (kind, reference) = audited.target.parts();
         assert_eq!(AuditTarget::command(kind, &reference), Some(audited.target));
+    }
+
+    #[test]
+    fn a_report_page_continues_after_its_last_row_and_the_summary_keeps_every_reason() {
+        use liar_admin_protocol::{ActionReason, ReportReasonCount, ReportStatus};
+        let id = Uuid::from_u128(0x1234_5678_9abc_4def_8123_4567_89ab_cdef);
+        let cursor = ReportCursor {
+            created_at: 1_800_000_000,
+            id,
+        };
+        assert_eq!(ReportCursor::parse(&cursor.encode()), Ok(cursor));
+        for value in [
+            "",
+            "1800000000",
+            ":12345678-9abc-4def-8123-456789abcdef",
+            "-1:12345678-9abc-4def-8123-456789abcdef",
+            "+1:12345678-9abc-4def-8123-456789abcdef",
+            " 1:12345678-9abc-4def-8123-456789abcdef",
+            "1234567890123:12345678-9abc-4def-8123-456789abcdef",
+            "1:not-an-id",
+        ] {
+            assert_eq!(
+                ReportCursor::parse(value),
+                Err(AdminError::Invalid),
+                "{value}"
+            );
+        }
+        assert_eq!(ReportFilter::default(), ReportFilter::Open);
+        assert!(ReportFilter::Open.oldest_first());
+        assert_eq!(
+            [
+                ReportFilter::Open,
+                ReportFilter::Actioned,
+                ReportFilter::Dismissed,
+                ReportFilter::All
+            ]
+            .map(|filter| (filter.status(), filter.oldest_first())),
+            [
+                (Some(ReportStatus::Open), true),
+                (Some(ReportStatus::Actioned), false),
+                (Some(ReportStatus::Dismissed), false),
+                (None, false),
+            ]
+        );
+        let counts = ReportCounts {
+            open: 3,
+            received_day: 1,
+            overdue: 1,
+            open_by_reason: vec![ReportReasonCount {
+                reason: ActionReason::AbusivePlay,
+                open: 3,
+            }],
+        };
+        let summary = counts.summary();
+        assert_eq!(
+            summary
+                .by_reason
+                .iter()
+                .map(|count| (count.reason, count.open))
+                .collect::<Vec<_>>(),
+            ActionReason::ALL
+                .map(|reason| (
+                    reason,
+                    if reason == ActionReason::AbusivePlay {
+                        3
+                    } else {
+                        0
+                    }
+                ))
+                .to_vec()
+        );
+        assert_eq!(
+            (summary.open, summary.received_day, summary.overdue),
+            (3, 1, 1)
+        );
     }
 }

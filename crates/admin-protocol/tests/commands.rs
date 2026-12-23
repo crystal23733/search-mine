@@ -1,6 +1,9 @@
 use liar_admin_protocol::{CommandSubmission, ConsoleCommand, public_types};
 use liar_ops_protocol::{
-    commands::{ActionReason, OpsCommand, ReversalReason, SanctionDuration},
+    commands::{
+        ActionReason, DismissReason, OpsCommand, ReportResolution, ReversalReason,
+        SanctionDuration, VoidReason,
+    },
     service::{NoticeKind, NoticeText, ServiceReason, SwitchKey},
 };
 use serde_json::{Value, json};
@@ -137,6 +140,64 @@ fn pairs() -> Vec<(ConsoleCommand, OpsCommand)> {
             },
         ),
     ]);
+    // The report, room and match commands of P5, sent from the queue and the live page.
+    for resolution in [
+        ReportResolution::Dismissed {
+            reason: DismissReason::InsufficientEvidence,
+        },
+        ReportResolution::Actioned {
+            reason: ActionReason::OffensiveNickname,
+            sanction_id: Some(account_id),
+        },
+        ReportResolution::Actioned {
+            reason: ActionReason::OffensiveRoomName,
+            sanction_id: None,
+        },
+    ] {
+        pairs.push((
+            ConsoleCommand::ReportResolve {
+                report_id: id,
+                resolution,
+            },
+            OpsCommand::ReportResolve {
+                report_id: id,
+                resolution,
+            },
+        ));
+    }
+    let reason = ActionReason::OffensiveRoomName;
+    pairs.extend([
+        (
+            ConsoleCommand::RoomClose {
+                room_id: id,
+                reason,
+            },
+            OpsCommand::RoomClose {
+                room_id: id,
+                reason,
+            },
+        ),
+        (
+            ConsoleCommand::RoomResetName {
+                room_id: id,
+                reason,
+            },
+            OpsCommand::RoomResetName {
+                room_id: id,
+                reason,
+            },
+        ),
+        (
+            ConsoleCommand::MatchVoid {
+                match_id: id,
+                reason: VoidReason::StuckMatch,
+            },
+            OpsCommand::MatchVoid {
+                match_id: id,
+                reason: VoidReason::StuckMatch,
+            },
+        ),
+    ]);
     for duration in SanctionDuration::ALL {
         let reason = ActionReason::AbusivePlay;
         pairs.push((
@@ -170,7 +231,7 @@ fn pairs() -> Vec<(ConsoleCommand, OpsCommand)> {
 #[test]
 fn the_console_shape_is_the_ops_command_shape_for_every_command() {
     let pairs = pairs();
-    assert_eq!(pairs.len(), 20);
+    assert_eq!(pairs.len(), 26);
     for (console, ops) in pairs {
         let wire = serde_json::to_value(&console).unwrap();
         assert_eq!(wire, serde_json::to_value(&ops).unwrap());

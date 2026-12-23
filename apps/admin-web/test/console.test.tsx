@@ -484,6 +484,39 @@ describe("audit log", () => {
     expect(change).toContain("viewer → owner");
   });
 
+  it("names the reasons of report decisions and of a voided match", async () => {
+    audit.mockResolvedValue({
+      events: [
+        auditEvent({
+          action: "report.resolve",
+          reason_code: "insufficient_evidence",
+          target_kind: "report",
+          detail: { result: "applied" },
+        }),
+        auditEvent({
+          action: "match.void",
+          reason_code: "stuck_match",
+          target_kind: "match",
+          detail: { result: "conflict" },
+        }),
+        auditEvent({
+          action: "room.close",
+          reason_code: "offensive_room_name",
+          target_kind: "room",
+          detail: { result: "applied" },
+        }),
+      ],
+      next_before: null,
+    });
+    await show({ audit }, "/audit");
+    const [report, match, room] = rows().map((row) => row.textContent);
+    expect(report).toContain("신고 처리");
+    expect(report).toContain("근거 부족");
+    expect(match).toContain("진행 불가");
+    expect(room).toContain("방 닫기");
+    expect(room).toContain("부적절한 방 이름");
+  });
+
   it("asks the server for each filter and includes the whole last day", async () => {
     await show({ audit }, "/audit");
     const choose = async (label: string, value: string) =>

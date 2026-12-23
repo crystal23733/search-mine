@@ -2,12 +2,15 @@
 //! each row as the contract's JSON, so the selected columns are all that can leave it.
 use super::db;
 use crate::{
-    domain::{AdminError, SanctionRow, SearchCursor, ServiceRows},
+    domain::{
+        AdminError, ReportCounts, ReportCursor, ReportFilter, ReportRow, SanctionRow, SearchCursor,
+        ServiceRows,
+    },
     ports::{PortFuture, ReadModel},
 };
 use liar_admin_protocol::{
-    AccountMatch, AccountSummary, DailyDay, DailyRecord, JobRunView, MatchDetail, MatchPlayer,
-    RecentActivity, RecoveryState, ReturnMetric, WeeklyMetric,
+    AccountMatch, AccountSummary, ActionReason, DailyDay, DailyRecord, JobRunView, MatchDetail,
+    MatchPlayer, RecentActivity, RecoveryState, ReturnMetric, WeeklyMetric,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use sqlx::{PgPool, Postgres, postgres::PgArguments, query::QueryScalar, types::Json};
@@ -48,6 +51,29 @@ macro_rules! sanctions {
             "lifted_by_operator AS lifted_by FROM ops_read.account_sanctions ",
             $condition,
             ") v"
+        )
+    };
+}
+
+/// Reports with their columns named as the domain row names them, oldest or newest first.
+macro_rules! reports {
+    ($compare:literal, $order:literal) => {
+        concat!(
+            "SELECT to_jsonb(v) FROM (SELECT id,reason_code AS reason,context_kind,context_id,",
+            "target_account_id AS target_id,target_nickname,reported_text,created_at,status,",
+            "resolved_at,CASE status ",
+            "WHEN 'dismissed' THEN jsonb_build_object('outcome','dismissed','reason',resolution_reason) ",
+            "WHEN 'actioned' THEN jsonb_build_object('outcome','actioned','reason',resolution_reason,",
+            "'sanction_id',sanction_id) END AS resolution,",
+            "resolved_by_operator AS resolved_by,target_reports FROM ops_read.player_reports ",
+            "WHERE ($1::text IS NULL OR status=$1) AND ($2::text IS NULL OR reason_code=$2) ",
+            "AND ($3::bigint IS NULL OR (created_at,id) ",
+            $compare,
+            " ($3,$4)) ORDER BY created_at ",
+            $order,
+            ",id ",
+            $order,
+            " LIMIT $5) v"
         )
     };
 }
@@ -315,6 +341,49 @@ impl ReadModel for PgReadModel {
                 windows,
                 switches,
             })
+        })
+    }
+
+    fn reports(
+        &self,
+        filter: ReportFilter,
+        reason: Option<ActionReason>,
+        after: Option<ReportCursor>,
+        limit: i64,
+    ) -> PortFuture<'_, Vec<ReportRow>> {
+        Box::pin(async move {
+            let query = sqlx::query_scalar(if filter.oldest_first() {
+                reports!(">", "ASC")
+            } else {
+                reports!("<", "DESC")
+            });
+            self.many(
+                query
+                    .bind(filter.status().map(|status| status.as_str()))
+                    .bind(reason.map(ActionReason::as_str))
+                    .bind(after.map(|after| after.created_at))
+                    .bind(after.map(|after| after.id))
+                    .bind(limit),
+            )
+            .await
+        })
+    }
+
+    fn report_counts(&self) -> PortFuture<'_, ReportCounts> {
+        Box::pin(async move {
+            self.one(sqlx::query_scalar(
+                "SELECT jsonb_build_object(
+                   'open', count(*) FILTER (WHERE status='open'),
+                   'received_day', count(*) FILTER (WHERE created_at > EXTRACT(EPOCH FROM now()) - 86400),
+                   'overdue', count(*) FILTER (WHERE status='open' AND created_at <= EXTRACT(EPOCH FROM now()) - 144000),
+                   'open_by_reason', coalesce((
+                     SELECT jsonb_agg(jsonb_build_object('reason', reason_code, 'open', open))
+                     FROM (SELECT reason_code, count(*) AS open FROM ops_read.player_reports
+                           WHERE status='open' GROUP BY reason_code) c), '[]'::jsonb))
+                 FROM ops_read.player_reports",
+            ))
+            .await?
+            .ok_or(AdminError::Unavailable)
         })
     }
 }

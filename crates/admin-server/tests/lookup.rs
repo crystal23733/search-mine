@@ -832,8 +832,8 @@ async fn the_read_role_reaches_views_only_and_changes_nothing() {
         .await
         .unwrap();
     // Each name here was reviewed: the fixed reason words a player is shown about a measure,
-    // a fixed job result word, a public rules version and the fixed reason words of notices,
-    // maintenance windows and switches.
+    // a fixed job result word, a public rules version, the fixed reason words of notices,
+    // maintenance windows and switches, and the fixed reason word a reporter chose.
     assert_eq!(
         columns,
         [
@@ -843,6 +843,7 @@ async fn the_read_role_reaches_views_only_and_changes_nothing() {
             "maintenance_windows.close_reason_code",
             "maintenance_windows.reason_code",
             "match_summary.rules_hash",
+            "player_reports.reason_code",
             "service_notices.reason_code",
             "service_switches.reason_code"
         ]

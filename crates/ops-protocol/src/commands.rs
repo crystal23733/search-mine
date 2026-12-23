@@ -149,7 +149,7 @@ impl VoidReason {
 
 /// How an operator closed a report. A measure is made by its own command first; resolving
 /// only links it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReportResolution {
     Dismissed {

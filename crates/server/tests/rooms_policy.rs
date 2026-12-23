@@ -592,6 +592,7 @@ fn operators_see_every_room_without_its_invite_code_and_page_by_id() {
                 members: 1,
                 phase: LiveRoomPhase::Waiting,
                 host_nickname: "Player 1".into(),
+                closing: false,
             },
             LiveRoom {
                 room_id: id(102).to_string(),
@@ -601,6 +602,7 @@ fn operators_see_every_room_without_its_invite_code_and_page_by_id() {
                 members: 2,
                 phase: LiveRoomPhase::Playing,
                 host_nickname: "Player 2".into(),
+                closing: false,
             },
         ]
     );

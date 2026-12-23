@@ -8,6 +8,8 @@ import type {
   LiveSnapshot,
   MatchDetail,
   OperatorView,
+  ReportQueue,
+  ReportView,
   SanctionView,
   SessionView,
 } from "@liar/admin-protocol";
@@ -73,6 +75,7 @@ export function sessionView(change: Partial<SessionView> = {}): SessionView {
       "issue_permanent_sanctions",
       "manage_notices",
       "manage_service",
+      "void_matches",
     ],
     now: NOW,
     idle_expires_at: NOW + 1_800,
@@ -262,7 +265,66 @@ export function liveRooms(change: Partial<LiveRooms> = {}): LiveRooms {
         members: 3,
         phase: "playing",
         host_nickname: "밤하늘지뢰",
+        closing: false,
       },
+    ],
+    next: null,
+    ...change,
+  };
+}
+export const REPORT = "4e900000-0000-4000-8000-000000000001";
+export const TARGET = "7a000000-0000-4000-8000-00000000a1b2";
+export function reportView(change: Partial<ReportView> = {}): ReportView {
+  return {
+    id: REPORT,
+    reason: "offensive_nickname",
+    context_kind: "match",
+    context_id: MATCH,
+    target_id: TARGET,
+    target_nickname: "초보는나가라",
+    reported_text: "초보는나가라",
+    created_at: NOW - 41 * 3_600,
+    status: "open",
+    resolved_at: null,
+    resolution: null,
+    resolved_by: null,
+    target_reports: 4,
+    ...change,
+  };
+}
+export function reportQueue(change: Partial<ReportQueue> = {}): ReportQueue {
+  return {
+    now: NOW,
+    summary: {
+      open: 3,
+      received_day: 1,
+      overdue: 1,
+      by_reason: [
+        { reason: "offensive_nickname", open: 1 },
+        { reason: "offensive_room_name", open: 1 },
+        { reason: "abusive_play", open: 1 },
+        { reason: "cheating_suspected", open: 0 },
+      ],
+    },
+    reports: [
+      reportView(),
+      reportView({
+        id: "4e900000-0000-4000-8000-000000000002",
+        reason: "offensive_room_name",
+        context_kind: "room",
+        context_id: ROOM,
+        target_id: OTHER,
+        target_nickname: "달팽이왕",
+        reported_text: "느림보 출입금지 방",
+        created_at: NOW - 26 * 3_600,
+        target_reports: 2,
+      }),
+      reportView({
+        id: "4e900000-0000-4000-8000-000000000003",
+        reason: "abusive_play",
+        reported_text: null,
+        created_at: NOW - 3 * 3_600,
+      }),
     ],
     next: null,
     ...change,
@@ -453,6 +515,7 @@ export function fakeApi(change: Partial<AdminApi> = {}): AdminApi {
       result: "applied" as const,
       result_ref: SANCTION,
     })),
+    reports: vi.fn(async () => reportQueue()),
     liveRooms: vi.fn(async () => liveRooms()),
     liveMatches: vi.fn(async () => liveMatches()),
     service: vi.fn(async () => ({

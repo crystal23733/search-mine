@@ -1,5 +1,6 @@
 import type {
   AccountDetail,
+  ActionReason,
   AddPasskey,
   AdminErrorCode,
   AuditAction,
@@ -22,6 +23,7 @@ import type {
   OperatorView,
   OwnSessionView,
   PasskeyView,
+  ReportQueue,
   Role,
   SearchResults,
   ServiceView,
@@ -33,6 +35,13 @@ export class AdminFailure extends Error {
   constructor(readonly code: AdminErrorCode) {
     super(code);
   }
+}
+
+/** Open reports when `status` is left out. */
+export interface ReportsQuery {
+  status?: "actioned" | "dismissed" | "all";
+  reason?: ActionReason;
+  after?: string;
 }
 
 export interface AuditFilter {
@@ -80,6 +89,7 @@ export interface ReadsApi {
   dashboard(background?: boolean): Promise<DashboardView>;
   jobs(): Promise<JobsView>;
   search(query: string, after?: string): Promise<SearchResults>;
+  reports(query: ReportsQuery): Promise<ReportQueue>;
   account(id: string): Promise<AccountDetail>;
   matchDetail(id: string): Promise<MatchDetail>;
   dailies(): Promise<DailyDay[]>;

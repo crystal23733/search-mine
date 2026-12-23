@@ -65,6 +65,20 @@ describe("operator API requests", () => {
     expect(sent(1).url).toBe("/api/audit");
   });
 
+  it("asks for open reports unless another status, a reason or a page is chosen", async () => {
+    const { api, sent } = connect(reply(200, {}), reply(200, {}));
+    await api.reports({});
+    await api.reports({
+      status: "all",
+      reason: "abusive_play",
+      after: "1800000000:a&b",
+    });
+    expect(sent(0).url).toBe("/api/reports");
+    expect(sent(1).url).toBe(
+      "/api/reports?status=all&reason=abusive_play&after=1800000000%3Aa%26b",
+    );
+  });
+
   it("reads the game with encoded values, and refreshes only live views in the background", async () => {
     const replies = Array.from({ length: 11 }, () => reply(200, {}));
     const { api, sent } = connect(...replies);

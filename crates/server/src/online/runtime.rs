@@ -113,6 +113,19 @@ pub(super) enum Event {
         token: Uuid,
         result: Result<AnalysisResult, Rejection>,
     },
+    /// An operator's void, answered from inside the actor.
+    Void {
+        reply: oneshot::Sender<Result<VoidOutcome, OnlineError>>,
+    },
+}
+
+/// What an operator's void did to a match the server held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VoidOutcome {
+    /// It was running, and the void ended it.
+    Voided,
+    /// It had ended already and keeps that end; `by_operator` when a void ended it.
+    AlreadyEnded { by_operator: bool },
 }
 impl MatchRegistry {
     pub(crate) fn uses_authorities(&self, authorities: &Arc<AuthorityRegistry>) -> bool {
@@ -409,6 +422,26 @@ impl MatchRegistry {
             .get(&id)
             .cloned()
             .ok_or(OnlineError::NotMatched)
+    }
+    /// Voids a match or multiplayer round held here; None when there is none by that id.
+    pub async fn void(&self, id: Uuid) -> Result<Option<VoidOutcome>, OnlineError> {
+        let running = {
+            let inner = self.inner.lock().map_err(|_| OnlineError::Unavailable)?;
+            match (inner.matches.get(&id), inner.rounds.get(&id)) {
+                (Some(handle), _) => Running::Duel(handle.0.clone()),
+                (None, Some(round)) => Running::Race(round.clone()),
+                (None, None) => return Ok(None),
+            }
+        };
+        let (reply, answer) = oneshot::channel();
+        match running {
+            Running::Duel(handle) => handle.enqueue(Event::Void { reply })?,
+            Running::Race(round) => round.void(reply)?,
+        }
+        answer
+            .await
+            .map_err(|_| OnlineError::Unavailable)?
+            .map(Some)
     }
     pub fn begin_drain(&self) -> Result<(), OnlineError> {
         let mut inner = self.inner.lock().map_err(|_| OnlineError::Unavailable)?;

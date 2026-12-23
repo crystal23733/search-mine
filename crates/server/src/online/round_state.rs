@@ -138,6 +138,19 @@ impl RoundState {
     pub(super) fn cancel(&mut self, at: u64) {
         let _ = self.engine.cancel_before_start(at.min(self.starts_at()));
     }
+    /// An operator's void at `at`; an end that came first is kept.
+    pub(super) fn void(&mut self, at: u64) -> Result<super::VoidOutcome, OnlineError> {
+        let voided = self.engine.void(at).map_err(|_| OnlineError::Unavailable)?;
+        Ok(if voided {
+            super::VoidOutcome::Voided
+        } else {
+            super::VoidOutcome::AlreadyEnded {
+                by_operator: self.engine.result().is_some_and(|result| {
+                    result.reason == liar_core::game::EndReason::OperatorVoid
+                }),
+            }
+        })
+    }
     pub(super) fn disconnect(&mut self, seat: usize, at: u64) {
         let _ = self.engine.disconnect(seat, at);
     }

@@ -93,6 +93,7 @@
   "match.reason.abandoned": "両者が退出しました。",
   "match.reason.server_failure": "対戦を継続できません。",
   "match.reason.cancelled": "対戦が取り消されました。",
+  "match.reason.operator_void": "運営の措置により、この対戦は無効になりました。",
   "basics.title": "マインスイーパーは初めてですか？",
   "basics.goal": "地雷のない安全なマスを見つけて開くゲームです。",
   "basics.numbers.title": "数字を読む",

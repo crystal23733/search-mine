@@ -272,6 +272,23 @@ impl MatchState {
         self.synchronize();
         Ok(ack.status == ActionStatus::Applied)
     }
+    /// An operator's void at `at`; an end that came first, by time or otherwise, is kept.
+    pub(super) fn void(&mut self, at: u64) -> Result<super::VoidOutcome, OnlineError> {
+        let voided = self.engine.void(at).map_err(|_| OnlineError::Unavailable)?;
+        self.now = at;
+        self.synchronize();
+        Ok(if voided {
+            super::VoidOutcome::Voided
+        } else {
+            super::VoidOutcome::AlreadyEnded {
+                by_operator: self
+                    .engine
+                    .projection(Seat::One)
+                    .end
+                    .is_some_and(|end| end.reason == liar_core::game::EndReason::OperatorVoid),
+            }
+        })
+    }
     pub(super) fn abort(&mut self, at: u64) {
         if self.engine.abort(at).is_ok() {
             self.now = at;

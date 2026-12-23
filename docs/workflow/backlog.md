@@ -59,7 +59,7 @@
 |---|---|---|
 | [#306](https://github.com/crystal23733/search-mine/issues/306) | 플레이어 신고 접수와 저장 | [검증](../verification/306-player-reports.md) |
 | [#307](https://github.com/crystal23733/search-mine/issues/307) | 신고 처리·방 닫기·이름 초기화 명령 | [검증](../verification/307-report-room-commands.md) |
-| [#311](https://github.com/crystal23733/search-mine/issues/311) | 매치 무효 명령과 운영 조치 무효 표시 | 예정 |
+| [#311](https://github.com/crystal23733/search-mine/issues/311) | 매치 무효 명령과 운영 조치 무효 표시 | [검증](../verification/311-match-void.md) |
 | [#308](https://github.com/crystal23733/search-mine/issues/308) | 신고 큐·방/매치 조치 API와 콘솔 화면 | 예정 |
 | [#309](https://github.com/crystal23733/search-mine/issues/309) | 신고 버튼·운영 조치 안내 8언어 | 예정 |
 

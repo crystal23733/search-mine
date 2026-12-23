@@ -85,6 +85,8 @@ pub enum EndReason {
     Abandoned,
     ServerFailure,
     Cancelled,
+    /// An operator ended the match: like a server failure, nobody wins or places.
+    OperatorVoid,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MatchEnd<S = Seat> {
@@ -310,6 +312,11 @@ impl RuleEngine {
 
     pub fn abort(&mut self, now: u64) -> Result<(), Rejection> {
         self.0.abort(now)
+    }
+
+    /// An operator's void; false when the match had already ended, which it leaves as it was.
+    pub fn void(&mut self, now: u64) -> Result<bool, Rejection> {
+        self.0.void(now)
     }
 }
 
@@ -811,5 +818,13 @@ impl Round {
             self.finish(EndReason::ServerFailure, None, now);
         }
         Ok(())
+    }
+    fn void(&mut self, now: u64) -> Result<bool, Rejection> {
+        self.advance(now)?;
+        if self.end.is_some() {
+            return Ok(false);
+        }
+        self.finish(EndReason::OperatorVoid, None, now);
+        Ok(true)
     }
 }

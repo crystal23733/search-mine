@@ -814,6 +814,19 @@ stateDiagram-v2
 - `RoomResetName`: 방 이름을 기본 이름(방장 닉네임 기반)으로 바꾸고 준비 상태를 기존 규칙대로 초기화한다. 신고 처리와 함께 쓴다.
 - `MatchVoid`([#311](https://github.com/crystal23733/search-mine/issues/311)): 기존 서버 장애 abort와 같은 결과(승패·순위 없음, null 결과)로 끝낸다. 플레이어에게는 "운영 조치로 무효"를 표시한다. owner 전용이고 재인증·사유·매치 ID 끝 6자리 재입력이 필요하다. 결과를 특정 플레이어에게 유리하게 바꾸는 명령은 없다.
 
+**매치 무효 명령 계약 ([#311](https://github.com/crystal23733/search-mine/issues/311), P5-2b).** 제재와 같은 경로·서명·receipt·멱등 규칙이고 `LIAR_OPS_COMMANDS=enabled`에서만 받는다.
+
+| 명령 | 필드 | 역할 |
+|---|---|---|
+| `match_void` | `match_id`(1:1 매치·봇전 ID 또는 다인 라운드 ID), `reason`(`cheating_suspected`·`abusive_play`·`stuck_match`) | owner, 재인증(`void_matches` 권한) |
+
+- **종료**: core에 종료 사유 `OperatorVoid`를 더한다. 서버 장애 abort와 같이 승자·순위가 없고(`winner: null`, 다인 라운드 순위 null), 공개 결과는 `reason: "operator_void"`, `outcome: "abort"`, `completed: false`다. 카운트다운 중이어도 같은 사유로 끝난다. 끝난 뒤에는 보통 종료와 같이 결과를 저장하고(경과 시간·seed·자리별 통계 포함) 접속한 참가자에게 종료 화면을 보낸다. 시작 전의 다인 라운드는 시작 전 취소와 같이 결과를 남기지 않고 방으로 돌아간다(종료 화면은 같은 사유).
+- **결과**: 게임 서버 메모리의 진행 중 매치를 이번에 끝냈으면 `applied`(result_ref는 매치 ID). 이미 `operator_void`로 끝났으면 `unchanged`, 다른 사유로 끝났으면 `conflict`이고 저장 결과는 그대로다. 메모리에 없으면 저장된 결과를 읽어 같은 규칙으로 판단하고, 결과도 없으면 `not_found`다. 매치 actor가 2초 안에 답하지 않거나 우편함이 가득 차면 503이다. 종료 대기(drain) 중에도 진행 중인 매치는 무효로 끝낼 수 있다.
+- **receipt**: 방 명령과 같은 메모리 명령이다(키 단위 lock → receipt 조회 → 효과 → 기록). 기록이 실패해 다시 보내면 이미 무효로 끝난 매치라 `unchanged`가 된다.
+- **저장과 집계**: `online_match_results.reason`과 제품 이벤트 `end_reason`에 `operator_void`를 더한다. 개인 결과·내 정보 집계는 `outcome: abort`로 서버 장애 무효와 같이 센다. 운영 최근 활동은 `server_failure`·`cancelled`·`operator_void`를 중단된 매치로 센다.
+- **게임 웹**: 온라인·방 결과 디코더가 `operator_void`를 받아들이고, 경기 끝 화면·최근 결과·방 결과에 "운영 조치로 무효가 되었습니다"를 8언어로 보인다. 운영자 신원·사유·메모는 보이지 않는다.
+- **운영자**: 감사 `match.void`(대상 `match`, facts 없음, 사유만). 권한 `void_matches`(owner, 재인증)를 새로 둔다. 콘솔 버튼과 끝 6자리 재입력은 #308이다.
+
 ### 위험 명령의 재입력 확인
 
 없애거나 막으려는 **대상 자체의 식별자**를 다시 입력하게 해 대상을 잘못 고르는 실수를 막는다(2026-12-21 사용자 결정, #262).

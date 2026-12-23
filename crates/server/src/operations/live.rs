@@ -4,7 +4,7 @@ use crate::{
     admission::{AdmissionGate, GateState},
     auth::AuthClock,
     lobby::{BoardPool, LobbyService},
-    online::{ConnectionSlots, MatchRegistry, PgResultHealth},
+    online::{ConnectionSlots, MatchRegistry, PgResultHealth, VoidOutcome},
 };
 use liar_ops_protocol::{
     commands::CommandResult,
@@ -102,4 +102,29 @@ fn measured(outcome: Option<Option<bool>>) -> Result<CommandResult, super::Rooms
         Some(true) => CommandResult::Applied,
         Some(false) => CommandResult::Unchanged,
     })
+}
+
+/// How long a void waits for the match to answer from its own actor.
+const VOID_REPLY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Operators void a match through the registry that runs it.
+impl super::MatchOperations for MatchRegistry {
+    fn void(
+        &self,
+        id: Uuid,
+    ) -> super::CommandFuture<'_, Result<super::VoidTarget, super::MatchesUnavailable>> {
+        Box::pin(async move {
+            let outcome = tokio::time::timeout(VOID_REPLY, MatchRegistry::void(self, id))
+                .await
+                .map_err(|_| super::MatchesUnavailable)?
+                .map_err(|_| super::MatchesUnavailable)?;
+            Ok(match outcome {
+                None => super::VoidTarget::Missing,
+                Some(VoidOutcome::Voided) => super::VoidTarget::Voided,
+                Some(VoidOutcome::AlreadyEnded { by_operator }) => {
+                    super::VoidTarget::Ended { by_operator }
+                }
+            })
+        })
+    }
 }

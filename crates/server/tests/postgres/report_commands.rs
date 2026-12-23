@@ -206,7 +206,7 @@ async fn a_memory_command_runs_only_without_a_receipt_and_keeps_one_per_key() {
         let runs = runs.clone();
         Box::new(move || {
             runs.fetch_add(1, Ordering::SeqCst);
-            Ok(answer)
+            Box::pin(async move { Ok(answer) })
         })
     };
     let key = Uuid::new_v4();
@@ -258,7 +258,10 @@ async fn a_memory_command_runs_only_without_a_receipt_and_keeps_one_per_key() {
     let key = Uuid::new_v4();
     assert_eq!(
         store
-            .apply_in_memory(close(key), Box::new(|| Err(StoreRefusal::Unavailable)))
+            .apply_in_memory(
+                close(key),
+                Box::new(|| Box::pin(async { Err(StoreRefusal::Unavailable) })),
+            )
             .await,
         Err(StoreRefusal::Unavailable)
     );
@@ -274,11 +277,12 @@ async fn a_memory_command_runs_only_without_a_receipt_and_keeps_one_per_key() {
         let accepted = close(key);
         tokio::spawn(async move {
             let effect: MemoryEffect = Box::new(move || {
-                Ok(if order.fetch_add(1, Ordering::SeqCst) == 0 {
+                let answer = if order.fetch_add(1, Ordering::SeqCst) == 0 {
                     CommandResult::Applied
                 } else {
                     CommandResult::Unchanged
-                })
+                };
+                Box::pin(async move { Ok(answer) })
             });
             store
                 .apply_in_memory(accepted, effect)

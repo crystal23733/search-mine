@@ -612,3 +612,35 @@ fn own_mistakes_and_accusations_are_counted_once_without_exposing_opponent_stats
     assert_eq!(stats.correct_accusations, 0);
     assert_eq!(g.projection(Seat::Two).own.stats.mistakes, 0);
 }
+#[test]
+fn an_operator_void_ends_a_running_or_counting_down_match_once_without_a_winner() {
+    use liar_core::game::EndReason;
+    let mut g = game();
+    g.apply(command(1, Seat::One, 3000, Action::Open(CellId(8))));
+    assert_eq!(g.void(3001), Ok(true));
+    let end = g.projection(Seat::One).end.unwrap();
+    assert_eq!(
+        (end.reason, end.winner, end.at),
+        (EndReason::OperatorVoid, None, 3001)
+    );
+    assert_eq!(g.projection(Seat::Two).end, Some(end));
+    // A second void and a later abort leave the first end as it was.
+    assert_eq!(g.void(3002), Ok(false));
+    g.abort(3003).unwrap();
+    assert_eq!(g.projection(Seat::One).end, Some(end));
+    let mut counting = game();
+    assert_eq!(counting.void(1000), Ok(true));
+    assert_eq!(
+        counting.projection(Seat::One).end.unwrap().reason,
+        EndReason::OperatorVoid
+    );
+    // A match that ended on its own is not voided afterwards.
+    let mut finished = game();
+    finished.abort(3000).unwrap();
+    assert_eq!(finished.void(3001), Ok(false));
+    assert_eq!(
+        finished.projection(Seat::One).end.unwrap().reason,
+        EndReason::ServerFailure
+    );
+    assert_eq!(finished.void(2000), Err(Rejection::InvalidTime));
+}

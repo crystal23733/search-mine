@@ -246,6 +246,11 @@ impl RaceEngine {
     pub fn abort(&mut self, now: u64) -> Result<(), Rejection> {
         self.0.abort(now)
     }
+
+    /// An operator's void; false when the race had already ended, which it leaves as it was.
+    pub fn void(&mut self, now: u64) -> Result<bool, Rejection> {
+        self.0.void(now)
+    }
 }
 
 pub(super) fn draw_target(

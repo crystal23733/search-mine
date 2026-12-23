@@ -93,6 +93,7 @@
   "match.reason.abandoned": "Beide Spieler haben das Spiel verlassen.",
   "match.reason.server_failure": "Das Spiel konnte nicht fortgesetzt werden.",
   "match.reason.cancelled": "Das Spiel wurde abgebrochen.",
+  "match.reason.operator_void": "Diese Partie wurde von der Moderation annulliert.",
   "basics.title": "Neu bei Minesweeper?",
   "basics.goal": "Finde und öffne Felder, die keine Minen enthalten.",
   "basics.numbers.title": "Zahlen lesen",

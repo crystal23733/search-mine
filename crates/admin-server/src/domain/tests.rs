@@ -1134,4 +1134,32 @@ mod commands {
         );
         assert_eq!(AuditTarget::command("room", "not-an-id"), None);
     }
+
+    #[test]
+    fn a_match_void_is_the_owners_with_a_fresh_passkey_and_audited_on_the_match() {
+        use liar_ops_protocol::commands::VoidReason;
+        let id = Uuid::from_u128(0x5555_6666_7777_4888_8999_aaaa_bbbb_cccc);
+        let command = OpsCommand::MatchVoid {
+            match_id: id,
+            reason: VoidReason::CheatingSuspected,
+        };
+        let permission = command_permission(&command, false);
+        assert_eq!(permission, Permission::VoidMatches);
+        assert_eq!(entry_permission(&command), Permission::VoidMatches);
+        assert!(permission.requires_reauth());
+        assert_eq!(prerequisite(&command), Prerequisite::Nothing);
+        let audited = Audited::of(&command);
+        assert_eq!(
+            (audited.action, audited.target.clone(), audited.reason),
+            (
+                AuditAction::MatchVoided,
+                AuditTarget::Match(id),
+                "cheating_suspected"
+            )
+        );
+        assert!(audited.facts.is_empty());
+        assert_eq!(AuditAction::MatchVoided.as_str(), "match.void");
+        let (kind, reference) = audited.target.parts();
+        assert_eq!(AuditTarget::command(kind, &reference), Some(audited.target));
+    }
 }

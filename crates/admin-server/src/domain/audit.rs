@@ -56,6 +56,7 @@ impl AuditTarget {
             "maintenance_window" => Some(Self::MaintenanceWindow(id)),
             "report" => Some(Self::Report(id)),
             "room" => Some(Self::Room(id)),
+            "match" => Some(Self::Match(id)),
             _ => None,
         }
     }

@@ -169,6 +169,7 @@ pub(super) fn reason(value: PublicEndReason) -> &'static str {
         PublicEndReason::Abandoned => "abandoned",
         PublicEndReason::ServerFailure => "server_failure",
         PublicEndReason::Cancelled => "cancelled",
+        PublicEndReason::OperatorVoid => "operator_void",
     }
 }
 pub(super) fn outcome(value: Outcome) -> &'static str {

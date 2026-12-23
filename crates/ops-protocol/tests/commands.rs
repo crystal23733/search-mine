@@ -88,7 +88,8 @@ fn free_text_and_unknown_values_are_refused() {
                "memo": "said something"}),
         json!({"kind": "sanction_lift", "sanction_id": A, "reason": "abusive_play"}),
         json!({"kind": "daily_restore", "completion_id": A, "reason": "cheating_suspected"}),
-        json!({"kind": "match_void", "match_id": A, "reason": "abusive_play"}),
+        json!({"kind": "match_void", "match_id": A, "reason": "offensive_room_name"}),
+        json!({"kind": "match_close", "match_id": A, "reason": "abusive_play"}),
     ] {
         assert!(
             serde_json::from_value::<OpsCommand>(wire.clone()).is_err(),

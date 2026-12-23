@@ -121,10 +121,15 @@ pub enum PublicEndReason {
     Abandoned,
     ServerFailure,
     Cancelled,
+    /// Ended by an operator, counted like a server failure.
+    OperatorVoid,
 }
 impl PublicEndReason {
     pub fn completed(self) -> bool {
-        !matches!(self, Self::ServerFailure | Self::Cancelled)
+        !matches!(
+            self,
+            Self::ServerFailure | Self::Cancelled | Self::OperatorVoid
+        )
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
@@ -186,7 +191,7 @@ pub fn from_projection(projection: &Projection, viewer: Seat) -> GameView {
     let result = projection.end.map(|end| {
         let reason = end.reason.into();
         let outcome = match end.reason {
-            EndReason::ServerFailure => Outcome::Abort,
+            EndReason::ServerFailure | EndReason::OperatorVoid => Outcome::Abort,
             EndReason::Cancelled => Outcome::Cancelled,
             _ => match end.winner {
                 Some(winner) if winner == viewer => Outcome::Win,
@@ -275,6 +280,7 @@ impl From<EndReason> for PublicEndReason {
             EndReason::Abandoned => PublicEndReason::Abandoned,
             EndReason::ServerFailure => PublicEndReason::ServerFailure,
             EndReason::Cancelled => PublicEndReason::Cancelled,
+            EndReason::OperatorVoid => PublicEndReason::OperatorVoid,
         }
     }
 }

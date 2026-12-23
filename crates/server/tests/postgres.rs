@@ -194,6 +194,8 @@ async fn invitation_transactions_preserve_canonical_codes_consume_once_and_expir
 mod job_runs;
 #[path = "postgres/journal.rs"]
 mod journal;
+#[path = "postgres/match_void.rs"]
+mod match_void;
 #[path = "postgres/online.rs"]
 mod online;
 #[path = "postgres/ops_commands.rs"]

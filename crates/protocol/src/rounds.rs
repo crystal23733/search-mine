@@ -113,7 +113,11 @@ pub fn from_race_projection(projection: &RaceProjection, names: &[Option<String>
             .collect(),
     });
     let phase = match result.as_ref().map(|result| result.reason) {
-        Some(PublicEndReason::ServerFailure | PublicEndReason::Abandoned) => GamePhase::Aborted,
+        Some(
+            PublicEndReason::ServerFailure
+            | PublicEndReason::Abandoned
+            | PublicEndReason::OperatorVoid,
+        ) => GamePhase::Aborted,
         Some(PublicEndReason::Cancelled) => GamePhase::Cancelled,
         Some(_) => GamePhase::Finished,
         None if projection.countdown_ms != 0 => GamePhase::Countdown,

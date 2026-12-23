@@ -93,6 +93,7 @@
   "match.reason.abandoned": "Ambos jugadores se fueron.",
   "match.reason.server_failure": "No se pudo continuar la partida.",
   "match.reason.cancelled": "La partida se canceló.",
+  "match.reason.operator_void": "Esta partida fue anulada por moderación.",
   "basics.title": "¿Es tu primera vez en Buscaminas?",
   "basics.goal": "Encuentra y abre las casillas que no contienen minas.",
   "basics.numbers.title": "Lee los números",

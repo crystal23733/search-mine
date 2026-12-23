@@ -75,6 +75,9 @@ pub fn prerequisite(command: &OpsCommand) -> Prerequisite {
 /// The same line the game server draws with `required_role`, which cannot see a lift's target.
 pub fn command_permission(command: &OpsCommand, lifting_permanent: bool) -> Permission {
     let owner = command.required_role() == Role::Owner;
+    if matches!(command, OpsCommand::MatchVoid { .. }) {
+        return Permission::VoidMatches;
+    }
     match command.family() {
         CommandFamily::Operations if owner => Permission::ManageService,
         CommandFamily::Operations => Permission::ManageNotices,
@@ -263,6 +266,12 @@ impl Audited {
             OpsCommand::RoomResetName { room_id, reason } => (
                 AuditAction::RoomNameReset,
                 AuditTarget::Room(*room_id),
+                reason.as_str(),
+                Vec::new(),
+            ),
+            OpsCommand::MatchVoid { match_id, reason } => (
+                AuditAction::MatchVoided,
+                AuditTarget::Match(*match_id),
                 reason.as_str(),
                 Vec::new(),
             ),

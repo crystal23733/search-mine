@@ -205,6 +205,7 @@ actions! {
     ReportResolved = "report.resolve",
     RoomClosed = "room.close",
     RoomNameReset = "room.reset_name",
+    MatchVoided = "match.void",
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

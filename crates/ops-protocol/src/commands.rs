@@ -127,6 +127,26 @@ impl DismissReason {
     }
 }
 
+/// Why an operator ended a match before its time. A void never names a winner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum VoidReason {
+    CheatingSuspected,
+    AbusivePlay,
+    /// The match could not go on, though the server had not failed.
+    StuckMatch,
+}
+impl VoidReason {
+    pub const ALL: [Self; 3] = [Self::CheatingSuspected, Self::AbusivePlay, Self::StuckMatch];
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CheatingSuspected => "cheating_suspected",
+            Self::AbusivePlay => "abusive_play",
+            Self::StuckMatch => "stuck_match",
+        }
+    }
+}
+
 /// How an operator closed a report. A measure is made by its own command first; resolving
 /// only links it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -238,6 +258,12 @@ pub enum OpsCommand {
         room_id: Uuid,
         reason: ActionReason,
     },
+    /// Ends a running match or multiplayer round as a server failure would: no winner, no
+    /// places. Always by its whole id.
+    MatchVoid {
+        match_id: Uuid,
+        reason: VoidReason,
+    },
 }
 impl OpsCommand {
     pub const fn kind(&self) -> &'static str {
@@ -257,6 +283,7 @@ impl OpsCommand {
             Self::ReportResolve { .. } => "report_resolve",
             Self::RoomClose { .. } => "room_close",
             Self::RoomResetName { .. } => "room_reset_name",
+            Self::MatchVoid { .. } => "match_void",
         }
     }
     pub const fn family(&self) -> CommandFamily {
@@ -288,6 +315,7 @@ impl OpsCommand {
             Self::SwitchSet { .. } => None,
             Self::ReportResolve { report_id, .. } => Some(report_id),
             Self::RoomClose { room_id, .. } | Self::RoomResetName { room_id, .. } => Some(room_id),
+            Self::MatchVoid { match_id, .. } => Some(match_id),
         }
     }
     /// The command as it may be applied: ids present, texts normalized, times of the allowed
@@ -360,7 +388,8 @@ impl OpsCommand {
             | Self::MaintenanceSchedule { .. }
             | Self::MaintenanceCancel { .. }
             | Self::MaintenanceEndNow { .. }
-            | Self::SwitchSet { .. } => Role::Owner,
+            | Self::SwitchSet { .. }
+            | Self::MatchVoid { .. } => Role::Owner,
             _ => Role::Moderator,
         }
     }

@@ -103,14 +103,16 @@ impl CommandStore for Store {
     ) -> CommandFuture<'_, Result<Stored, StoreRefusal>> {
         let kind = accepted.request.command.kind();
         self.remembered.lock().unwrap().push(accepted);
-        let answer = match self.saved.lock().unwrap().clone() {
-            Some(saved) => Ok(Stored {
-                receipt: saved,
-                fresh: false,
-            }),
-            None => effect().and_then(|result| receipt(kind, result, true)),
-        };
-        Box::pin(async move { answer })
+        let saved = self.saved.lock().unwrap().clone();
+        Box::pin(async move {
+            match saved {
+                Some(saved) => Ok(Stored {
+                    receipt: saved,
+                    fresh: false,
+                }),
+                None => receipt(kind, effect().await?, true),
+            }
+        })
     }
     fn receipt(&self, _: Uuid) -> CommandFuture<'_, Result<Option<CommandReceipt>, StoreRefusal>> {
         Box::pin(async { Ok(None) })

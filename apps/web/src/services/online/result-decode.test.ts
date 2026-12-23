@@ -104,3 +104,16 @@ test("rejects extra fields at every depth, wrong match/version, unsafe and incon
   for (const raw of corrupt)
     expect(() => decodePersonalResult(raw, matchId)).toThrow();
 });
+test("a voided result keeps its details, so unknown details stay a server failure's alone", () => {
+  const result = {
+    ...personalResult(),
+    result: { reason: "operator_void", outcome: "abort", completed: false },
+  };
+  expect(decodePersonalResult({ v: 1, result }, matchId)).toEqual(result);
+  expect(() =>
+    decodePersonalResult(
+      { v: 1, result: { ...result, own: null, end_elapsed_ms: null } },
+      matchId,
+    ),
+  ).toThrow();
+});

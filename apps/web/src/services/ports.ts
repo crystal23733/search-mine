@@ -19,6 +19,8 @@ import type { ConsentPort } from "./consent";
 import type { MePort } from "./me/types";
 import type { ConsentControlPort } from "./privacy/types";
 import type { RoomPort } from "./rooms/types";
+import type { ServiceStatusPort } from "./service-status";
+import type { PlayPort } from "./play";
 export interface AppServices {
   install: InstallPort;
   publicSiteOrigin?: string;
@@ -29,6 +31,9 @@ export interface AppServices {
   dailyRankings: DailyApi["rankings"];
   online: OnlinePort;
   rooms?: RoomPort;
+  /** Notices, maintenance and switches the game server publishes. */
+  service: ServiceStatusPort;
+  play: PlayPort;
   auth: AuthPort;
   authEffects: AuthEffects;
   pendingSubmissions: PendingSubmissionsPort;

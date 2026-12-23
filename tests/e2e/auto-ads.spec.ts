@@ -12,18 +12,21 @@ test.beforeEach(async ({ page }) => {
     localStorage.setItem("liar.tutorial.v1", '"skipped"'),
   );
 });
-async function fixture(page: Page, allowed = true) {
+async function fixture(page: Page, allowed = true, ads = true) {
   const uri = new URL("../../apps/web/test/auto-ads.html", import.meta.url);
   await page.goto(`/@fs${uri.pathname}`);
   await expect(
     page.getByRole("heading", { name: "Public document fixture" }),
   ).toBeVisible();
-  await page.evaluate(async (allowed) => {
-    history.replaceState(null, "", "/ko/rules");
-    const uri = "/test/auto-ads-harness.ts";
-    const module = await import(/* @vite-ignore */ uri);
-    (window as FixtureWindow).__autoAdsFixture = module.install(allowed);
-  }, allowed);
+  await page.evaluate(
+    async ([allowed, ads]) => {
+      history.replaceState(null, "", "/ko/rules");
+      const uri = "/test/auto-ads-harness.ts";
+      const module = await import(/* @vite-ignore */ uri);
+      (window as FixtureWindow).__autoAdsFixture = module.install(allowed, ads);
+    },
+    [allowed, ads] as const,
+  );
 }
 async function game(page: Page) {
   await page.evaluate(() =>
@@ -197,5 +200,35 @@ test("an SDK document leaves before the guide and cannot follow its explicit tut
   await expect(page).toHaveURL(/\/ko\/tutorial$/);
   await expect(page.getByRole("gridcell")).toHaveCount(9);
   await expect(page.locator("script[data-liar-auto-ads]")).toHaveCount(0);
+  expect(requests).toBe(1);
+});
+
+test("ads switched off or unconfirmed by service-status load no script; a yes loads one and a later no replaces the document", async ({
+  page,
+}) => {
+  let requests = 0;
+  await page.route(sdk, async (route) => {
+    requests++;
+    await route.fulfill({ contentType: "text/javascript", body: source });
+  });
+  await fixture(page, true, false);
+  await expect(page.locator("script[data-liar-auto-ads]")).toHaveCount(0);
+  expect(requests).toBe(0);
+  await page.evaluate(() =>
+    (window as FixtureWindow).__autoAdsFixture!.ads(true),
+  );
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as FixtureWindow).__testAdExecutions),
+    )
+    .toBe(1);
+  await Promise.all([
+    page.waitForEvent("load"),
+    page.evaluate(() => (window as FixtureWindow).__autoAdsFixture!.ads(false)),
+  ]);
+  await expect(page.locator("#app")).toBeVisible();
+  expect(
+    await page.evaluate(() => (window as FixtureWindow).__testAdExecutions),
+  ).toBeUndefined();
   expect(requests).toBe(1);
 });

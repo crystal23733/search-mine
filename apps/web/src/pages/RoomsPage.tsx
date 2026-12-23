@@ -15,8 +15,13 @@ import { Card } from "../ui/atoms/Card";
 import { NavLink } from "../ui/molecules/NavLink";
 import { RoomRound, RoundStandings } from "./RoomRound";
 import { RestrictionNotice } from "../ui/organisms/RestrictionNotice";
+import { ServiceBlockNote } from "../ui/molecules/ServiceBlockNote";
+import { refusalKey, type ServiceBlock } from "../services/service-status";
+import { useRefusalRefresh, useServiceBlock } from "../ui/useServiceStatus";
 
 const joinError = (error: RoomWireError) => {
+  const refused = refusalKey(error);
+  if (refused) return refused;
   switch (error) {
     case "full":
       return "friends.full";
@@ -108,10 +113,16 @@ function RoomsExperience({ port }: { port: RoomPort }) {
 
   const room = state.room;
   const disabled = state.pending || !online;
+  const { block, id } = useServiceBlock("multiplayer_rooms");
+  const closed = disabled || block !== null;
+  useRefusalRefresh(state.error);
+  useRefusalRefresh(room?.start_error);
   return (
     <section class="rooms-page" aria-label={t("rooms.title")}>
       <h1>{t("rooms.title")}</h1>
       <p>{t("rooms.rules")}</p>
+      {/* The lobby shows its own reason next to the start button. */}
+      {!room && <ServiceBlockNote block={block} id={id} />}
       {!online && <output>{t("queue.disconnected")}</output>}
       {state.restriction && (
         <RestrictionNotice restriction={state.restriction} />
@@ -130,6 +141,8 @@ function RoomsExperience({ port }: { port: RoomPort }) {
           <RoomLobby
             room={room}
             disabled={disabled}
+            block={block}
+            blockId={id}
             mutate={(intent) => void controller.mutate(intent)}
             share={share}
             copy={() => {
@@ -203,7 +216,7 @@ function RoomsExperience({ port }: { port: RoomPort }) {
                   />
                 </label>
                 {invalidCode && <p role="alert">{t("friends.invalid")}</p>}
-                <Button type="submit" disabled={disabled}>
+                <Button type="submit" disabled={closed} aria-describedby={id}>
                   {t("friends.join")}
                 </Button>
               </form>
@@ -212,7 +225,8 @@ function RoomsExperience({ port }: { port: RoomPort }) {
               <h2>{t("friends.create")}</h2>
               <RoomOptionsForm
                 label={t("friends.create")}
-                disabled={disabled}
+                disabled={closed}
+                describedBy={id}
                 suggestedTitle={auth.account?.nickname ?? undefined}
                 submit={(options) => {
                   if (eligible())
@@ -231,7 +245,15 @@ function RoomsExperience({ port }: { port: RoomPort }) {
             {!state.page && !state.listError && (
               <output>{t("match.loading")}</output>
             )}
-            {state.page?.rooms.length === 0 && <p>{t("rooms.empty")}</p>}
+            {state.page?.rooms.length === 0 && (
+              <p>
+                {t(
+                  block?.reason === "feature_disabled"
+                    ? "service.roomsOff"
+                    : "rooms.empty",
+                )}
+              </p>
+            )}
             <ul class="rooms-list">
               {state.page?.rooms.map((item) => (
                 <li key={item.room_id} class="rooms-row">
@@ -242,7 +264,8 @@ function RoomsExperience({ port }: { port: RoomPort }) {
                       ` · ${t("friends.full")}`}
                   </span>
                   <Button
-                    disabled={disabled || !item.accepting}
+                    disabled={closed || !item.accepting}
+                    aria-describedby={id}
                     onClick={() =>
                       enter({ kind: "public", room_id: item.room_id })
                     }
@@ -279,12 +302,14 @@ function RoomOptionsForm({
   suggestedTitle,
   label,
   disabled,
+  describedBy,
   submit,
 }: {
   initial?: RoomOptions;
   suggestedTitle?: string;
   label: string;
   disabled: boolean;
+  describedBy?: string;
   submit(options: RoomOptions): void;
 }) {
   const { t } = useUi();
@@ -347,6 +372,7 @@ function RoomOptionsForm({
         type="submit"
         variant={initial ? "secondary" : "primary"}
         disabled={disabled}
+        aria-describedby={describedBy}
       >
         {label}
       </Button>
@@ -357,12 +383,17 @@ function RoomOptionsForm({
 function RoomLobby({
   room,
   disabled,
+  block,
+  blockId,
   mutate,
   copy,
   share,
 }: {
   room: RoomView;
   disabled: boolean;
+  /** Maintenance or the switch closes starting a round, not the room itself. */
+  block: ServiceBlock | null;
+  blockId: string | undefined;
   mutate(intent: RoomCommand): void;
   copy(): void;
   share: "copied" | "copyError" | null;
@@ -429,13 +460,17 @@ function RoomLobby({
           </Button>
         )}
         {host && setup && (
-          <Button
-            variant="primary"
-            disabled={disabled || !canStart}
-            onClick={() => mutate({ type: "start", ...identity() })}
-          >
-            {t("rooms.start")}
-          </Button>
+          <>
+            <Button
+              variant="primary"
+              disabled={disabled || !canStart || block !== null}
+              aria-describedby={blockId}
+              onClick={() => mutate({ type: "start", ...identity() })}
+            >
+              {t("rooms.start")}
+            </Button>
+            <ServiceBlockNote block={block} id={blockId} />
+          </>
         )}
         <Button
           disabled={disabled}

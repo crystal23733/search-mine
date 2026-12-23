@@ -30,6 +30,8 @@ const statuses = {
   daily_expired: 410,
   daily_rate_limited: 429,
   daily_unavailable: 503,
+  daily_maintenance: 503,
+  daily_feature_disabled: 503,
 };
 const failures = {
   daily_invalid: "invalid",
@@ -37,6 +39,8 @@ const failures = {
   daily_expired: "expired",
   daily_rate_limited: "rate_limited",
   daily_unavailable: "unavailable",
+  daily_maintenance: "maintenance",
+  daily_feature_disabled: "feature_disabled",
 } as const;
 const versionValue = int(65535, 1);
 export function createDailyHttp(

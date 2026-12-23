@@ -31,8 +31,14 @@ export function Board({
   disabled = false,
   hintCell,
 }: BoardProps) {
-  const { t, locale, preferences } = useUi();
+  const { t, locale, preferences, services } = useUi();
   const { width, height } = view.rules.rules;
+  // Notices stay away from a game in progress; a finished board shows its result.
+  const inPlay = view.phase === "countdown" || view.phase === "playing";
+  useEffect(
+    () => (inPlay ? services.play.hold() : undefined),
+    [services, inPlay],
+  );
   const viewport = useRef<HTMLDivElement>(null),
     canvasHost = useRef<HTMLDivElement>(null);
   const buttons = useRef<Array<HTMLTableCellElement | null>>([]),

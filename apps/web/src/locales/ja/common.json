@@ -497,5 +497,20 @@
   "restriction.reason.cheating_suspected": "不正行為の疑い",
   "restriction.still": "ローカル練習、チュートリアル、マイページ(同意の変更・ログアウト・アカウント削除)は引き続き利用できます。",
   "restriction.appeal": "誤りだと思われる場合は、利用規約に記載の問い合わせ先までご連絡ください。",
-  "restriction.practice": "ローカルで練習する"
+  "restriction.practice": "ローカルで練習する",
+  "service.title": "お知らせ",
+  "service.kind.info": "案内",
+  "service.kind.incident": "障害",
+  "service.kind.maintenance": "メンテナンス",
+  "service.maintenanceScheduled": "{{start}}から{{end}}までメンテナンスを行います。その間は新しいゲームを始められません。開始済みのゲームは最後まで続きます。",
+  "service.maintenanceActive": "メンテナンス中です。{{end}}から新しいゲームを再び始められます。",
+  "service.blocked.maintenance": "メンテナンス中は利用できません。{{end}}に再開します。",
+  "service.blocked.quick_match": "クイック対戦を一時停止しています。しばらくしてからもう一度お試しください。",
+  "service.blocked.friend_rooms": "フレンド対戦を一時停止しています。しばらくしてからもう一度お試しください。",
+  "service.blocked.multiplayer_rooms": "マルチ対戦ルームを一時停止しています。しばらくしてからもう一度お試しください。",
+  "service.blocked.daily_official": "公式デイリーチャレンジを一時停止しています。ローカルデイリー練習は利用できます。",
+  "service.refusedMaintenance": "メンテナンス中のため新しいゲームを始められません。開始済みのゲームは最後まで続きます。",
+  "service.refusedFeature": "この機能は一時停止しています。しばらくしてからもう一度お試しください。",
+  "service.noBots": "現在ボットは参加しません。他のプレイヤーを待ち続けるか、キャンセルできます。",
+  "service.roomsOff": "マルチ対戦ルームを一時停止しているため、表示するルームはありません。"
 }

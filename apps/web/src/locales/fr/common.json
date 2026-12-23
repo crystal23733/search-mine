@@ -497,5 +497,20 @@
   "restriction.reason.cheating_suspected": "Soupçon de triche",
   "restriction.still": "L’entraînement local, le tutoriel et Mes informations, y compris le consentement, la déconnexion et la suppression du compte, restent disponibles.",
   "restriction.appeal": "Si vous pensez qu’il s’agit d’une erreur, contactez-nous à l’adresse indiquée dans les Conditions.",
-  "restriction.practice": "S’entraîner en local"
+  "restriction.practice": "S’entraîner en local",
+  "service.title": "Annonces",
+  "service.kind.info": "Information",
+  "service.kind.incident": "Incident",
+  "service.kind.maintenance": "Maintenance",
+  "service.maintenanceScheduled": "Maintenance du {{start}} au {{end}}. Pendant cette période, aucune nouvelle partie ne peut commencer ; les parties en cours vont jusqu’au bout.",
+  "service.maintenanceActive": "Une maintenance est en cours. De nouvelles parties pourront commencer à partir du {{end}}.",
+  "service.blocked.maintenance": "Indisponible pendant la maintenance. Réouverture le {{end}}.",
+  "service.blocked.quick_match": "La partie rapide est suspendue pour le moment. Réessayez plus tard.",
+  "service.blocked.friend_rooms": "Le jeu entre amis est suspendu pour le moment. Réessayez plus tard.",
+  "service.blocked.multiplayer_rooms": "Les salons multijoueurs sont suspendus pour le moment. Réessayez plus tard.",
+  "service.blocked.daily_official": "Le défi quotidien officiel est suspendu pour le moment. L’entraînement quotidien local reste disponible.",
+  "service.refusedMaintenance": "Une maintenance est en cours, aucune nouvelle partie ne peut donc commencer. Les parties en cours vont jusqu’au bout.",
+  "service.refusedFeature": "Cette fonction est suspendue pour le moment. Réessayez plus tard.",
+  "service.noBots": "Aucun bot ne rejoindra pour l’instant. Continuez d’attendre un autre joueur ou annulez.",
+  "service.roomsOff": "Les salons multijoueurs sont suspendus, aucun salon n’est donc affiché."
 }

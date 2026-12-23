@@ -170,6 +170,8 @@ const lobbyCode = one(
   "not_found",
   "full",
   "stale",
+  "maintenance",
+  "feature_disabled",
 );
 const opponent = one("human", "bot");
 const seat = int(1);

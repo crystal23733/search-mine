@@ -497,5 +497,20 @@
   "restriction.reason.cheating_suspected": "부정행위 의심",
   "restriction.still": "로컬 연습, 튜토리얼, 내 정보(동의 변경·로그아웃·계정 삭제)는 계속 이용할 수 있어요.",
   "restriction.appeal": "잘못된 조치라고 생각되면 이용약관의 문의처로 알려 주세요.",
-  "restriction.practice": "로컬 연습하기"
+  "restriction.practice": "로컬 연습하기",
+  "service.title": "공지",
+  "service.kind.info": "안내",
+  "service.kind.incident": "장애",
+  "service.kind.maintenance": "점검",
+  "service.maintenanceScheduled": "{{start}}부터 {{end}}까지 점검합니다. 그동안 새 게임을 시작할 수 없고, 이미 시작한 게임은 끝까지 진행됩니다.",
+  "service.maintenanceActive": "점검 중입니다. {{end}}부터 새 게임을 다시 시작할 수 있습니다.",
+  "service.blocked.maintenance": "점검 중에는 쓸 수 없습니다. {{end}}에 다시 열립니다.",
+  "service.blocked.quick_match": "빠른 대전을 잠시 멈췄습니다. 나중에 다시 시도하세요.",
+  "service.blocked.friend_rooms": "친구 대전을 잠시 멈췄습니다. 나중에 다시 시도하세요.",
+  "service.blocked.multiplayer_rooms": "다인전 방을 잠시 멈췄습니다. 나중에 다시 시도하세요.",
+  "service.blocked.daily_official": "공식 데일리 도전을 잠시 멈췄습니다. 로컬 데일리 연습은 할 수 있습니다.",
+  "service.refusedMaintenance": "점검 중이라 새 게임을 시작할 수 없습니다. 이미 시작한 게임은 끝까지 진행됩니다.",
+  "service.refusedFeature": "이 기능을 잠시 멈췄습니다. 나중에 다시 시도하세요.",
+  "service.noBots": "지금은 봇이 들어오지 않습니다. 다른 사람을 계속 기다리거나 취소할 수 있습니다.",
+  "service.roomsOff": "다인전 방을 잠시 멈춰서 보이는 방이 없습니다."
 }

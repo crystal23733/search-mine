@@ -113,6 +113,80 @@ struct Suspension {
     days: Option<u16>,
     lift: bool,
 }
+/// Test-only stand-in for the operator console's notice, maintenance and switch commands:
+/// writes what the game server's command path would and reloads the service state.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
+enum ServiceFixture {
+    Reset,
+    Notice { minutes: u16 },
+    Maintenance { starts_in: u16, minutes: u16 },
+    Switch { key: String, enabled: bool },
+}
+async fn service_fixture(
+    pool: &sqlx::PgPool,
+    now: i64,
+    change: ServiceFixture,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    // The game reads rows that end after the database's clock and shows them by the fixture's,
+    // so an end must be later than both.
+    let database: i64 = sqlx::query_scalar("SELECT extract(epoch FROM now())::bigint")
+        .fetch_one(&mut *tx)
+        .await?;
+    let floor = now.max(database);
+    match change {
+        ServiceFixture::Reset => {
+            sqlx::query("DELETE FROM service_notices")
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("UPDATE service_switches SET enabled=true,revision=revision+1,reason_code=NULL,updated_by_operator=NULL,updated_at=NULL")
+                .execute(&mut *tx)
+                .await?;
+        }
+        ServiceFixture::Notice { minutes } => {
+            let id = uuid::Uuid::new_v4();
+            sqlx::query("INSERT INTO service_notices (id,kind,starts_at,ends_at,reason_code,created_by_operator,command_key) VALUES ($1,'incident',to_timestamp($2::double precision),to_timestamp($3::double precision),'incident_response',gen_random_uuid(),gen_random_uuid())")
+                .bind(id)
+                .bind(now as f64)
+                .bind((floor + i64::from(minutes) * 60) as f64)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("INSERT INTO service_notice_texts (notice_id,locale,title,body) VALUES ($1,'en','Rooms are slow','We are on it.'),($1,'ko','방이 느립니다','확인 중입니다.')")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        ServiceFixture::Maintenance { starts_in, minutes } => {
+            let (notice, starts) = (uuid::Uuid::new_v4(), now + i64::from(starts_in));
+            let ends = starts.max(floor) + i64::from(minutes) * 60;
+            sqlx::query("INSERT INTO service_notices (id,kind,starts_at,ends_at,reason_code,created_by_operator,command_key) VALUES ($1,'maintenance',to_timestamp($2::double precision),to_timestamp($3::double precision),'planned_maintenance',gen_random_uuid(),gen_random_uuid())")
+                .bind(notice)
+                .bind(now as f64)
+                .bind(ends as f64)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("INSERT INTO service_notice_texts (notice_id,locale,title,body) VALUES ($1,'en','Maintenance','Back soon.')")
+                .bind(notice)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("INSERT INTO maintenance_windows (id,notice_id,starts_at,ends_at,reason_code,created_by_operator,command_key) VALUES (gen_random_uuid(),$1,to_timestamp($2::double precision),to_timestamp($3::double precision),'planned_maintenance',gen_random_uuid(),gen_random_uuid())")
+                .bind(notice)
+                .bind(starts as f64)
+                .bind(ends as f64)
+                .execute(&mut *tx)
+                .await?;
+        }
+        ServiceFixture::Switch { key, enabled } => {
+            sqlx::query("UPDATE service_switches SET enabled=$2,revision=revision+1,reason_code='incident_response',updated_by_operator=gen_random_uuid(),updated_at=now() WHERE key=$1")
+                .bind(key)
+                .bind(enabled)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    tx.commit().await
+}
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pool = PgPoolOptions::new()
@@ -235,6 +309,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let persisted_fixture_pool = pool.clone();
     let clock_probe = clock.clone();
     let sanction_fixture_pool = pool.clone();
+    let service_fixture_pool = pool.clone();
+    let service_fixture_clock = clock.clone();
+    let service_fixture_control = admission.clone();
     let daily_repository = Arc::new(PgDailyRepository::new(pool.clone(), clock.clone()));
     let daily_workers = BoundedReplayVerifier::new(Arc::new(NativeReplayVerifier));
     let rankings = daily_rankings_router(
@@ -337,6 +414,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 Ok(done) if done.rows_affected() > 0 => StatusCode::OK,
                                 Ok(_) => StatusCode::NOT_FOUND,
                                 Err(_) => StatusCode::SERVICE_UNAVAILABLE,
+                            }
+                        }
+                    }),
+                )
+                .route(
+                    "/__fixture/service",
+                    post(move |Json(change): Json<ServiceFixture>| {
+                        let (pool, clock, control) = (
+                            service_fixture_pool.clone(),
+                            service_fixture_clock.clone(),
+                            service_fixture_control.clone(),
+                        );
+                        async move {
+                            match service_fixture(&pool, clock.now(), change).await {
+                                Ok(()) if control.refresh().await => StatusCode::OK,
+                                _ => StatusCode::SERVICE_UNAVAILABLE,
                             }
                         }
                     }),

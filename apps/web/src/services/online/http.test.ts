@@ -58,6 +58,10 @@ test("keeps domain rejection, rejects secret/oversize/MIME replies, maps actual 
   await expect(run('{"error":"busy"}', 409)).rejects.toMatchObject({
     code: "busy",
   });
+  for (const code of ["maintenance", "feature_disabled"])
+    await expect(run(`{"error":"${code}"}`, 503)).rejects.toMatchObject({
+      code,
+    });
   for (const [raw, mime] of [
     [
       JSON.stringify({

@@ -19,7 +19,9 @@ export class DailyFailure extends Error {
       | "rate_limited"
       | "unavailable"
       | "cancelled"
-      | "capacity",
+      | "capacity"
+      | "maintenance"
+      | "feature_disabled",
   ) {
     super(code);
   }

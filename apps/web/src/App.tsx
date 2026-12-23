@@ -56,6 +56,8 @@ export function App({ services }: { services: AppServices }) {
       current = false;
     };
   }, [services, requestedLocale]);
+  // Notices come in the screen language, so a new language asks again.
+  useEffect(() => services.service.locale(locale), [services, locale]);
   useEffect(() => {
     document.documentElement.dataset.contrast = preferences.contrast;
     document.documentElement.dataset.motion = preferences.motion;
@@ -166,7 +168,7 @@ export function App({ services }: { services: AppServices }) {
         },
       }}
     >
-      <AppShell>{page}</AppShell>
+      <AppShell route={route}>{page}</AppShell>
     </Ui.Provider>
   );
 }

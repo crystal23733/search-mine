@@ -1,5 +1,7 @@
 import type { AccountRestriction } from "@liar/protocol";
 import { restrictionOf } from "../restriction";
+import { DailyFailure } from "./types";
+
 import type { DailyCore } from "@liar/core-bridge";
 import {
   DAILY_SEED_VERSION,
@@ -24,6 +26,11 @@ import { utcDailyDate } from "../daily-session";
 import { LocalController, type SessionClock } from "../local-session";
 import { sameMetadata } from "./decode";
 import type { DailyApi } from "./types";
+const refusalOf = (cause: unknown) =>
+  cause instanceof DailyFailure &&
+  (cause.code === "maintenance" || cause.code === "feature_disabled")
+    ? cause.code
+    : null;
 export type DailyChallengeApi = Pick<
   DailyApi,
   "start" | "heartbeat" | "submitTimed" | "definition" | "own"
@@ -51,6 +58,8 @@ export interface OfficialDailyState {
   warning: boolean;
   /** The suspension that refused the last start or submission; cleared by any other change. */
   restriction: AccountRestriction | null;
+  /** Maintenance or a switched-off official daily refused the last start or submission. */
+  refusal: "maintenance" | "feature_disabled" | null;
 }
 const initial = (): OfficialDailyState => ({
   generation: 0,
@@ -63,6 +72,7 @@ const initial = (): OfficialDailyState => ({
   timing: false,
   warning: false,
   restriction: null,
+  refusal: null,
 });
 interface Dependencies {
   auth: Pick<AuthPort, "account" | "revision" | "connected" | "subscribe">;
@@ -114,7 +124,7 @@ export class OfficialDailyController {
     const settled = "status" in patch && !("restriction" in patch);
     this.state = {
       ...this.state,
-      ...(settled ? { restriction: null } : {}),
+      ...(settled ? { restriction: null, refusal: null } : {}),
       ...patch,
     };
     for (const listener of this.listeners) listener();
@@ -298,6 +308,7 @@ export class OfficialDailyController {
           status: "error",
           timing: false,
           restriction: restrictionOf(cause),
+          refusal: refusalOf(cause),
         });
       }
     }
@@ -419,7 +430,11 @@ export class OfficialDailyController {
         });
     } catch (cause) {
       if (this.current(owner, request))
-        this.publish({ status: "pending", restriction: restrictionOf(cause) });
+        this.publish({
+          status: "pending",
+          restriction: restrictionOf(cause),
+          refusal: refusalOf(cause),
+        });
     }
   }
   async retry() {

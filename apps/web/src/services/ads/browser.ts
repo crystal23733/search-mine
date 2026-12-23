@@ -48,6 +48,7 @@ export function createAutoAdsBrowser(
       const identity = `${deps.auth.account() ?? ""}/${deps.auth.revision()}`;
       const authorized =
         publicDocument(url) &&
+        deps.service.adsAllowed() &&
         browser.navigator.onLine &&
         consent.status === "valid" &&
         consent.advertising &&
@@ -115,6 +116,7 @@ export function createAutoAdsBrowser(
         !preparing &&
         !deps.messaging.prepared() &&
         messagingDocument(url) &&
+        deps.service.adsAllowed() &&
         browser.navigator.onLine &&
         browser.document.visibilityState === "visible" &&
         deps.auth.read().status === "ready" &&
@@ -183,6 +185,7 @@ export function createAutoAdsBrowser(
       deps.consent.subscribe(evaluate),
       deps.activity.subscribe(evaluate),
       deps.preferences.subscribe(evaluate),
+      deps.service.subscribe(evaluate),
     );
     for (const name of ["online", "offline", "hashchange"]) {
       browser.addEventListener(name, evaluate);

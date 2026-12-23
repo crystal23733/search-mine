@@ -5,6 +5,8 @@ import { createOffline } from "../src/services/offline";
 import { createConsent } from "../src/services/consent";
 import { guestAuthPorts } from "./guest-auth";
 import { createPendingSubmissions } from "../src/services/pending-submissions";
+import { createPlay } from "../src/services/play";
+import { serviceStatusStub } from "./service-status-stub";
 export function dailyTestPorts() {
   const activity = createActivity();
   const auth = guestAuthPorts();
@@ -84,6 +86,8 @@ export function dailyTestPorts() {
     }),
     activity,
     offline: createOffline(activity),
+    service: serviceStatusStub(),
+    play: createPlay(),
     dailyCore: async () => {
       throw Error("unavailable");
     },

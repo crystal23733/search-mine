@@ -5,7 +5,7 @@ import { createActivity } from "../src/services/activity";
 import { createLearning } from "../src/services/learning";
 import { createPreferences } from "../src/services/preferences";
 import type { AuthState } from "../src/services/auth/types";
-export function install(allowed = true) {
+export function install(allowed = true, ads = true) {
   const listeners = new Set<() => void>();
   const subscribe = (listener: () => void) => {
     listeners.add(listener);
@@ -42,6 +42,7 @@ export function install(allowed = true) {
       revision: () => 1,
       subscribe,
     },
+    service: { adsAllowed: () => ads, subscribe },
     activity: createActivity(),
     learning: createLearning(localStorage),
     preferences: createPreferences(localStorage),
@@ -50,6 +51,10 @@ export function install(allowed = true) {
     go: (path: string) => app.navigation.go(path),
     consent(value: boolean) {
       allowed = value;
+      for (const listener of [...listeners]) listener();
+    },
+    ads(value: boolean) {
+      ads = value;
       for (const listener of [...listeners]) listener();
     },
     dispose: app.dispose,

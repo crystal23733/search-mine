@@ -28,20 +28,30 @@ export function App({ services }: { services: AppServices }) {
   const [preferences, setPreferences] = useState(services.preferences.read());
   const requestedLocale = chooseLocale(url.pathname, preferences.locale, []);
   const [locale, setLocale] = useState(requestedLocale);
-  useEffect(
-    () =>
-      services.navigation.subscribe(() =>
-        setUrl(services.navigation.current()),
-      ),
-    [services],
-  );
-  useEffect(
-    () =>
-      services.preferences.subscribe(() =>
-        setPreferences(services.preferences.read()),
-      ),
-    [services],
-  );
+  // Subscribed as soon as the first screen is drawn. A change made before that (a language
+  // chosen at once) has no listener yet, so the current values are read once more here.
+  useLayoutEffect(() => {
+    const stop = services.navigation.subscribe(() =>
+      setUrl(services.navigation.current()),
+    );
+    const now = services.navigation.current();
+    setUrl((shown) => (shown.href === now.href ? shown : now));
+    return stop;
+  }, [services]);
+  useLayoutEffect(() => {
+    const stop = services.preferences.subscribe(() =>
+      setPreferences(services.preferences.read()),
+    );
+    const now = services.preferences.read();
+    setPreferences((shown) =>
+      (Object.keys({ ...shown, ...now }) as (keyof typeof now)[]).every(
+        (key) => shown[key] === now[key],
+      )
+        ? shown
+        : now,
+    );
+    return stop;
+  }, [services]);
   useEffect(() => {
     let current = true;
     void services.i18n

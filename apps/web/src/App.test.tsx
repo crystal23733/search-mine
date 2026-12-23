@@ -1,5 +1,12 @@
 import { dailyTestPorts } from "../test/daily-ports";
-import { render, screen, fireEvent, waitFor } from "@testing-library/preact";
+import { render as mount } from "preact";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/preact";
 import { expect, test } from "vitest";
 import { App } from "./App";
 import { createI18n } from "./services/i18n";
@@ -7,7 +14,7 @@ import { createNavigation } from "./services/navigation";
 import { createPreferences } from "./services/preferences";
 import type { AppServices } from "./services/ports";
 import { createLearning } from "./services/learning";
-async function setup(path = "/en/", firstVisit = false) {
+async function services(path: string, firstVisit: boolean) {
   window.history.replaceState(null, "", path);
   const services: AppServices = {
     ...dailyTestPorts(),
@@ -26,8 +33,12 @@ async function setup(path = "/en/", firstVisit = false) {
     },
   };
   if (!firstVisit) services.learning.mark("skipped");
-  render(<App services={services} />);
   return services;
+}
+async function setup(path = "/en/", firstVisit = false) {
+  const ready = await services(path, firstVisit);
+  render(<App services={ready} />);
+  return ready;
 }
 test("first visit starts training while skip preserves invitation and replay remains available", async () => {
   const services = await setup("/en/?code=ABCD1234#invitation", true);
@@ -64,6 +75,26 @@ test("language changes preserve the current route, invitation query and hash", a
   expect(window.location.search).toBe("?code=ABCD1234");
   expect(window.location.hash).toBe("#preferences");
   expect(services.preferences.read().locale).toBe("ko");
+});
+
+test("a language chosen before the first frame still changes the screen", async () => {
+  const ready = await services("/en/learn", false);
+  const root = document.body.appendChild(document.createElement("div"));
+  // Rendered outside `act`, so effects wait for the next frame as in a browser.
+  mount(<App services={ready} />, root);
+  fireEvent.change(within(root).getByRole("combobox", { name: "Language" }), {
+    target: { value: "ko" },
+  });
+  expect(
+    await within(root).findByRole("heading", {
+      level: 1,
+      name: "튜토리얼 안내",
+    }),
+  ).toBeTruthy();
+  expect(window.location.pathname).toBe("/ko/learn");
+  expect(ready.preferences.read().locale).toBe("ko");
+  mount(null, root);
+  root.remove();
 });
 
 test("home rule links show the public Rust snapshot and browser back restores the home", async () => {

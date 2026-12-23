@@ -50,6 +50,8 @@ const REASON_PREFIXES = [
   "action_reason",
   "reversal_reason",
   "service_reason",
+  "dismiss_reason",
+  "void_reason",
 ];
 
 function Detail({ event }: { event: AuditEventView }) {

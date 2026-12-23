@@ -1,6 +1,6 @@
 import type {
-  AccountSummary,
   AdminErrorCode,
+  CommandOutcome,
   CommandResult,
   ConsoleCommand,
 } from "@liar/admin-protocol";
@@ -8,11 +8,9 @@ import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import {
   CommandKeys,
-  confirms,
   MEMO_LIMIT,
   memoFits,
   memoLength,
-  retypeTarget,
 } from "../../services/sanctions";
 import { Field } from "../atoms/Field";
 import { useAdmin } from "../context";
@@ -27,6 +25,13 @@ const MESSAGES: FailureMessages = {
   forbidden: "command.forbidden",
 };
 
+/** The target typed again before the command can be sent, as the operator service checks it. */
+export interface Retype {
+  label: string;
+  hint: string;
+  matches(typed: string): boolean;
+}
+
 export interface CommandDialogProps<Reason extends string> {
   title: string;
   caption: string;
@@ -38,16 +43,25 @@ export interface CommandDialogProps<Reason extends string> {
   reasonLabel: string;
   /** Where the reason names are: `action_reason` or `reversal_reason`. */
   reasonPrefix: string;
+  /** False when players are never told the reason, as for a room or a match. */
+  reasonShown?: boolean;
   /** Whether the command needs a passkey check from the last five minutes. */
   reauth: boolean;
-  /** The account whose name is typed again before a measure without an end. */
-  retype?: AccountSummary;
+  retype?: Retype;
+  /** The reason chosen when the dialog opens. */
+  initialReason?: Reason;
   /** False while the fields in `children` are incomplete. */
   complete?: boolean;
   command(reason: Reason): ConsoleCommand;
+  /**
+   * A second command sent once the first is answered, with its own key; null sends none.
+   * Pressing the button again resends both keys, so neither is applied twice.
+   */
+  followUp?(reason: Reason, first: CommandOutcome): ConsoleCommand | null;
   onClose(): void;
   onFailed?(code: AdminErrorCode): void;
-  onDone(result: CommandResult): void;
+  /** `followed` when the follow-up was sent and `result` is its answer. */
+  onDone(result: CommandResult, followed: boolean): void;
   children?: ComponentChildren;
 }
 
@@ -59,36 +73,49 @@ export interface CommandDialogProps<Reason extends string> {
 export function CommandDialog<Reason extends string>({
   reasons,
   reasonLabel,
+  reasonShown = true,
   reasonPrefix,
   retype,
+  initialReason,
   complete = true,
   command,
+  followUp,
   onDone,
   children,
   ...dialog
 }: CommandDialogProps<Reason>) {
   const { services, t, label } = useAdmin();
-  const [reason, setReason] = useState<Reason | "">("");
+  const [reason, setReason] = useState<Reason | "">(initialReason ?? "");
   const [memo, setMemo] = useState("");
   const [typed, setTyped] = useState("");
   const [keys] = useState(() => new CommandKeys());
+  const [followKeys] = useState(() => new CommandKeys());
   const length = memoLength(memo);
   const fits = memoFits(memo);
   const ready =
-    complete && reason !== "" && fits && (!retype || confirms(typed, retype));
+    complete && reason !== "" && fits && (!retype || retype.matches(typed));
 
   async function send() {
     if (reason === "") return;
     const chosen = command(reason);
     const confirmation = retype ? typed : null;
+    const note = memo.trim() || null;
     const outcome = await services.api.command({
       // The note is not part of the command, so changing it keeps the key.
       command_key: keys.key(JSON.stringify([chosen, confirmation])),
       command: chosen,
-      memo: memo.trim() || null,
+      memo: note,
       confirmation,
     });
-    onDone(outcome.result);
+    const next = followUp?.(reason, outcome) ?? null;
+    if (!next) return onDone(outcome.result, false);
+    const followed = await services.api.command({
+      command_key: followKeys.key(JSON.stringify(next)),
+      command: next,
+      memo: note,
+      confirmation: null,
+    });
+    onDone(followed.result, true);
   }
 
   return (
@@ -99,7 +126,10 @@ export function CommandDialog<Reason extends string>({
       onConfirm={send}
     >
       {children}
-      <Field label={reasonLabel} hint={t("command.reason_hint")}>
+      <Field
+        label={reasonLabel}
+        hint={t(reasonShown ? "command.reason_hint" : "command.reason_hidden")}
+      >
         {(control) => (
           <select
             {...control}
@@ -138,10 +168,7 @@ export function CommandDialog<Reason extends string>({
         )}
       </Field>
       {retype && (
-        <Field
-          label={t("command.retype", { target: retypeTarget(retype) })}
-          hint={t("command.retype_hint")}
-        >
+        <Field label={retype.label} hint={retype.hint}>
           {(control) => (
             <input
               {...control}

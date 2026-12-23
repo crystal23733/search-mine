@@ -124,7 +124,7 @@ async fn answer(State(stub): State<Arc<Stub>>, request: Request) -> Response {
         "/ops/v1/live" => snapshot(NOW - 4),
         "/ops/v1/rooms" => json!({"rooms": [{
             "room_id": ROOM, "public": false, "title": "Friends", "capacity": 4,
-            "members": 2, "phase": "waiting", "host_nickname": "Host"
+            "members": 2, "phase": "countdown", "host_nickname": "Host", "closing": true
         }], "next": ROOM}),
         _ => {
             let mut duel = stub.accounts.lock().unwrap().clone();
@@ -280,6 +280,7 @@ async fn live_lists_name_their_players_and_close_during_a_recovery() {
     .await
     .ok();
     assert_eq!(rooms["rooms"][0]["host_nickname"], "Host");
+    assert_eq!(rooms["rooms"][0]["closing"], true);
     assert_eq!(rooms["next"], ROOM);
 
     let matches = read(&harness, &mut viewer, "/api/live/matches").await.ok();

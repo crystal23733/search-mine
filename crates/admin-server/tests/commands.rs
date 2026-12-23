@@ -493,6 +493,71 @@ async fn a_measure_without_an_end_needs_the_owner_a_fresh_passkey_and_the_retype
 
 #[tokio::test]
 #[ignore = "requires real PostgreSQL; executed in database CI"]
+async fn a_match_void_needs_the_owner_a_fresh_passkey_and_the_last_six_of_the_match_id() {
+    let (harness, stub, _) = harness().await;
+    activate(&harness.root).await;
+    let mut owner = harness.owner().await;
+    let mut moderator = harness.member(&mut owner, "moderator").await;
+    let game = Uuid::parse_str("9c2e71a0-3f5d-4e8b-a1c6-d02f8e4b7d93").unwrap();
+    let void = |confirmation: Option<&str>| {
+        json!({"command_key": Uuid::new_v4(), "confirmation": confirmation,
+               "command": {"kind": "match_void", "match_id": game, "reason": "stuck_match"}})
+    };
+    send(&harness, &mut moderator, void(Some("4b7d93")))
+        .await
+        .error(403, "forbidden");
+    harness.clock.advance(400);
+    send(&harness, &mut owner, void(Some("4b7d93")))
+        .await
+        .error(428, "reauth_required");
+    owner.reauthenticate().await;
+    // The tail of a different match, part of it, or nothing at all is never sent.
+    for typed in [None, Some("4b7d9"), Some("e4b7d93"), Some("2f8e4b")] {
+        send(&harness, &mut owner, void(typed))
+            .await
+            .error(400, "confirmation_mismatch");
+    }
+    assert!(stub.received.lock().unwrap().is_empty());
+    let mismatches: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT action,target_ref FROM ops_admin.operator_audit_events WHERE outcome='denied' AND reason_code='confirmation_mismatch'",
+    )
+    .fetch_all(&harness.root)
+    .await
+    .unwrap();
+    assert_eq!(
+        mismatches,
+        vec![("match.void".to_owned(), Some(game.to_string())); 4]
+    );
+    let reply = send(&harness, &mut owner, void(Some(" 4B7D93 "))).await;
+    assert_eq!(reply.body["result"], "applied", "{:?}", reply.body);
+    let received = stub.received.lock().unwrap().clone();
+    assert_eq!(received.len(), 1);
+    assert_eq!(
+        received[0]["command"],
+        json!({"kind": "match_void", "match_id": game, "reason": "stuck_match"})
+    );
+    // Room measures and report decisions name their target in the dialog and retype nothing.
+    let room = Uuid::new_v4();
+    for command in [
+        json!({"kind": "room_close", "room_id": room, "reason": "offensive_room_name"}),
+        json!({"kind": "room_reset_name", "room_id": room, "reason": "offensive_room_name"}),
+        json!({"kind": "report_resolve", "report_id": Uuid::new_v4(),
+               "resolution": {"outcome": "dismissed", "reason": "no_violation"}}),
+    ] {
+        let typed = json!({"command_key": Uuid::new_v4(), "command": command,
+                           "confirmation": "4b7d93"});
+        send(&harness, &mut moderator, typed)
+            .await
+            .error(400, "invalid");
+        let reply = send(&harness, &mut moderator, submission(command)).await;
+        assert_eq!(reply.body["result"], "applied", "{:?}", reply.body);
+    }
+    assert_eq!(stub.received.lock().unwrap().len(), 4);
+    harness.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL; executed in database CI"]
 async fn game_server_answers_become_console_answers_and_unknown_ones_are_settled_later() {
     let (harness, stub, sender) = harness().await;
     activate(&harness.root).await;

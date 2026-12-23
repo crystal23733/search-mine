@@ -1,11 +1,12 @@
 //! Boundaries the operator use cases depend on. Adapters live in `infra`.
 use crate::domain::{
-    AdminError, AuditRecord, SanctionRow, SearchCursor, ServiceRows, SessionTimes, SubjectDigest,
+    AdminError, AuditRecord, ReportCounts, ReportCursor, ReportFilter, ReportRow, SanctionRow,
+    SearchCursor, ServiceRows, SessionTimes, SubjectDigest,
 };
 use liar_admin_protocol::{
-    AccountMatch, AccountSummary, AuditEventView, AuditOutcome, DailyDay, DailyRecord, JobRunView,
-    MatchDetail, MatchPlayer, OperatorView, OwnSessionView, PasskeyView, RecentActivity,
-    RecoveryState, ReturnMetric, WeeklyMetric,
+    AccountMatch, AccountSummary, ActionReason, AuditEventView, AuditOutcome, DailyDay,
+    DailyRecord, JobRunView, MatchDetail, MatchPlayer, OperatorView, OwnSessionView, PasskeyView,
+    RecentActivity, RecoveryState, ReturnMetric, WeeklyMetric,
 };
 use liar_ops_protocol::{
     Role,
@@ -273,6 +274,15 @@ pub trait ReadModel: Send + Sync {
     /// Notices and windows still to come or ended within 30 days, and every switch. About the
     /// service, not about anyone, so readable during a recovery.
     fn service(&self) -> PortFuture<'_, ServiceRows>;
+    /// At most `limit` reports in the filter's order, after `after` when given.
+    fn reports(
+        &self,
+        filter: ReportFilter,
+        reason: Option<ActionReason>,
+        after: Option<ReportCursor>,
+        limit: i64,
+    ) -> PortFuture<'_, Vec<ReportRow>>;
+    fn report_counts(&self) -> PortFuture<'_, ReportCounts>;
 }
 
 /// The game server's private operations listener. Any failure is `LiveUnavailable`.

@@ -60,7 +60,7 @@
 | [#306](https://github.com/crystal23733/search-mine/issues/306) | 플레이어 신고 접수와 저장 | [검증](../verification/306-player-reports.md) |
 | [#307](https://github.com/crystal23733/search-mine/issues/307) | 신고 처리·방 닫기·이름 초기화 명령 | [검증](../verification/307-report-room-commands.md) |
 | [#311](https://github.com/crystal23733/search-mine/issues/311) | 매치 무효 명령과 운영 조치 무효 표시 | [검증](../verification/311-match-void.md) |
-| [#308](https://github.com/crystal23733/search-mine/issues/308) | 신고 큐·방/매치 조치 API와 콘솔 화면 | 예정 |
+| [#308](https://github.com/crystal23733/search-mine/issues/308) | 신고 큐·방/매치 조치 API와 콘솔 화면 | [검증](../verification/308-report-queue-console.md) |
 | [#309](https://github.com/crystal23733/search-mine/issues/309) | 신고 버튼·운영 조치 안내 8언어 | 예정 |
 
 단계 이슈는 설계 기록 병합과 #260 종료 뒤 사용자 구현 지시에 따라 만든다. P3/P5는 8언어 개인정보 처리방침·약관에 제재·신고 처리를 반영하기 전 운영 환경에서 켜지 않는다. 이 기록의 병합은 기능 구현이나 실제 망 분리의 증거가 아니다.

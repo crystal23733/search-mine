@@ -110,6 +110,10 @@ fn a_playing_room_takes_no_one_new_and_closes_a_minute_after_its_round_ends() {
     assert_eq!(rooms.close_by_operator(id(11), 2), Some(false));
     let view = rooms.status(id(1), 2).unwrap().unwrap();
     assert!(view.closing);
+    // Operators still see it, marked as closing, until it goes.
+    let live = rooms.live_page(None);
+    assert_eq!(live.rooms.len(), 1);
+    assert!(live.rooms[0].closing);
     assert_eq!(view.phase, RoomPhase::Playing);
     assert!(rooms.list(None, 2).unwrap().rooms.is_empty());
     assert_eq!(

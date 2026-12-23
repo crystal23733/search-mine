@@ -40,6 +40,44 @@ match_id: string | null,
  * Sent back unchanged to read the next page.
  */
 next: string | null, };
+export type ReportStatus = "open" | "actioned" | "dismissed";
+export type ReportContextKind = "match" | "room";
+export type ReportView = { id: string, reason: ActionReason, context_kind: ReportContextKind, context_id: string, target_id: string,
+/**
+ * The target's name now; null when it has none.
+ */
+target_nickname: string | null,
+/**
+ * The name shown when the report was sent, for the two reasons about a name.
+ */
+reported_text: string | null, created_at: number, status: ReportStatus, resolved_at: number | null, resolution: ReportResolution | null,
+/**
+ * The operator who decided it, by their current name; null when they are gone.
+ */
+resolved_by: string | null,
+/**
+ * Kept reports that name the same target, this one included.
+ */
+target_reports: number, };
+export type ReportReasonCount = { reason: ActionReason, open: number, };
+export type ReportSummary = { open: number,
+/**
+ * Received in the last 24 hours.
+ */
+received_day: number,
+/**
+ * Open for more than 40 hours, of the 48 a report should wait at most.
+ */
+overdue: number,
+/**
+ * Open reports for each reason, in the order of the reasons.
+ */
+by_reason: Array<ReportReasonCount>, };
+export type ReportQueue = { now: number, summary: ReportSummary, reports: Array<ReportView>,
+/**
+ * Sent back unchanged to read the next page.
+ */
+next: string | null, };
 export type AccountMatch = { match_id: string, mode: MatchMode, participants: number, with_bot: boolean, reason: MatchEnd, ended_at: number, outcome: MatchOutcome,
 /**
  * None when the server failed before the numbers were known.
@@ -116,7 +154,11 @@ activity: RecentActivity | null,
  */
 weekly: Array<WeeklyMetric>, returning: ReturnMetric | null, live: LiveStatus, };
 export type LiveRoomPhase = "waiting" | "preparing" | "countdown" | "playing" | "results";
-export type LiveRoom = { room_id: string, public: boolean, title: string, capacity: number, members: number, phase: LiveRoomPhase, host_nickname: string, };
+export type LiveRoom = { room_id: string, public: boolean, title: string, capacity: number, members: number, phase: LiveRoomPhase, host_nickname: string,
+/**
+ * An operator closed it: it takes no one new and goes once its round is over.
+ */
+closing: boolean, };
 export type LiveRooms = { rooms: Array<LiveRoom>,
 /**
  * The last room ID of this page when more follow.
@@ -156,6 +198,9 @@ ends_at: number | null, lifted_at: number | null, lift_reason: ReversalReason | 
 export type SanctionDuration = "1d" | "3d" | "7d" | "30d" | "permanent";
 export type ActionReason = "offensive_nickname" | "offensive_room_name" | "abusive_play" | "cheating_suspected";
 export type ReversalReason = "issued_in_error" | "appeal_accepted" | "early_release";
+export type DismissReason = "no_violation" | "insufficient_evidence";
+export type VoidReason = "cheating_suspected" | "abusive_play" | "stuck_match";
+export type ReportResolution = { "outcome": "dismissed", reason: DismissReason, } | { "outcome": "actioned", reason: ActionReason, sanction_id: string | null, };
 export type CommandResult = "applied" | "unchanged" | "not_found" | "conflict";
 export type NoticeKind = "info" | "incident";
 export type NoticeText = { locale: string, title: string, body: string, };
@@ -165,11 +210,12 @@ export type ConsoleCommand = { "kind": "account_reset_nickname", account_id: str
 /**
  * Null starts the notice when the game server accepts it.
  */
-starts_at: number | null, ends_at: number, texts: Array<NoticeText>, reason: ServiceReason, } | { "kind": "notice_withdraw", notice_id: string, reason: ServiceReason, } | { "kind": "maintenance_schedule", window_id: string, starts_at: number, ends_at: number, texts: Array<NoticeText>, reason: ServiceReason, } | { "kind": "maintenance_cancel", window_id: string, reason: ServiceReason, } | { "kind": "maintenance_end_now", window_id: string, reason: ServiceReason, } | { "kind": "switch_set", key: SwitchKey, enabled: boolean, revision: number, reason: ServiceReason, };
+starts_at: number | null, ends_at: number, texts: Array<NoticeText>, reason: ServiceReason, } | { "kind": "notice_withdraw", notice_id: string, reason: ServiceReason, } | { "kind": "maintenance_schedule", window_id: string, starts_at: number, ends_at: number, texts: Array<NoticeText>, reason: ServiceReason, } | { "kind": "maintenance_cancel", window_id: string, reason: ServiceReason, } | { "kind": "maintenance_end_now", window_id: string, reason: ServiceReason, } | { "kind": "switch_set", key: SwitchKey, enabled: boolean, revision: number, reason: ServiceReason, } | { "kind": "report_resolve", report_id: string, resolution: ReportResolution, } | { "kind": "room_close", room_id: string, reason: ActionReason, } | { "kind": "room_reset_name", room_id: string, reason: ActionReason, } | { "kind": "match_void", match_id: string, reason: VoidReason, };
 export type CommandSubmission = { command_key: string, command: ConsoleCommand, memo: string | null, confirmation: string | null, };
 export type CommandOutcome = { result: CommandResult,
 /**
- * The sanction, daily record, notice or maintenance window the command acted on.
+ * The sanction, daily record, notice, maintenance window, report, room or match the
+ * command acted on.
  */
 result_ref: string | null, };
 export type ServiceNoticeKind = "info" | "incident" | "maintenance";

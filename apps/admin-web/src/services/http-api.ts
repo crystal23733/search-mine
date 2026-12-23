@@ -167,6 +167,12 @@ export function createHttpApi(options: HttpApiOptions): AdminApi {
       if (after !== undefined) query.set("after", after);
       return read(`/search?${query}`);
     },
+    reports: (filter) => {
+      const query = new URLSearchParams();
+      for (const [name, value] of Object.entries(filter))
+        if (value !== undefined) query.set(name, value);
+      return read(`/reports${query.size ? `?${query}` : ""}`);
+    },
     account: (account) => read(`/accounts/${id(account)}`),
     matchDetail: (match) => read(`/matches/${id(match)}`),
     dailies: () => read("/dailies"),

@@ -1,7 +1,7 @@
 use super::Gate;
 use crate::{
     domain::{
-        AdminError, AuditDetail, AuditRecord, Audited, Prerequisite, command_permission, confirms,
+        AdminError, AuditDetail, AuditRecord, Audited, Prerequisite, Retype, command_permission,
         entry_permission, memo, prerequisite,
     },
     ports::{At, AuditStore, CommandSender, CurrentSession, Delivery, ReadModel, Store},
@@ -67,21 +67,24 @@ impl CommandService {
         let (target, lifting_permanent) = match prerequisite(&command) {
             Prerequisite::Nothing => (None, false),
             Prerequisite::Account(id) => (
-                Some(self.reads.account(id).await?.ok_or(AdminError::NotFound)?),
+                Some(Retype::Account(
+                    self.reads.account(id).await?.ok_or(AdminError::NotFound)?,
+                )),
                 false,
             ),
             Prerequisite::Sanction(id) => {
                 let sanction = self.reads.sanction(id).await?.ok_or(AdminError::NotFound)?;
                 (None, sanction.permanent())
             }
+            Prerequisite::MatchTail(id) => (Some(Retype::MatchTail(id)), false),
         };
         let permission = command_permission(&command, lifting_permanent);
         if permission != entry_permission(&command) {
             gate.require(session, permission, at).await?;
         }
         match (target, confirmation) {
-            (Some(account), typed) => {
-                if !confirms(typed.as_deref().unwrap_or_default(), &account) {
+            (Some(retype), typed) => {
+                if !retype.confirms(typed.as_deref().unwrap_or_default()) {
                     let record = AuditRecord::denied(
                         at.request_id,
                         Some(session.operator_id),

@@ -81,6 +81,7 @@ impl LiveSource for Source {
                 members: 2,
                 phase: LiveRoomPhase::Waiting,
                 host_nickname: "Host".into(),
+                closing: false,
             }],
             next: None,
         })

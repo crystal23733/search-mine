@@ -1,13 +1,13 @@
 use crate::{
     domain::{
-        AdminError, AuditAction, AuditRecord, AuditTarget, SanctionRow, SearchCursor, SearchTerm,
-        fill_seats, summarize_jobs,
+        AdminError, AuditAction, AuditRecord, AuditTarget, REPORT_PAGE, ReportCursor, ReportFilter,
+        SanctionRow, SearchCursor, SearchTerm, fill_seats, summarize_jobs,
     },
     ports::{At, CurrentSession, ReadModel, Store},
 };
 use liar_admin_protocol::{
-    AccountDetail, DailyDay, DailyRecord, DashboardView, JobsView, LiveStatus, MatchDetail,
-    RecoveryState, SanctionView, SearchResults, ServiceView,
+    AccountDetail, ActionReason, DailyDay, DailyRecord, DashboardView, JobsView, LiveStatus,
+    MatchDetail, RecoveryState, ReportQueue, SanctionView, SearchResults, ServiceView,
 };
 use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
@@ -114,6 +114,37 @@ impl LookupService {
         )
         .await?;
         Ok(found)
+    }
+
+    /// The queue is listed like a search, unaudited; opening a target's page is recorded.
+    pub async fn reports(
+        &self,
+        filter: ReportFilter,
+        reason: Option<ActionReason>,
+        after: Option<&str>,
+        now: i64,
+    ) -> Result<ReportQueue, AdminError> {
+        let after = after.map(ReportCursor::parse).transpose()?;
+        self.require_active().await?;
+        let (rows, counts, operators) = tokio::join!(
+            self.reads
+                .reports(filter, reason, after, REPORT_PAGE as i64 + 1),
+            self.reads.report_counts(),
+            self.store.operators(),
+        );
+        let mut rows = rows?;
+        let next = (rows.len() > REPORT_PAGE).then(|| rows[REPORT_PAGE - 1].cursor().encode());
+        rows.truncate(REPORT_PAGE);
+        let names: HashMap<_, _> = operators?
+            .into_iter()
+            .map(|operator| (operator.id, operator.display_name))
+            .collect();
+        Ok(ReportQueue {
+            now,
+            summary: counts?.summary(),
+            reports: rows.into_iter().map(|row| row.view(&names)).collect(),
+            next,
+        })
     }
 
     /// Operators are named as they are called now; one that is gone is nobody.

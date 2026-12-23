@@ -134,6 +134,7 @@ test("the owner invites a moderator, who sees only their own part", async () => 
     "점검",
     "기능 스위치",
     "이용자 검색",
+    "신고 큐",
     "데일리",
     "작업 현황",
     "감사 로그",
@@ -189,10 +190,22 @@ test("changing a role ends that operator's session at once", async () => {
     "점검",
     "기능 스위치",
     "이용자 검색",
+    "신고 큐",
     "데일리",
     "작업 현황",
     "내 계정",
   ]);
+  // A viewer reads reports and the live game, but has no button that acts on them.
+  await open(theirs, "실시간 방·매치");
+  await expect(theirs.locator("mark", { hasText: "4b7d93" })).toBeVisible();
+  await expect(
+    theirs.getByRole("button", { name: /무효 종료|닫기|이름 초기화/ }),
+  ).toHaveCount(0);
+  await open(theirs, "신고 큐");
+  await expect(theirs.locator("tbody tr")).toHaveCount(3);
+  await expect(
+    theirs.getByRole("button", { name: /신고 조치|신고 기각/ }),
+  ).toHaveCount(0);
 });
 
 test("a second passkey can be added and removed, and another session ended", async ({
@@ -297,6 +310,7 @@ test("English, small screens and the keyboard work", async () => {
       "/audit",
       "/dashboard",
       "/live",
+      "/reports",
       "/dailies",
       "/jobs",
     ]) {
@@ -378,11 +392,15 @@ test("the owner reads the game without any secret reaching a page", async () => 
   ]);
   // A room name is shown as the text a player typed, never as markup.
   await expect(
-    page.getByRole("cell", { name: "<b>주말 지뢰 모임</b>" }),
+    page.getByRole("cell", { name: "<b>주말 지뢰 모임</b>", exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: /종료|초기화/ })).toHaveCount(
-    0,
-  );
+  // The owner may act on a room or a match; what each does is tested with the report queue.
+  await expect(
+    page.getByRole("button", { name: "4b7d93 무효 종료" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "<b>주말 지뢰 모임</b> 라운드 후 닫기" }),
+  ).toBeVisible();
   await clean();
   await shot(page, "12-live");
   await page
@@ -679,6 +697,173 @@ test("notices, maintenance and switches reach the game and are written in the au
   ])
     await expect(log).toContainText(action);
   await expect(log).toContainText("장애 대응");
+});
+
+test("reports are decided without naming the reporter, and rooms and matches are acted on live", async () => {
+  const { page } = owner;
+  const dialog = page.getByRole("dialog");
+  // The result notice; a list reading again also says so while it waits.
+  const status = page.getByRole("status").filter({ hasNotText: "불러오는 중" });
+  // The tests before used up the hour's thirty commands; an hour later the owner signs in again.
+  await skip(page, 3_601);
+  await signIn(owner);
+  await expect(page.getByRole("navigation")).toBeVisible();
+  await open(page, "신고 큐");
+  await expect(page.getByRole("tab", { name: "미처리 3" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByRole("region", { name: "신고 요약" })).toContainText(
+    "40시간 넘은 미처리1",
+  );
+  const rows = page.locator("tbody tr");
+  await expect(rows).toHaveText([
+    /42시간.*부적절한 닉네임.*초보는나가라.*“초보는나가라”.*매치/,
+    /27시간.*부적절한 방 이름.*쿼카.*“느림보 출입금지 방”.*방/,
+    /4시간.*부적절한 플레이.*초보는나가라.*—/,
+  ]);
+  await expect(rows.first().locator(".overdue")).toHaveCount(1);
+  // The reporters, 밤하늘지뢰 and 쿼카, are never named as reporters.
+  await expect(rows.nth(0)).not.toContainText("쿼카");
+  await expect(rows.nth(2)).not.toContainText("밤하늘지뢰");
+  await shot(page, "25-report-queue");
+
+  // A room report: the room name is reset first, then the report is closed.
+  await page
+    .getByRole("button", { name: "쿼카 · 부적절한 방 이름 신고 조치" })
+    .click();
+  await expect(
+    dialog.getByRole("radio", { name: "방 이름 초기화" }),
+  ).toBeChecked();
+  await expect(dialog.getByLabel("사유 코드")).toHaveValue(
+    "offensive_room_name",
+  );
+  await shot(page, "26-report-action");
+  await dialog.getByRole("button", { name: "조치하고 처리" }).click();
+  await expect(status).toHaveText("신고를 처리했습니다.");
+
+  // A nickname report: the nickname is reset, and the target's other report shows that.
+  await page
+    .getByRole("button", { name: "초보는나가라 · 부적절한 닉네임 신고 조치" })
+    .click();
+  await expect(
+    dialog.getByRole("radio", { name: "닉네임 초기화" }),
+  ).toBeChecked();
+  await dialog.getByRole("button", { name: "조치하고 처리" }).click();
+  await expect(status).toHaveText("신고를 처리했습니다.");
+  await expect(rows).toHaveText([/4시간.*부적절한 플레이.*닉네임 없음/]);
+
+  await page
+    .getByRole("button", { name: "닉네임 없음 · 부적절한 플레이 신고 기각" })
+    .click();
+  await dialog.getByLabel("기각 사유").selectOption("insufficient_evidence");
+  await dialog.getByRole("button", { name: "기각", exact: true }).click();
+  await expect(status).toHaveText("신고를 처리했습니다.");
+  await expect(page.getByText("해당하는 신고가 없습니다.")).toBeVisible();
+  await page.getByRole("tab", { name: "전체" }).click();
+  await expect(rows).toHaveText([
+    /4시간.*기각 · 근거 부족.*첫 관리자/,
+    /27시간.*조치 · 부적절한 방 이름.*첫 관리자/,
+    /42시간.*조치 · 부적절한 닉네임.*첫 관리자/,
+  ]);
+  await shot(page, "27-report-all");
+
+  // Live: the room report already renamed the waiting room after its host.
+  await open(page, "실시간 방·매치");
+  await page
+    .getByRole("button", { name: "<b>주말 지뢰 모임</b> 이름 초기화" })
+    .click();
+  await dialog.getByLabel("사유 코드").selectOption("offensive_room_name");
+  await dialog
+    .getByRole("button", { name: "이름 초기화", exact: true })
+    .click();
+  await expect(status).toHaveText(/적용/);
+  await expect(
+    page.getByRole("cell", { name: "밤하늘지뢰", exact: true }).first(),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "밤하늘지뢰 라운드 후 닫기" }).click();
+  await expect(dialog).toContainText(
+    "진행 중인 라운드가 끝나고 1분 뒤 닫힙니다",
+  );
+  await dialog.getByLabel("사유 코드").selectOption("abusive_play");
+  await dialog
+    .getByRole("button", { name: "라운드 후 닫기", exact: true })
+    .click();
+  await expect(status).toHaveText(/적용/);
+  await expect(page.getByText("닫히는 중")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "밤하늘지뢰 라운드 후 닫기" }),
+  ).toHaveCount(0);
+
+  await page.getByRole("button", { name: "쿼카 방 닫기" }).click();
+  await dialog.getByLabel("사유 코드").selectOption("offensive_room_name");
+  await dialog.getByRole("button", { name: "방 닫기", exact: true }).click();
+  await expect(status).toHaveText(/적용/);
+  await expect(page.getByRole("button", { name: /^쿼카 / })).toHaveCount(0);
+  await shot(page, "28-live-actions");
+
+  // A void names every player and needs the last six of the ID and a fresh passkey.
+  await page.getByRole("button", { name: "1f08ac 무효 종료" }).click();
+  await expect(
+    dialog.getByRole("list", { name: "참가자 전원" }).getByRole("listitem"),
+  ).toHaveText([/밤하늘지뢰/, /쿼카/]);
+  await expect(dialog).toContainText(
+    "모든 참가자의 승패와 순위가 기록되지 않으며 되돌릴 수 없습니다.",
+  );
+  const confirm = dialog.getByRole("button", {
+    name: "무효 종료",
+    exact: true,
+  });
+  await expect(dialog).toContainText(
+    "이용자에게는 보이지 않고 감사 기록에만 남습니다",
+  );
+  await dialog.getByLabel("사유 코드").selectOption("stuck_match");
+  await checkIfAsked(page);
+  await dialog.getByLabel(/매치 ID 끝 6자리/).fill("1f08ab");
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel(/매치 ID 끝 6자리/).fill("1F08AC");
+  await shot(page, "29-void-dialog");
+  // The server checks the passkey's age itself, whatever the page believes.
+  await skip(page, 301);
+  await confirm.click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "패스키 확인이 만료되었습니다. 다시 확인하세요.",
+  );
+  await reauthenticate(page);
+  await confirm.click();
+  await expect(status).toHaveText("무효 종료했습니다.");
+  await expect(
+    page.getByRole("button", { name: "1f08ac 무효 종료" }),
+  ).toHaveCount(0);
+
+  // The other match ends on its own while the owner is typing.
+  await page.getByRole("button", { name: "4b7d93 무효 종료" }).click();
+  await dialog.getByLabel("사유 코드").selectOption("abusive_play");
+  await checkIfAsked(page);
+  await dialog.getByLabel(/매치 ID 끝 6자리/).fill("4b7d93");
+  const ended = await page.request.post(
+    "/__fixture/matches/9c2e71a0-1b2c-4d3e-8f40-5a6b7c4b7d93/end",
+  );
+  expect(ended.status()).toBe(204);
+  await confirm.click();
+  await expect(status).toHaveText(
+    "이미 종료된 매치입니다. 저장된 결과는 바뀌지 않았습니다.",
+  );
+
+  await open(page, "감사 로그");
+  const log = page.locator("tbody");
+  for (const action of [
+    "report.resolve",
+    "room.reset_name",
+    "room.close",
+    "match.void",
+  ])
+    await expect(log).toContainText(action);
+  await expect(log).toContainText("근거 부족");
+  await expect(log).toContainText("진행 불가");
+  // A reporter is never named, not even in the audit log.
+  expect(await log.innerText()).not.toMatch(/reporter/);
 });
 
 test("an unattended session ends after thirty minutes", async () => {

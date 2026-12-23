@@ -68,15 +68,23 @@ impl Gate {
             }
             return Err(AdminError::RateLimited);
         }
-        match authorize(session.role, permission, session.last_reauth_at, at.now) {
-            Ok(()) => Ok(session),
-            Err(error) => {
-                if error == AdminError::Forbidden {
-                    self.refuse(&session, "role_required", target, at).await?;
-                }
-                Err(error)
-            }
+        self.require(&session, permission, at).await?;
+        Ok(session)
+    }
+
+    /// A further permission for a request already admitted, once its target is known.
+    pub async fn require(
+        &self,
+        session: &CurrentSession,
+        permission: Permission,
+        at: At,
+    ) -> Result<(), AdminError> {
+        let result = authorize(session.role, permission, session.last_reauth_at, at.now);
+        if result == Err(AdminError::Forbidden) {
+            let target = AuditTarget::Permission(permission.as_str());
+            self.refuse(session, "role_required", target, at).await?;
         }
+        result
     }
 
     /// Limits sign-in attempts by source address, which stays in memory.

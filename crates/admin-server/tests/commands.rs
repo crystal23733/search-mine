@@ -1,0 +1,758 @@
+//! TS49/TS50: the console's sanction and daily record commands, from the operator's request to
+//! the signed command the game server receives and the audit rows on either side of it.
+mod support;
+use axum::{
+    Router,
+    body::to_bytes,
+    extract::{Request, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use liar_admin_server::{
+    application::settle_unconfirmed,
+    infra::HttpCommands,
+    ports::{Clock, NoLiveFeed},
+};
+use liar_ops_protocol::{
+    commands::{COMMANDS_PATH, CommandRequest},
+    signing::{
+        ISSUED_AT_HEADER, KEY_HEADER, OpsKeys, Presented, REQUEST_ID_HEADER, Request as Signed,
+        SIGNATURE_HEADER,
+    },
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+use support::*;
+use url::Url;
+use uuid::Uuid;
+
+/// The game server answers `not_found` for this account, as for one deleted meanwhile.
+const GONE: Uuid = Uuid::from_u128(0x6011e);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    Answer,
+    Forbidden,
+    Reused,
+    Disabled,
+    Down,
+    /// Applies the command, then the answer is lost on the way back.
+    Lost,
+    Garbage,
+}
+
+struct Stub {
+    mode: Mutex<Mode>,
+    keys: OpsKeys,
+    received: Mutex<Vec<Value>>,
+    receipts: Mutex<HashMap<Uuid, Value>>,
+}
+
+struct Fixed;
+impl Clock for Fixed {
+    fn now(&self) -> i64 {
+        START
+    }
+}
+
+fn key_file() -> String {
+    format!(
+        r#"{{"current":1,"keys":[{{"version":1,"key":"{}"}}]}}"#,
+        URL_SAFE_NO_PAD.encode([4; 32])
+    )
+}
+
+fn failure(status: StatusCode, code: &str) -> Response {
+    (status, axum::Json(json!({ "code": code }))).into_response()
+}
+
+/// Like the real listener: a correctly signed body, read strictly, one receipt per key.
+async fn answer(State(stub): State<Arc<Stub>>, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    let target = parts.uri.path_and_query().unwrap().as_str().to_owned();
+    let body = to_bytes(body, 8 * 1024).await.unwrap();
+    let header = |name| {
+        parts
+            .headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+    };
+    let verified = stub.keys.verify(
+        Signed {
+            method: parts.method.as_str(),
+            target: &target,
+            body: &body,
+        },
+        Presented {
+            key: header(KEY_HEADER),
+            issued_at: header(ISSUED_AT_HEADER),
+            request_id: header(REQUEST_ID_HEADER),
+            signature: header(SIGNATURE_HEADER),
+        },
+        START,
+    );
+    if verified.is_err() {
+        return failure(StatusCode::UNAUTHORIZED, "unauthorized");
+    }
+    if let Some(key) = target.strip_prefix("/ops/v1/commands/") {
+        let key = Uuid::try_parse(key).unwrap();
+        return match stub.receipts.lock().unwrap().get(&key) {
+            Some(receipt) => axum::Json(receipt.clone()).into_response(),
+            None => failure(StatusCode::NOT_FOUND, "not_found"),
+        };
+    }
+    assert_eq!(
+        (parts.method.as_str(), target.as_str()),
+        ("POST", COMMANDS_PATH)
+    );
+    let raw: Value = serde_json::from_slice(&body).unwrap();
+    let request: CommandRequest = serde_json::from_value(raw.clone()).unwrap();
+    stub.received.lock().unwrap().push(raw.clone());
+    let mode = *stub.mode.lock().unwrap();
+    match mode {
+        Mode::Forbidden => return failure(StatusCode::FORBIDDEN, "forbidden"),
+        Mode::Reused => return failure(StatusCode::CONFLICT, "command_key_reused"),
+        Mode::Disabled => return failure(StatusCode::NOT_FOUND, "not_found"),
+        Mode::Down => return failure(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+        Mode::Garbage => return "not json".into_response(),
+        Mode::Answer | Mode::Lost => {}
+    }
+    let gone = raw["command"]["account_id"] == json!(GONE);
+    let receipt = stub
+        .receipts
+        .lock()
+        .unwrap()
+        .entry(request.command_key)
+        .or_insert_with(|| {
+            json!({
+                "command_key": request.command_key,
+                "kind": raw["command"]["kind"],
+                "result": if gone { "not_found" } else { "applied" },
+                "result_ref": if gone { None } else { Some(Uuid::new_v4()) },
+                "accepted_at": START,
+            })
+        })
+        .clone();
+    if mode == Mode::Lost {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    }
+    axum::Json(receipt).into_response()
+}
+
+async fn harness() -> (Harness, Arc<Stub>, Arc<HttpCommands>) {
+    let stub = Arc::new(Stub {
+        mode: Mutex::new(Mode::Answer),
+        keys: OpsKeys::parse(&key_file()).unwrap(),
+        received: Mutex::new(Vec::new()),
+        receipts: Mutex::new(HashMap::new()),
+    });
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = Url::parse(&format!("http://{}", socket.local_addr().unwrap())).unwrap();
+    let app = Router::new().fallback(answer).with_state(stub.clone());
+    tokio::spawn(async move { axum::serve(socket, app).await });
+    let sender = Arc::new(
+        HttpCommands::new(url, OpsKeys::parse(&key_file()).unwrap(), Arc::new(Fixed)).unwrap(),
+    );
+    let harness = Harness::with_game(Arc::new(NoLiveFeed), sender.clone()).await;
+    (harness, stub, sender)
+}
+
+async fn activate(root: &PgPool) {
+    sqlx::raw_sql("INSERT INTO service_recovery_control SELECT true,'active',oid::bigint,'public'::regnamespace::oid::bigint,gen_random_uuid(),0 FROM pg_database WHERE datname=current_database()")
+        .execute(root)
+        .await
+        .unwrap();
+}
+
+async fn account(root: &PgPool, nickname: Option<&str>) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO auth_accounts(id,nickname,created_at,last_seen_at) VALUES($1,$2,'2026-09-03T00:00:00Z','2026-12-20T00:00:00Z')")
+        .bind(id)
+        .bind(nickname)
+        .execute(root)
+        .await
+        .unwrap();
+    id
+}
+
+/// Times are seconds relative to the console's clock; `None` ends never.
+#[allow(clippy::too_many_arguments)]
+async fn sanction(
+    root: &PgPool,
+    account: Uuid,
+    kind: &str,
+    starts: i64,
+    ends: Option<i64>,
+    lifted: Option<i64>,
+    issued_by: Uuid,
+) -> Uuid {
+    sqlx::query_scalar("INSERT INTO account_sanctions(account_id,kind,reason_code,starts_at,ends_at,issued_by_operator,issued_at,command_key,lifted_at,lifted_by_operator,lift_reason_code)
+        VALUES($1,$2,'abusive_play',to_timestamp($3),to_timestamp($4),$5,to_timestamp($3),gen_random_uuid(),to_timestamp($6),CASE WHEN $6 IS NULL THEN NULL ELSE $5 END,CASE WHEN $6 IS NULL THEN NULL ELSE 'early_release' END) RETURNING id")
+        .bind(account)
+        .bind(kind)
+        .bind((START + starts) as f64)
+        .bind(ends.map(|ends| (START + ends) as f64))
+        .bind(issued_by)
+        .bind(lifted.map(|lifted| (START + lifted) as f64))
+        .fetch_one(root)
+        .await
+        .unwrap()
+}
+
+/// Every command row of the audit log, oldest first.
+async fn commands(
+    harness: &Harness,
+) -> Vec<(
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<Uuid>,
+    Value,
+)> {
+    sqlx::query_as("SELECT action,outcome,reason_code,target_ref,command_key,detail FROM ops_admin.operator_audit_events WHERE command_key IS NOT NULL ORDER BY id")
+        .fetch_all(&harness.root)
+        .await
+        .unwrap()
+}
+
+fn suspend(account: Uuid, duration: &str) -> Value {
+    json!({"kind": "account_suspend", "account_id": account, "duration": duration,
+           "reason": "abusive_play"})
+}
+
+async fn send(harness: &Harness, browser: &mut Browser, body: Value) -> Reply {
+    harness.clock.advance(1);
+    browser.post("/api/commands", body).await
+}
+
+fn submission(command: Value) -> Value {
+    json!({"command_key": Uuid::new_v4(), "command": command})
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL; executed in database CI"]
+async fn a_moderator_command_reaches_the_game_server_signed_and_audited_on_both_sides() {
+    let (harness, stub, _) = harness().await;
+    activate(&harness.root).await;
+    let mut owner = harness.owner().await;
+    let mut viewer = harness.member(&mut owner, "viewer").await;
+    let mut moderator = harness.member(&mut owner, "moderator").await;
+    let moderator_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM ops_admin.operators WHERE role='moderator'")
+            .fetch_one(&harness.root)
+            .await
+            .unwrap();
+    let player = account(&harness.root, Some("밤하늘지뢰")).await;
+
+    send(&harness, &mut viewer, submission(suspend(player, "7d")))
+        .await
+        .error(403, "forbidden");
+    let key = Uuid::new_v4();
+    let body = json!({"command_key": key, "command": suspend(player, "7d"),
+                      "memo": "  신고 R-2291 확인  "});
+    let reply = send(&harness, &mut moderator, body.clone()).await;
+    assert_eq!(reply.status, 200, "{:?}", reply.body);
+    assert_eq!(reply.body["result"], "applied");
+    let applied = reply.body["result_ref"].clone();
+    assert!(applied.is_string());
+    // The memo never leaves the operator service; the game server gets codes only.
+    let received = stub.received.lock().unwrap().clone();
+    assert_eq!(received.len(), 1);
+    assert_eq!(
+        received[0],
+        json!({"command_key": key, "actor": {"operator_id": moderator_id, "role": "moderator"},
+               "command": suspend(player, "7d")})
+    );
+    // The same key again is the same command, answered with the first result.
+    let again = send(&harness, &mut moderator, body).await;
+    assert_eq!(again.body, reply.body);
+    let rows = commands(&harness).await;
+    let player_ref = Some(player.to_string());
+    assert_eq!(
+        rows[..2],
+        [
+            (
+                "sanction.suspend".into(),
+                "requested".into(),
+                Some("abusive_play".into()),
+                player_ref.clone(),
+                Some(key),
+                json!({"duration": "7d", "memo": "신고 R-2291 확인"})
+            ),
+            (
+                "sanction.suspend".into(),
+                "succeeded".into(),
+                None,
+                player_ref,
+                Some(key),
+                json!({"result": "applied", "result_ref": applied})
+            ),
+        ]
+    );
+    assert_eq!(rows.len(), 4);
+
+    // Refused before anything is written or sent.
+    let refusals = [
+        (submission(suspend(player, "permanent")), 403, "forbidden"),
+        (
+            json!({"command_key": Uuid::new_v4(), "command": suspend(player, "1d"), "memo": "가".repeat(201)}),
+            400,
+            "invalid",
+        ),
+        (
+            json!({"command_key": Uuid::new_v4(), "command": suspend(player, "1d"), "confirmation": "밤하늘지뢰"}),
+            400,
+            "invalid",
+        ),
+        (
+            json!({"command_key": Uuid::new_v4(), "command": {"kind": "account_suspend", "account_id": player, "duration": "7d", "reason": "abusive_play", "note": "x"}}),
+            400,
+            "invalid",
+        ),
+        (
+            submission(
+                json!({"kind": "account_suspend", "account_id": player, "duration": "2d", "reason": "abusive_play"}),
+            ),
+            400,
+            "invalid",
+        ),
+    ];
+    for (body, status, code) in refusals {
+        send(&harness, &mut moderator, body)
+            .await
+            .error(status, code);
+    }
+    assert_eq!(stub.received.lock().unwrap().len(), 2);
+    assert_eq!(commands(&harness).await.len(), 4);
+    let denied: Vec<_> = harness
+        .audit()
+        .await
+        .into_iter()
+        .filter(|row| row.1 == "denied")
+        .map(|row| row.2.unwrap())
+        .collect();
+    assert_eq!(denied, ["role_required", "role_required"]);
+
+    // Lifting reads the measure first: one without an end is the owner's to lift.
+    let timed = sanction(
+        &harness.root,
+        player,
+        "play_suspension",
+        -60,
+        Some(86_400),
+        None,
+        moderator_id,
+    )
+    .await;
+    let endless = sanction(
+        &harness.root,
+        player,
+        "ranking_exclusion",
+        -60,
+        None,
+        None,
+        moderator_id,
+    )
+    .await;
+    let lift = |id: Uuid| {
+        submission(json!({"kind": "sanction_lift", "sanction_id": id, "reason": "appeal_accepted"}))
+    };
+    send(&harness, &mut moderator, lift(endless))
+        .await
+        .error(403, "forbidden");
+    send(&harness, &mut moderator, lift(Uuid::new_v4()))
+        .await
+        .error(404, "not_found");
+    assert_eq!(
+        send(&harness, &mut moderator, lift(timed)).await.body["result"],
+        "applied"
+    );
+    let completion = Uuid::new_v4();
+    let reply = send(
+        &harness,
+        &mut moderator,
+        submission(
+            json!({"kind": "daily_invalidate", "completion_id": completion,
+                          "reason": "cheating_suspected"}),
+        ),
+    )
+    .await;
+    assert_eq!(reply.body["result"], "applied");
+    let reply = send(
+        &harness,
+        &mut moderator,
+        submission(json!({"kind": "account_reset_nickname", "account_id": GONE,
+                          "reason": "offensive_nickname"})),
+    )
+    .await;
+    assert_eq!(
+        reply.body,
+        json!({"result": "not_found", "result_ref": null})
+    );
+    let rows = commands(&harness).await;
+    let targets: Vec<_> = rows
+        .iter()
+        .filter(|row| row.1 == "requested")
+        .map(|row| (row.0.as_str(), row.3.clone().unwrap()))
+        .collect();
+    assert_eq!(
+        targets[2..],
+        [
+            ("sanction.lift", timed.to_string()),
+            ("daily.invalidate", completion.to_string()),
+            ("sanction.nickname_reset", GONE.to_string()),
+        ]
+    );
+    assert_eq!(rows.last().unwrap().5, json!({"result": "not_found"}));
+    harness.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL; executed in database CI"]
+async fn a_measure_without_an_end_needs_the_owner_a_fresh_passkey_and_the_retyped_target() {
+    let (harness, stub, _) = harness().await;
+    activate(&harness.root).await;
+    let mut owner = harness.owner().await;
+    let named = account(&harness.root, Some("밤하늘Jiroe")).await;
+    let unnamed = account(&harness.root, None).await;
+    let tail = &unnamed.to_string()[30..];
+    let permanent = |account: Uuid, confirmation: Option<&str>| {
+        json!({"command_key": Uuid::new_v4(), "confirmation": confirmation,
+               "command": {"kind": "account_exclude_ranking", "account_id": account,
+                           "duration": "permanent", "reason": "cheating_suspected"}})
+    };
+    harness.clock.advance(400);
+    send(&harness, &mut owner, permanent(named, Some("밤하늘Jiroe")))
+        .await
+        .error(428, "reauth_required");
+    owner.reauthenticate().await;
+    for typed in [None, Some("밤하늘"), Some(tail)] {
+        send(&harness, &mut owner, permanent(named, typed))
+            .await
+            .error(400, "confirmation_mismatch");
+    }
+    send(&harness, &mut owner, permanent(Uuid::new_v4(), Some("x")))
+        .await
+        .error(404, "not_found");
+    assert!(stub.received.lock().unwrap().is_empty());
+    let mismatches = commands(&harness).await;
+    assert_eq!(mismatches.len(), 3);
+    assert!(
+        mismatches
+            .iter()
+            .all(|row| row.0 == "sanction.exclude_ranking"
+                && row.1 == "denied"
+                && row.2.as_deref() == Some("confirmation_mismatch"))
+    );
+    for (account, typed) in [(named, " 밤하늘jiroe "), (unnamed, &tail.to_uppercase())] {
+        let reply = send(&harness, &mut owner, permanent(account, Some(typed))).await;
+        assert_eq!(reply.body["result"], "applied", "{typed}");
+    }
+    // Lifting a measure without an end is checked against the same fresh passkey.
+    let owner_id: Uuid = sqlx::query_scalar("SELECT id FROM ops_admin.operators")
+        .fetch_one(&harness.root)
+        .await
+        .unwrap();
+    let endless = sanction(
+        &harness.root,
+        named,
+        "play_suspension",
+        -60,
+        None,
+        None,
+        owner_id,
+    )
+    .await;
+    let lift = json!({"command_key": Uuid::new_v4(), "command": {"kind": "sanction_lift",
+                      "sanction_id": endless, "reason": "issued_in_error"}});
+    harness.clock.advance(300);
+    send(&harness, &mut owner, lift.clone())
+        .await
+        .error(428, "reauth_required");
+    owner.reauthenticate().await;
+    assert_eq!(
+        send(&harness, &mut owner, lift).await.body["result"],
+        "applied"
+    );
+    assert_eq!(stub.received.lock().unwrap().len(), 3);
+    harness.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL; executed in database CI"]
+async fn game_server_answers_become_console_answers_and_unknown_ones_are_settled_later() {
+    let (harness, stub, sender) = harness().await;
+    activate(&harness.root).await;
+    let mut owner = harness.owner().await;
+    let mut moderator = harness.member(&mut owner, "moderator").await;
+    let player = account(&harness.root, Some("쿼카")).await;
+    let set = |mode| *stub.mode.lock().unwrap() = mode;
+    for (mode, status, code, outcome, reason) in [
+        (
+            Mode::Forbidden,
+            403,
+            "forbidden",
+            Some("denied"),
+            Some("role_required"),
+        ),
+        (
+            Mode::Reused,
+            409,
+            "conflict",
+            Some("failed"),
+            Some("command_key_reused"),
+        ),
+        (
+            Mode::Disabled,
+            503,
+            "unavailable",
+            Some("failed"),
+            Some("commands_unavailable"),
+        ),
+        (Mode::Down, 503, "live_unavailable", None, None),
+        (Mode::Garbage, 503, "live_unavailable", None, None),
+    ] {
+        set(mode);
+        send(&harness, &mut moderator, submission(suspend(player, "1d")))
+            .await
+            .error(status, code);
+        let rows = commands(&harness).await;
+        let last = rows.last().unwrap();
+        match outcome {
+            Some(outcome) => {
+                assert_eq!(
+                    (last.1.as_str(), last.2.as_deref()),
+                    (outcome, reason),
+                    "{mode:?}"
+                );
+            }
+            None => assert_eq!(last.1, "requested", "{mode:?}"),
+        }
+    }
+    // The answer is lost after the command was applied; another never arrived at all.
+    set(Mode::Lost);
+    let applied = Uuid::new_v4();
+    send(
+        &harness,
+        &mut moderator,
+        json!({"command_key": applied, "command": suspend(player, "3d")}),
+    )
+    .await
+    .error(503, "live_unavailable");
+    let unsettled_before = commands(&harness)
+        .await
+        .iter()
+        .filter(|row| row.1 == "requested")
+        .count();
+    assert_eq!(unsettled_before, 6);
+    set(Mode::Answer);
+    // Rows younger than a minute may still be on their way.
+    let settled = settle_unconfirmed(&*harness.store, &*sender, harness.clock.now())
+        .await
+        .unwrap();
+    assert_eq!(settled, 0);
+    harness.clock.advance(61);
+    let settled = settle_unconfirmed(&*harness.store, &*sender, harness.clock.now())
+        .await
+        .unwrap();
+    assert_eq!(settled, 3);
+    let rows = commands(&harness).await;
+    let applied_rows: Vec<_> = rows.iter().filter(|row| row.4 == Some(applied)).collect();
+    assert_eq!(applied_rows.len(), 2);
+    assert_eq!(applied_rows[1].1, "succeeded");
+    assert_eq!(applied_rows[1].5["result"], "applied");
+    let not_received = rows
+        .iter()
+        .filter(|row| row.2.as_deref() == Some("not_received"))
+        .count();
+    assert_eq!(not_received, 2);
+    // Settled once: a second start finds nothing left.
+    let settled = settle_unconfirmed(&*harness.store, &*sender, harness.clock.now())
+        .await
+        .unwrap();
+    assert_eq!(settled, 0);
+    harness.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL; executed in database CI"]
+async fn nothing_is_sent_while_player_data_is_closed_or_the_request_cannot_be_recorded() {
+    let (harness, stub, _) = harness().await;
+    let mut owner = harness.owner().await;
+    let mut moderator = harness.member(&mut owner, "moderator").await;
+    let player = account(&harness.root, Some("쿼카")).await;
+    // No active recovery row: the database counts as quarantined.
+    send(&harness, &mut moderator, submission(suspend(player, "1d")))
+        .await
+        .error(423, "quarantined");
+    activate(&harness.root).await;
+    sqlx::raw_sql("ALTER TABLE ops_admin.operator_audit_events ADD CHECK (action <> 'sanction.suspend') NOT VALID")
+        .execute(&harness.root)
+        .await
+        .unwrap();
+    send(&harness, &mut moderator, submission(suspend(player, "1d")))
+        .await
+        .error(503, "unavailable");
+    assert!(stub.received.lock().unwrap().is_empty());
+    harness.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL; executed in database CI"]
+async fn the_player_page_shows_a_year_of_measures_and_which_daily_records_are_out() {
+    let (harness, _, _) = harness().await;
+    activate(&harness.root).await;
+    let mut owner = harness.owner().await;
+    let operator: Uuid = sqlx::query_scalar("SELECT id FROM ops_admin.operators")
+        .fetch_one(&harness.root)
+        .await
+        .unwrap();
+    let player = account(&harness.root, Some("밤하늘지뢰")).await;
+    const DAY: i64 = 86_400;
+    let active = sanction(
+        &harness.root,
+        player,
+        "play_suspension",
+        -DAY,
+        Some(6 * DAY),
+        None,
+        operator,
+    )
+    .await;
+    let ended = sanction(
+        &harness.root,
+        player,
+        "ranking_exclusion",
+        -9 * DAY,
+        Some(-2 * DAY),
+        None,
+        operator,
+    )
+    .await;
+    let lifted = sanction(
+        &harness.root,
+        player,
+        "play_suspension",
+        -5 * DAY,
+        None,
+        Some(-3 * DAY),
+        operator,
+    )
+    .await;
+    let reset = sanction(
+        &harness.root,
+        player,
+        "nickname_reset",
+        -4 * DAY,
+        Some(-4 * DAY),
+        None,
+        Uuid::new_v4(),
+    )
+    .await;
+    // Ended more than a year ago: kept for nobody to see, until cleanup removes it.
+    sanction(
+        &harness.root,
+        player,
+        "ranking_exclusion",
+        -800 * DAY,
+        Some(-790 * DAY),
+        None,
+        operator,
+    )
+    .await;
+    let mut dailies = Vec::new();
+    for days_ago in [0, 1] {
+        let id: String = sqlx::query_scalar("INSERT INTO daily_definitions SELECT to_char(d,'YYYY-MM-DD')||':v1:'||repeat('b',64),d,1,'{}',d::timestamp AT TIME ZONE 'UTC',(d::timestamp AT TIME ZONE 'UTC')+interval '604800 seconds' FROM (SELECT (now() AT TIME ZONE 'UTC')::date-$1 AS d) x RETURNING id")
+            .bind(days_ago)
+            .fetch_one(&harness.root)
+            .await
+            .unwrap();
+        dailies.push(id);
+    }
+    let daily = dailies[0].clone();
+    let rival = account(&harness.root, Some("쿼카")).await;
+    let mut completions = Vec::new();
+    for (who, day, elapsed) in [
+        (player, &dailies[0], 61_000_i64),
+        (rival, &dailies[0], 72_000),
+        (player, &dailies[1], 80_000),
+    ] {
+        let id: Uuid = sqlx::query_scalar("INSERT INTO daily_completions(id,account_id,daily_id,attempt_id,replay_digest,opened_safe,mistakes,replayed_elapsed_ms,completed_at,replay_json,replay_expires_at,record_expires_at,verified_elapsed_ms) SELECT gen_random_uuid(),$1,$2,gen_random_uuid(),decode(repeat('aa',32),'hex'),200,0,5000,t,'{}',t+interval '604800 seconds',t+interval '7776000 seconds',$3 FROM (SELECT date_trunc('second',now()) AS t) x RETURNING id")
+            .bind(who)
+            .bind(day)
+            .bind(elapsed)
+            .fetch_one(&harness.root)
+            .await
+            .unwrap();
+        completions.push(id);
+    }
+    sqlx::query("INSERT INTO daily_completion_invalidations(completion_id,reason_code,invalidated_at,invalidated_by_operator,command_key) VALUES($1,'cheating_suspected',now(),$2,gen_random_uuid())")
+        .bind(completions[0])
+        .bind(operator)
+        .execute(&harness.root)
+        .await
+        .unwrap();
+    harness.clock.advance(1);
+    let detail = owner.get(&format!("/api/accounts/{player}")).await.ok();
+    assert_eq!(detail["daily_records"], 2);
+    assert_eq!(detail["daily_invalidated"], 1);
+    let sanctions = detail["sanctions"].as_array().unwrap();
+    let summary: Vec<_> = sanctions
+        .iter()
+        .map(|s| {
+            (
+                s["id"].as_str().unwrap().to_owned(),
+                s["state"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (active.to_string(), "active"),
+            (reset.to_string(), "applied"),
+            (lifted.to_string(), "lifted"),
+            (ended.to_string(), "ended"),
+        ]
+    );
+    assert_eq!(
+        sanctions[0],
+        json!({"id": active, "kind": "play_suspension", "reason": "abusive_play", "state": "active",
+               "starts_at": START - DAY, "ends_at": START + 6 * DAY, "lifted_at": null,
+               "lift_reason": null, "issued_by": "첫 관리자", "lifted_by": null})
+    );
+    assert_eq!(sanctions[2]["lift_reason"], "early_release");
+    assert_eq!(sanctions[2]["lifted_by"], "첫 관리자");
+    // An operator who no longer exists is shown as nobody, not as an ID.
+    assert_eq!(sanctions[1]["issued_by"], Value::Null);
+    harness.clock.advance(1);
+    let records = owner
+        .get(&format!("/api/dailies/{daily}/records"))
+        .await
+        .ok();
+    let flags: Vec<_> = records
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["completion_id"].as_str().unwrap().to_owned(),
+                r["invalidated"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        flags,
+        [
+            (completions[0].to_string(), json!(true)),
+            (completions[1].to_string(), json!(false)),
+        ]
+    );
+    harness.close().await;
+}

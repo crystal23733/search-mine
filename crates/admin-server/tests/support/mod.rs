@@ -92,6 +92,13 @@ impl Harness {
     }
     /// With a game server listener to ask, or a stand-in for one.
     pub async fn with_live(live: Arc<dyn liar_admin_server::ports::LiveFeed>) -> Self {
+        Self::with_game(live, Arc::new(liar_admin_server::ports::NoCommands)).await
+    }
+    /// With a game server to send commands to, or a stand-in for one.
+    pub async fn with_game(
+        live: Arc<dyn liar_admin_server::ports::LiveFeed>,
+        commands: Arc<dyn liar_admin_server::ports::CommandSender>,
+    ) -> Self {
         let Database {
             name,
             root,
@@ -103,9 +110,10 @@ impl Harness {
         let reads = Arc::new(PgReadModel::new(reads));
         let app = http::router(
             store.clone(),
-            http::ReadPorts {
+            http::GamePorts {
                 model: reads.clone(),
                 live,
+                commands,
             },
             Arc::new(FakeOidc),
             Arc::new(WebauthnPasskeys::new(&Url::parse(ORIGIN).unwrap()).unwrap()),

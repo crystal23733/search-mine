@@ -1,9 +1,9 @@
 use super::{PgStore, db};
 use crate::{
-    domain::{AdminError, AuditRecord},
+    domain::{AdminError, AuditDetail, AuditRecord, AuditTarget},
     ports::{AuditQuery, AuditStore, PortFuture},
 };
-use liar_admin_protocol::{AuditEventView, AuditOutcome};
+use liar_admin_protocol::{AuditAction, AuditEventView, AuditOutcome};
 use serde_json::Value;
 use sqlx::{PgConnection, Row, postgres::PgRow};
 use uuid::Uuid;
@@ -24,7 +24,7 @@ pub(super) async fn write(
 ) -> Result<(), AdminError> {
     let target = record.target.as_ref().map(|target| target.parts());
     sqlx::query(
-        "INSERT INTO ops_admin.operator_audit_events(id,occurred_at,operator_id,request_id,action,target_kind,target_ref,outcome,reason_code,detail) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+        "INSERT INTO ops_admin.operator_audit_events(id,occurred_at,operator_id,request_id,action,target_kind,target_ref,outcome,reason_code,detail,command_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
     )
     .bind(Uuid::now_v7())
     .bind(now)
@@ -36,6 +36,7 @@ pub(super) async fn write(
     .bind(outcome_name(record.outcome))
     .bind(record.reason)
     .bind(record.detail.json())
+    .bind(record.command_key)
     .execute(connection)
     .await
     .map(|_| ())
@@ -73,6 +74,50 @@ impl AuditStore for PgStore {
             rows.iter().map(view).collect()
         })
     }
+
+    fn unsettled(&self, from: i64, until: i64, limit: i64) -> PortFuture<'_, Vec<AuditRecord>> {
+        Box::pin(async move {
+            // One row per key: a command resent with the same key is one command.
+            let rows = sqlx::query(
+                "SELECT * FROM (
+                   SELECT DISTINCT ON (e.command_key) e.id,e.occurred_at,e.request_id,e.operator_id,e.action,e.target_kind,e.target_ref,e.command_key
+                   FROM ops_admin.operator_audit_events e
+                   WHERE e.outcome='requested' AND e.command_key IS NOT NULL AND e.occurred_at>=$1 AND e.occurred_at<$2
+                     AND NOT EXISTS (SELECT 1 FROM ops_admin.operator_audit_events r
+                                     WHERE r.command_key=e.command_key AND r.outcome<>'requested')
+                   ORDER BY e.command_key,e.occurred_at,e.id) u
+                 ORDER BY occurred_at,id LIMIT $3",
+            )
+            .bind(from)
+            .bind(until)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db)?;
+            Ok(rows.iter().filter_map(requested).collect())
+        })
+    }
+}
+
+/// A stored command row as it was written; one this version cannot read is left alone.
+fn requested(row: &PgRow) -> Option<AuditRecord> {
+    let action: String = row.try_get("action").ok()?;
+    let action = *AuditAction::ALL
+        .iter()
+        .find(|known| known.as_str() == action)?;
+    let kind: Option<String> = row.try_get("target_kind").ok()?;
+    let reference: Option<String> = row.try_get("target_ref").ok()?;
+    let target = AuditTarget::command(&kind?, &reference?)?;
+    Some(AuditRecord {
+        request_id: row.try_get("request_id").ok()?,
+        operator_id: row.try_get("operator_id").ok()?,
+        action,
+        target: Some(target),
+        outcome: AuditOutcome::Requested,
+        reason: None,
+        detail: AuditDetail::None,
+        command_key: row.try_get("command_key").ok()?,
+    })
 }
 
 fn view(row: &PgRow) -> Result<AuditEventView, AdminError> {

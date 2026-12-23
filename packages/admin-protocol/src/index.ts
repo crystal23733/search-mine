@@ -1,6 +1,6 @@
 // Generated from Rust; do not edit.
 export type Role = "viewer" | "moderator" | "owner";
-export type Permission = "read_own_access" | "manage_own_sessions" | "manage_own_passkeys" | "read_operations" | "read_players" | "read_own_audit" | "read_all_audit" | "read_operators" | "manage_operators";
+export type Permission = "read_own_access" | "manage_own_sessions" | "manage_own_passkeys" | "read_operations" | "read_players" | "read_own_audit" | "read_all_audit" | "read_operators" | "manage_operators" | "issue_sanctions" | "issue_permanent_sanctions";
 export type Environment = "production" | "staging" | "development";
 export type OperatorStatus = "active" | "disabled";
 export type OperatorView = { id: string, display_name: string, role: Role, status: OperatorStatus, created_at: number, disabled_at: number | null, revision: number, };
@@ -18,7 +18,7 @@ export type CreateInvitation = { role: Role, };
 export type InvitationView = { code: string, role: Role, expires_at: number, };
 export type ChangeRole = { role: Role, revision: number, };
 export type DisableOperator = { revision: number, };
-export type AuditAction = "login.succeeded" | "login.denied" | "login.ended" | "reauth.succeeded" | "reauth.denied" | "request.denied" | "operator.enrolled" | "operator.invited" | "operator.role_changed" | "operator.disabled" | "passkey.added" | "passkey.removed" | "session.revoked" | "account.viewed" | "match.viewed";
+export type AuditAction = "login.succeeded" | "login.denied" | "login.ended" | "reauth.succeeded" | "reauth.denied" | "request.denied" | "operator.enrolled" | "operator.invited" | "operator.role_changed" | "operator.disabled" | "passkey.added" | "passkey.removed" | "session.revoked" | "account.viewed" | "match.viewed" | "sanction.nickname_reset" | "sanction.suspend" | "sanction.exclude_ranking" | "sanction.lift" | "daily.invalidate" | "daily.restore";
 export type AuditOutcome = "requested" | "succeeded" | "failed" | "denied";
 export type AuditEventView = { id: string, occurred_at: number, operator_id: string | null, operator_name: string | null, action: string, target_kind: string | null, target_ref: string | null, outcome: AuditOutcome, reason_code: string | null, detail: Record<string, string>, };
 export type AuditPage = { events: Array<AuditEventView>, next_before: string | null, };
@@ -49,7 +49,15 @@ export type AccountDetail = { account: AccountSummary,
 /**
  * Newest first, at most 20, within the 90 days results are kept.
  */
-matches: Array<AccountMatch>, daily_records: number, };
+matches: Array<AccountMatch>, daily_records: number,
+/**
+ * Of `daily_records`, those an operator took out of the public rankings.
+ */
+daily_invalidated: number,
+/**
+ * Newest first: every measure still in force, and those that ended within a year.
+ */
+sanctions: Array<SanctionView>, };
 export type PlayerKind = "account" | "bot" | "deleted";
 export type MatchPlayer = { seat: number, kind: PlayerKind, account_id: string | null,
 /**
@@ -62,7 +70,11 @@ export type DailyDay = { daily_id: string, day: string, completions: number,
  * Completions with a time the server verified; only these are ranked by time.
  */
 timed: number, };
-export type DailyRecord = { completion_id: string, account_id: string, nickname: string, mistakes: number, elapsed_ms: number, completed_at: number, };
+export type DailyRecord = { completion_id: string, account_id: string, nickname: string, mistakes: number, elapsed_ms: number, completed_at: number,
+/**
+ * Out of the public rankings until an operator restores it.
+ */
+invalidated: boolean, };
 export type RecentActivity = { completed_matches: number,
 /**
  * Cancelled or ended by a server failure: the same line the game draws for a played match.
@@ -132,8 +144,26 @@ export type JobsView = { now: number,
  * Every job, in the order of `JobName::ALL`.
  */
 jobs: Array<JobStatus>, };
-export type AdminErrorCode = "invalid" | "unauthenticated" | "forbidden" | "reauth_required" | "not_found" | "conflict" | "last_owner" | "limit_reached" | "invitation_invalid" | "passkey_rejected" | "rate_limited" | "quarantined" | "live_unavailable" | "unavailable";
+export type AdminErrorCode = "invalid" | "unauthenticated" | "forbidden" | "reauth_required" | "not_found" | "conflict" | "last_owner" | "limit_reached" | "invitation_invalid" | "passkey_rejected" | "rate_limited" | "confirmation_mismatch" | "quarantined" | "live_unavailable" | "unavailable";
 export type AdminErrorView = { error: AdminErrorCode, };
-export const AUDIT_ACTIONS: readonly AuditAction[] = ["login.succeeded", "login.denied", "login.ended", "reauth.succeeded", "reauth.denied", "request.denied", "operator.enrolled", "operator.invited", "operator.role_changed", "operator.disabled", "passkey.added", "passkey.removed", "session.revoked", "account.viewed", "match.viewed"];
+export type SanctionKind = "play_suspension" | "ranking_exclusion" | "nickname_reset";
+export type SanctionState = "active" | "ended" | "lifted" | "applied";
+export type SanctionView = { id: string, kind: SanctionKind, reason: ActionReason, state: SanctionState, starts_at: number,
+/**
+ * Null for a measure without an end.
+ */
+ends_at: number | null, lifted_at: number | null, lift_reason: ReversalReason | null, issued_by: string | null, lifted_by: string | null, };
+export type SanctionDuration = "1d" | "3d" | "7d" | "30d" | "permanent";
+export type ActionReason = "offensive_nickname" | "offensive_room_name" | "abusive_play" | "cheating_suspected";
+export type ReversalReason = "issued_in_error" | "appeal_accepted" | "early_release";
+export type CommandResult = "applied" | "unchanged" | "not_found";
+export type ConsoleCommand = { "kind": "account_reset_nickname", account_id: string, reason: ActionReason, } | { "kind": "account_suspend", account_id: string, duration: SanctionDuration, reason: ActionReason, } | { "kind": "account_exclude_ranking", account_id: string, duration: SanctionDuration, reason: ActionReason, } | { "kind": "sanction_lift", sanction_id: string, reason: ReversalReason, } | { "kind": "daily_invalidate", completion_id: string, reason: ActionReason, } | { "kind": "daily_restore", completion_id: string, reason: ReversalReason, };
+export type CommandSubmission = { command_key: string, command: ConsoleCommand, memo: string | null, confirmation: string | null, };
+export type CommandOutcome = { result: CommandResult,
+/**
+ * The sanction or daily record the command acted on.
+ */
+result_ref: string | null, };
+export const AUDIT_ACTIONS: readonly AuditAction[] = ["login.succeeded", "login.denied", "login.ended", "reauth.succeeded", "reauth.denied", "request.denied", "operator.enrolled", "operator.invited", "operator.role_changed", "operator.disabled", "passkey.added", "passkey.removed", "session.revoked", "account.viewed", "match.viewed", "sanction.nickname_reset", "sanction.suspend", "sanction.exclude_ranking", "sanction.lift", "daily.invalidate", "daily.restore"];
 export const REQUEST_HEADER = "x-liar-admin";
 export const BACKGROUND_HEADER = "x-liar-admin-background";

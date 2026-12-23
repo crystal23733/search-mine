@@ -1,10 +1,12 @@
 mod access;
 mod administration;
+mod commands;
 mod gate;
 mod live;
 mod lookup;
 pub use access::*;
 pub use administration::*;
+pub use commands::*;
 pub use gate::*;
 pub use live::*;
 pub use lookup::*;

@@ -1,6 +1,8 @@
 //! HTTP contract between the operator web app and the operator API. TypeScript is generated
 //! from these types; the public game client never imports them.
+pub mod commands;
 mod reads;
+pub use commands::*;
 pub use liar_ops_protocol::{Permission, Role};
 pub use reads::*;
 use serde::{Deserialize, Serialize};
@@ -188,6 +190,12 @@ actions! {
     SessionRevoked = "session.revoked",
     AccountViewed = "account.viewed",
     MatchViewed = "match.viewed",
+    NicknameReset = "sanction.nickname_reset",
+    AccountSuspended = "sanction.suspend",
+    RankingExcluded = "sanction.exclude_ranking",
+    SanctionLifted = "sanction.lift",
+    DailyInvalidated = "daily.invalidate",
+    DailyRestored = "daily.restore",
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -235,6 +243,8 @@ pub enum AdminErrorCode {
     InvitationInvalid,
     PasskeyRejected,
     RateLimited,
+    /// The retyped name or account ID does not match the target.
+    ConfirmationMismatch,
     /// Player data is closed while a restored database is being checked.
     Quarantined,
     /// The game server's private listener did not answer.
@@ -320,6 +330,16 @@ pub fn public_types() -> String {
         JobsView,
         AdminErrorCode,
         AdminErrorView,
+        SanctionKind,
+        SanctionState,
+        SanctionView,
+        SanctionDuration,
+        ActionReason,
+        ReversalReason,
+        CommandResult,
+        ConsoleCommand,
+        CommandSubmission,
+        CommandOutcome,
     );
     let actions: Vec<_> = AuditAction::ALL.iter().map(|a| a.as_str()).collect();
     source.push_str(&format!(

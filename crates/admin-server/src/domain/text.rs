@@ -15,6 +15,31 @@ pub fn nickname_prefix(value: &str) -> Result<String, AdminError> {
     bounded(value, 2, 16)
 }
 
+/// An operator's note on a command. It stays in the audit log and never reaches the game.
+pub fn memo(value: Option<&str>) -> Result<Option<String>, AdminError> {
+    const MAX: usize = 200;
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.len() > 4 * 1024 {
+        return Err(AdminError::Invalid);
+    }
+    let value: String = value.trim().nfc().collect();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    if value.graphemes(true).count() > MAX || value.len() > 4 * MAX || value.chars().any(hidden) {
+        return Err(AdminError::Invalid);
+    }
+    Ok(Some(value))
+}
+
+/// Compared the way a person reads a name: composed, trimmed, and without case.
+pub fn same_name(typed: &str, name: &str) -> bool {
+    let fold = |value: &str| value.trim().nfc().collect::<String>().to_lowercase();
+    typed.len() <= 1024 && fold(typed) == fold(name)
+}
+
 fn bounded(value: &str, min: usize, max: usize) -> Result<String, AdminError> {
     if value.len() > 1024 {
         return Err(AdminError::Invalid);

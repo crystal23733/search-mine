@@ -27,6 +27,22 @@ pub enum SanctionDuration {
     Permanent,
 }
 impl SanctionDuration {
+    pub const ALL: [Self; 5] = [
+        Self::Days1,
+        Self::Days3,
+        Self::Days7,
+        Self::Days30,
+        Self::Permanent,
+    ];
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Days1 => "1d",
+            Self::Days3 => "3d",
+            Self::Days7 => "7d",
+            Self::Days30 => "30d",
+            Self::Permanent => "permanent",
+        }
+    }
     /// None for a measure without an end.
     pub const fn days(self) -> Option<u32> {
         match self {

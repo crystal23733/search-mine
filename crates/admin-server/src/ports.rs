@@ -1,5 +1,7 @@
 //! Boundaries the operator use cases depend on. Adapters live in `infra`.
-use crate::domain::{AdminError, AuditRecord, SearchCursor, SessionTimes, SubjectDigest};
+use crate::domain::{
+    AdminError, AuditRecord, SanctionRow, SearchCursor, SessionTimes, SubjectDigest,
+};
 use liar_admin_protocol::{
     AccountMatch, AccountSummary, AuditEventView, AuditOutcome, DailyDay, DailyRecord, JobRunView,
     MatchDetail, MatchPlayer, OperatorView, OwnSessionView, PasskeyView, RecentActivity,
@@ -7,6 +9,7 @@ use liar_admin_protocol::{
 };
 use liar_ops_protocol::{
     Role,
+    commands::{CommandReceipt, CommandRequest},
     live::{LiveMatches, LiveRooms, LiveSnapshot},
 };
 use serde_json::Value;
@@ -232,6 +235,9 @@ pub trait AuditStore: Send + Sync {
     fn append(&self, record: AuditRecord, now: i64) -> PortFuture<'_, ()>;
     /// Newest first, at most `limit` rows.
     fn page(&self, query: AuditQuery, limit: i64) -> PortFuture<'_, Vec<AuditEventView>>;
+    /// `requested` command rows written in `[from, until)` that no result row followed yet,
+    /// oldest first. Each comes back as the row it was, ready to be settled.
+    fn unsettled(&self, from: i64, until: i64, limit: i64) -> PortFuture<'_, Vec<AuditRecord>>;
 }
 
 /// Game data as operators may see it. It has its own connection, which cannot write.
@@ -246,7 +252,11 @@ pub trait ReadModel: Send + Sync {
         limit: i64,
     ) -> PortFuture<'_, Vec<(AccountSummary, SearchCursor)>>;
     fn account_matches(&self, id: Uuid) -> PortFuture<'_, Vec<AccountMatch>>;
-    fn account_dailies(&self, id: Uuid) -> PortFuture<'_, i32>;
+    /// Official daily records kept for the account, and how many of them are invalidated.
+    fn account_dailies(&self, id: Uuid) -> PortFuture<'_, (i32, i32)>;
+    /// Newest first: measures in force and those that ended within a year.
+    fn sanctions(&self, account: Uuid) -> PortFuture<'_, Vec<SanctionRow>>;
+    fn sanction(&self, id: Uuid) -> PortFuture<'_, Option<SanctionRow>>;
     /// Without the players, which `match_players` returns.
     fn match_detail(&self, id: Uuid) -> PortFuture<'_, Option<MatchDetail>>;
     fn match_players(&self, id: Uuid) -> PortFuture<'_, Vec<MatchPlayer>>;
@@ -280,6 +290,38 @@ impl LiveFeed for NoLiveFeed {
     }
     fn matches(&self, _: Option<Uuid>) -> PortFuture<'_, LiveMatches> {
         Box::pin(async { Err(AdminError::LiveUnavailable) })
+    }
+}
+
+/// How the game server answered a command it was sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    Done(CommandReceipt),
+    /// The game server's own role check said no.
+    Forbidden,
+    /// The key was used before for a different command.
+    KeyReused,
+    /// Refused before anything was applied: the command path is off, or the request was not
+    /// accepted as signed and well formed.
+    Refused,
+}
+
+/// Commands to the game server's private listener. `LiveUnavailable` means the result is not
+/// known: the command may or may not have been applied.
+pub trait CommandSender: Send + Sync {
+    fn send(&self, request: CommandRequest) -> PortFuture<'_, Delivery>;
+    /// None when the game server holds no receipt for the key.
+    fn receipt(&self, command_key: Uuid) -> PortFuture<'_, Option<CommandReceipt>>;
+}
+
+/// No listener is configured, so no command is ever applied.
+pub struct NoCommands;
+impl CommandSender for NoCommands {
+    fn send(&self, _: CommandRequest) -> PortFuture<'_, Delivery> {
+        Box::pin(async { Ok(Delivery::Refused) })
+    }
+    fn receipt(&self, _: Uuid) -> PortFuture<'_, Option<CommandReceipt>> {
+        Box::pin(async { Ok(None) })
     }
 }
 

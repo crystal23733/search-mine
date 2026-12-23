@@ -585,3 +585,286 @@ fn live_progress_is_passed_on_by_seat_only_when_it_is_consistent() {
         );
     }
 }
+
+mod commands {
+    use super::*;
+    use liar_admin_protocol::{
+        AccountSummary, AuditAction, SanctionKind, SanctionState,
+        commands::{ActionReason, CommandResult, OpsCommand, ReversalReason, SanctionDuration},
+    };
+    use serde_json::json;
+
+    const ACCOUNT: Uuid = Uuid::from_u128(0x7f3a2c91_5d0e_4b8a_9c11_3e6f0a7d2b44);
+
+    fn summary(nickname: Option<&str>) -> AccountSummary {
+        AccountSummary {
+            id: ACCOUNT,
+            nickname: nickname.map(Into::into),
+            created_on: "2026-09-03".into(),
+            last_seen_on: "2026-12-20".into(),
+        }
+    }
+
+    fn row(kind: SanctionKind, ends_at: Option<i64>, lifted_at: Option<i64>) -> SanctionRow {
+        SanctionRow {
+            id: Uuid::from_u128(5),
+            account_id: ACCOUNT,
+            kind,
+            reason: ActionReason::AbusivePlay,
+            starts_at: NOW - 100,
+            ends_at,
+            lifted_at,
+            lift_reason: lifted_at.map(|_| ReversalReason::EarlyRelease),
+            issued_by: None,
+            lifted_by: None,
+        }
+    }
+
+    #[test]
+    fn a_memo_is_optional_short_and_plain() {
+        assert_eq!(memo(None), Ok(None));
+        assert_eq!(memo(Some("   ")), Ok(None));
+        assert_eq!(
+            memo(Some("  신고 R-2291 확인  ")),
+            Ok(Some("신고 R-2291 확인".into()))
+        );
+        assert_eq!(memo(Some(&"가".repeat(200))), Ok(Some("가".repeat(200))));
+        assert_eq!(memo(Some(&"가".repeat(201))), Err(AdminError::Invalid));
+        // Two hundred family emoji are 200 graphemes but far more bytes than a note needs.
+        assert_eq!(memo(Some(&"👨‍👩‍👧‍👦".repeat(200))), Err(AdminError::Invalid));
+        for hidden in ["line\nbreak", "zero\u{200b}width", "bidi\u{202e}txet"] {
+            assert_eq!(memo(Some(hidden)), Err(AdminError::Invalid), "{hidden:?}");
+        }
+        assert_eq!(memo(Some(&"a".repeat(9000))), Err(AdminError::Invalid));
+    }
+
+    #[test]
+    fn the_retyped_target_is_the_current_name_or_the_end_of_the_id() {
+        let named = summary(Some("밤하늘Jiroe"));
+        assert!(confirms("밤하늘Jiroe", &named));
+        assert!(confirms("  밤하늘jiroe ", &named));
+        // A decomposed Hangul spelling is the same name.
+        assert!(confirms("\u{1107}\u{1161}\u{11B7}하늘Jiroe", &named));
+        assert!(!confirms("밤하늘", &named));
+        assert!(!confirms("7d2b44", &named));
+        let unnamed = summary(None);
+        assert!(confirms("7d2b44", &unnamed));
+        assert!(confirms("7D2B44", &unnamed));
+        assert!(!confirms("d2b44", &unnamed));
+        assert!(!confirms("", &unnamed));
+        assert!(!confirms(&"7d2b44".repeat(400), &unnamed));
+    }
+
+    #[test]
+    fn permanent_measures_and_their_lifting_need_the_owner_permission() {
+        let suspend = |duration| OpsCommand::AccountSuspend {
+            account_id: ACCOUNT,
+            duration,
+            reason: ActionReason::AbusivePlay,
+        };
+        let lift = OpsCommand::SanctionLift {
+            sanction_id: Uuid::from_u128(5),
+            reason: ReversalReason::AppealAccepted,
+        };
+        assert_eq!(
+            command_permission(&suspend(SanctionDuration::Days30), false),
+            Permission::IssueSanctions
+        );
+        assert_eq!(
+            command_permission(&suspend(SanctionDuration::Permanent), false),
+            Permission::IssuePermanentSanctions
+        );
+        assert_eq!(command_permission(&lift, false), Permission::IssueSanctions);
+        assert_eq!(
+            command_permission(&lift, true),
+            Permission::IssuePermanentSanctions
+        );
+        assert_eq!(
+            prerequisite(&suspend(SanctionDuration::Permanent)),
+            Prerequisite::Account(ACCOUNT)
+        );
+        assert_eq!(
+            prerequisite(&suspend(SanctionDuration::Days1)),
+            Prerequisite::Nothing
+        );
+        assert_eq!(
+            prerequisite(&lift),
+            Prerequisite::Sanction(Uuid::from_u128(5))
+        );
+        assert!(row(SanctionKind::PlaySuspension, None, None).permanent());
+        assert!(!row(SanctionKind::PlaySuspension, Some(NOW + 9), None).permanent());
+        assert!(!row(SanctionKind::NicknameReset, None, None).permanent());
+    }
+
+    #[test]
+    fn a_sanction_is_active_until_it_ends_or_is_lifted() {
+        use SanctionKind::*;
+        assert_eq!(
+            row(PlaySuspension, Some(NOW + 1), None).state(NOW),
+            SanctionState::Active
+        );
+        assert_eq!(
+            row(PlaySuspension, Some(NOW), None).state(NOW),
+            SanctionState::Ended
+        );
+        assert_eq!(
+            row(RankingExclusion, None, None).state(NOW),
+            SanctionState::Active
+        );
+        assert_eq!(
+            row(RankingExclusion, None, Some(NOW - 1)).state(NOW),
+            SanctionState::Lifted
+        );
+        assert_eq!(
+            row(NicknameReset, Some(NOW - 100), None).state(NOW),
+            SanctionState::Applied
+        );
+    }
+
+    #[test]
+    fn every_command_is_audited_with_its_own_action_target_and_reason() {
+        let id = Uuid::from_u128(5);
+        let cases = [
+            (
+                OpsCommand::AccountResetNickname {
+                    account_id: ACCOUNT,
+                    reason: ActionReason::OffensiveNickname,
+                },
+                AuditAction::NicknameReset,
+                AuditTarget::Account(ACCOUNT),
+                "offensive_nickname",
+                None,
+            ),
+            (
+                OpsCommand::AccountSuspend {
+                    account_id: ACCOUNT,
+                    duration: SanctionDuration::Days7,
+                    reason: ActionReason::AbusivePlay,
+                },
+                AuditAction::AccountSuspended,
+                AuditTarget::Account(ACCOUNT),
+                "abusive_play",
+                Some(SanctionDuration::Days7),
+            ),
+            (
+                OpsCommand::AccountExcludeRanking {
+                    account_id: ACCOUNT,
+                    duration: SanctionDuration::Permanent,
+                    reason: ActionReason::CheatingSuspected,
+                },
+                AuditAction::RankingExcluded,
+                AuditTarget::Account(ACCOUNT),
+                "cheating_suspected",
+                Some(SanctionDuration::Permanent),
+            ),
+            (
+                OpsCommand::SanctionLift {
+                    sanction_id: id,
+                    reason: ReversalReason::EarlyRelease,
+                },
+                AuditAction::SanctionLifted,
+                AuditTarget::Sanction(id),
+                "early_release",
+                None,
+            ),
+            (
+                OpsCommand::DailyInvalidate {
+                    completion_id: id,
+                    reason: ActionReason::CheatingSuspected,
+                },
+                AuditAction::DailyInvalidated,
+                AuditTarget::DailyRecord(id),
+                "cheating_suspected",
+                None,
+            ),
+            (
+                OpsCommand::DailyRestore {
+                    completion_id: id,
+                    reason: ReversalReason::IssuedInError,
+                },
+                AuditAction::DailyRestored,
+                AuditTarget::DailyRecord(id),
+                "issued_in_error",
+                None,
+            ),
+        ];
+        for (command, action, target, reason, duration) in cases {
+            let audited = Audited::of(&command);
+            assert_eq!(audited.action, action);
+            assert_eq!(audited.target, target);
+            assert_eq!(audited.reason, reason);
+            assert_eq!(audited.duration, duration);
+        }
+        assert_eq!(AuditTarget::Sanction(id).parts().0, "sanction");
+        assert_eq!(AuditTarget::DailyRecord(id).parts().0, "daily_record");
+        let asked = AuditDetail::Command {
+            duration: Some(SanctionDuration::Days7),
+            memo: Some("seen in R-2291".into()),
+        };
+        assert_eq!(
+            asked.json(),
+            json!({"duration": "7d", "memo": "seen in R-2291"})
+        );
+        let bare = AuditDetail::Command {
+            duration: None,
+            memo: None,
+        };
+        assert_eq!(bare.json(), json!({}));
+        let done = AuditDetail::Receipt {
+            result: CommandResult::Applied,
+            result_ref: Some(id),
+        };
+        assert_eq!(
+            done.json(),
+            json!({"result": "applied", "result_ref": id.to_string()})
+        );
+        let missing = AuditDetail::Receipt {
+            result: CommandResult::NotFound,
+            result_ref: None,
+        };
+        assert_eq!(missing.json(), json!({"result": "not_found"}));
+        let command = OpsCommand::AccountResetNickname {
+            account_id: ACCOUNT,
+            reason: ActionReason::OffensiveNickname,
+        };
+        let key = Uuid::from_u128(3);
+        let asked =
+            AuditRecord::requested(Uuid::from_u128(1), Uuid::from_u128(2), key, &command, None);
+        assert_eq!(asked.command_key, Some(key));
+        assert_eq!(asked.outcome, liar_admin_protocol::AuditOutcome::Requested);
+        assert_eq!(asked.reason, Some("offensive_nickname"));
+        let settled = asked.settle(
+            liar_admin_protocol::AuditOutcome::Failed,
+            Some("not_received"),
+            AuditDetail::None,
+        );
+        assert_eq!(
+            (
+                settled.request_id,
+                settled.operator_id,
+                settled.command_key,
+                settled.target
+            ),
+            (
+                asked.request_id,
+                asked.operator_id,
+                asked.command_key,
+                asked.target.clone()
+            )
+        );
+        assert_eq!(
+            (settled.action, settled.reason),
+            (AuditAction::NicknameReset, Some("not_received"))
+        );
+        for target in [
+            AuditTarget::Account(ACCOUNT),
+            AuditTarget::Sanction(id),
+            AuditTarget::DailyRecord(id),
+        ] {
+            let (kind, reference) = target.parts();
+            assert_eq!(AuditTarget::command(kind, &reference), Some(target));
+        }
+        assert_eq!(AuditTarget::command("operator", &id.to_string()), None);
+        assert_eq!(AuditTarget::command("account", "not-an-id"), None);
+    }
+}

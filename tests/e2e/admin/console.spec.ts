@@ -466,10 +466,112 @@ test("a disabled operator is refused exactly like a stranger", async () => {
   );
 });
 
+test("measures reach the game server, and one without an end needs the owner's fresh passkey", async () => {
+  const { page } = owner;
+  // Long after the last passkey check: a measure with an end does not ask for one.
+  await skip(page, 301);
+  await open(page, "이용자 검색");
+  await page.getByLabel("검색어").fill("밤하");
+  await page.getByRole("button", { name: "검색" }).click();
+  await page.getByRole("link", { name: "밤하늘지뢰" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "밤하늘지뢰",
+  );
+  await expect(page.getByText("활성 제재 없음")).toBeVisible();
+  await expect(page.getByText("제재 이력이 없습니다.")).toBeVisible();
+
+  await page.getByRole("button", { name: "이용 정지", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("패스키 재인증 필요")).toHaveCount(0);
+  const week = dialog.getByRole("button", { name: "7일 이용 정지 적용" });
+  await expect(week).toBeDisabled();
+  await dialog.getByLabel("사유 코드").selectOption("abusive_play");
+  await dialog.getByLabel("운영 메모").fill("신고 R-2291 확인");
+  await expect(dialog.getByText("12/200자")).toBeVisible();
+  await shot(page, "18-sanction-dialog");
+  await week.click();
+  await expect(dialog).toBeHidden();
+  await expect(
+    page.getByRole("status").filter({ hasText: "적용했습니다" }),
+  ).toBeVisible();
+  await expect(page.getByText("이용 정지 중")).toBeVisible();
+  const timed = page.getByRole("row").filter({ hasText: "부적절한 플레이" });
+  await expect(timed).toContainText("활성");
+  await expect(timed).toContainText("첫 관리자");
+
+  await page.getByRole("button", { name: /영구 정지/ }).click();
+  await expect(
+    dialog.getByRole("heading", { name: "밤하늘지뢰 계정에 영구 이용 정지" }),
+  ).toBeVisible();
+  await dialog.getByLabel("사유 코드").selectOption("cheating_suspected");
+  const retype = dialog.getByLabel("확인을 위해 밤하늘지뢰를 입력하세요");
+  const endless = dialog.getByRole("button", { name: "영구 이용 정지 적용" });
+  await retype.fill("밤하늘");
+  await expect(endless).toBeDisabled();
+  await retype.fill("밤하늘지뢰");
+  // Only the server's clock moved, so the page may still believe the last check counts.
+  if (await endless.isEnabled()) {
+    await endless.click();
+    await expect(dialog.getByRole("alert")).toHaveText(
+      "패스키 확인이 만료되었습니다. 다시 확인하세요.",
+    );
+  }
+  await reauthenticate(page);
+  await shot(page, "19-permanent-dialog");
+  await endless.click();
+  await expect(dialog).toBeHidden();
+  const permanent = page.getByRole("row").filter({ hasText: "부정행위 의심" });
+  await expect(permanent).toContainText("종료 없음");
+
+  await timed.getByRole("button", { name: "이용 정지 해제" }).click();
+  await expect(dialog.getByText(/패스키/)).toHaveCount(0);
+  await dialog.getByLabel("해제 사유").selectOption("early_release");
+  await dialog.getByRole("button", { name: "해제", exact: true }).click();
+  await expect(timed).toContainText("해제됨 · 조기 해제");
+  await permanent.getByRole("button", { name: "이용 정지 해제" }).click();
+  await expect(dialog.getByText("패스키 확인됨")).toBeVisible();
+  await dialog.getByLabel("해제 사유").selectOption("issued_in_error");
+  await dialog.getByRole("button", { name: "해제", exact: true }).click();
+  await expect(permanent).toContainText("해제됨 · 잘못 발행");
+  await expect(page.getByText("활성 제재 없음")).toBeVisible();
+  await expect(page.getByRole("button", { name: /해제$/ })).toHaveCount(0);
+  await shot(page, "20-player-measures");
+
+  await open(page, "데일리");
+  await page.getByRole("button", { name: /기록 보기/ }).click();
+  const record = page.getByRole("row", { name: /1:23\.456/ });
+  await record.getByRole("button", { name: "밤하늘지뢰 기록 무효화" }).click();
+  await dialog.getByLabel("사유 코드").selectOption("cheating_suspected");
+  await dialog.getByRole("button", { name: "무효화", exact: true }).click();
+  await expect(record).toContainText("무효화됨");
+  await expect(record.getByRole("rowheader")).toHaveText("—");
+  await shot(page, "21-daily-invalidated");
+  await record.getByRole("button", { name: "밤하늘지뢰 기록 복원" }).click();
+  await dialog.getByLabel("복원 사유").selectOption("issued_in_error");
+  await dialog.getByRole("button", { name: "복원", exact: true }).click();
+  await expect(record).toContainText("순위 반영");
+  await expect(record.getByRole("rowheader")).toHaveText("1");
+
+  // Each command left its request and the game server's answer; the note stays here.
+  await open(page, "감사 로그");
+  const log = page.locator("tbody");
+  for (const action of [
+    "sanction.suspend",
+    "sanction.lift",
+    "daily.invalidate",
+    "daily.restore",
+  ])
+    await expect(log).toContainText(action);
+  await expect(log).toContainText("메모 “신고 R-2291 확인”");
+  await expect(log).toContainText("7일");
+  await expect(log).toContainText("영구");
+});
+
 test("an unattended session ends after thirty minutes", async () => {
   const { page } = owner;
   await skip(page, 1_801);
-  await open(page, "감사 로그");
+  // A screen the last test did not end on, so opening it asks the server.
+  await open(page, "작업 현황");
   await expect(
     page.getByText("세션이 끝났습니다. 다시 로그인하세요."),
   ).toBeVisible();

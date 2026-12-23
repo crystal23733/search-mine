@@ -2,7 +2,7 @@
 //! each row as the contract's JSON, so the selected columns are all that can leave it.
 use super::db;
 use crate::{
-    domain::{AdminError, SearchCursor},
+    domain::{AdminError, SanctionRow, SearchCursor},
     ports::{PortFuture, ReadModel},
 };
 use liar_admin_protocol::{
@@ -37,6 +37,19 @@ impl PgReadModel {
         let row = query.fetch_optional(&self.pool).await.map_err(db)?;
         Ok(row.map(|Json(row)| row))
     }
+}
+
+/// Sanctions with their columns named as the domain row names them.
+macro_rules! sanctions {
+    ($condition:literal) => {
+        concat!(
+            "SELECT to_jsonb(v) FROM (SELECT id,account_id,kind,reason_code AS reason,starts_at,ends_at,",
+            "lifted_at,lift_reason_code AS lift_reason,issued_by_operator AS issued_by,",
+            "lifted_by_operator AS lifted_by FROM ops_read.account_sanctions ",
+            $condition,
+            ") v"
+        )
+    };
 }
 
 #[derive(Deserialize)]
@@ -124,16 +137,34 @@ impl ReadModel for PgReadModel {
         })
     }
 
-    fn account_dailies(&self, id: Uuid) -> PortFuture<'_, i32> {
+    fn account_dailies(&self, id: Uuid) -> PortFuture<'_, (i32, i32)> {
         Box::pin(async move {
             self.one(
                 sqlx::query_scalar(
-                    "SELECT to_jsonb(count(*)) FROM ops_read.daily_records WHERE account_id=$1",
+                    "SELECT jsonb_build_array(count(*),count(*) FILTER (WHERE invalidated))
+                     FROM ops_read.daily_records WHERE account_id=$1",
                 )
                 .bind(id),
             )
             .await?
             .ok_or(AdminError::Unavailable)
+        })
+    }
+
+    fn sanctions(&self, account: Uuid) -> PortFuture<'_, Vec<SanctionRow>> {
+        Box::pin(async move {
+            self.many(
+                sqlx::query_scalar(sanctions!("WHERE account_id=$1 ORDER BY starts_at DESC,id"))
+                    .bind(account),
+            )
+            .await
+        })
+    }
+
+    fn sanction(&self, id: Uuid) -> PortFuture<'_, Option<SanctionRow>> {
+        Box::pin(async move {
+            self.one(sqlx::query_scalar(sanctions!("WHERE id=$1")).bind(id))
+                .await
         })
     }
 
@@ -184,7 +215,7 @@ impl ReadModel for PgReadModel {
             self.many(
                 sqlx::query_scalar(
                     "SELECT to_jsonb(v) FROM (
-                       SELECT completion_id,account_id,nickname,mistakes,verified_elapsed_ms AS elapsed_ms,completed_at
+                       SELECT completion_id,account_id,nickname,mistakes,verified_elapsed_ms AS elapsed_ms,completed_at,invalidated
                        FROM ops_read.daily_records
                        WHERE daily_id=$1 AND nickname IS NOT NULL AND verified_elapsed_ms IS NOT NULL
                        ORDER BY verified_elapsed_ms,mistakes,completed_at,completion_id LIMIT 50) v",

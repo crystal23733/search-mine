@@ -87,6 +87,48 @@ pub struct AccountDetail {
     /// Newest first, at most 20, within the 90 days results are kept.
     pub matches: Vec<AccountMatch>,
     pub daily_records: i32,
+    /// Of `daily_records`, those an operator took out of the public rankings.
+    pub daily_invalidated: i32,
+    /// Newest first: every measure still in force, and those that ended within a year.
+    pub sanctions: Vec<SanctionView>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SanctionKind {
+    PlaySuspension,
+    RankingExclusion,
+    /// Takes effect at once and has no period.
+    NicknameReset,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SanctionState {
+    Active,
+    Ended,
+    Lifted,
+    /// A nickname reset, which is done the moment it is issued.
+    Applied,
+}
+
+/// Operators are named by their current display name; a removed one shows as null.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SanctionView {
+    pub id: Uuid,
+    pub kind: SanctionKind,
+    pub reason: crate::ActionReason,
+    pub state: SanctionState,
+    #[ts(type = "number")]
+    pub starts_at: i64,
+    /// Null for a measure without an end.
+    #[ts(type = "number | null")]
+    pub ends_at: Option<i64>,
+    #[ts(type = "number | null")]
+    pub lifted_at: Option<i64>,
+    pub lift_reason: Option<crate::ReversalReason>,
+    pub issued_by: Option<String>,
+    pub lifted_by: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -146,6 +188,8 @@ pub struct DailyRecord {
     pub elapsed_ms: i64,
     #[ts(type = "number")]
     pub completed_at: i64,
+    /// Out of the public rankings until an operator restores it.
+    pub invalidated: bool,
 }
 
 /// Counts of the last 24 hours.

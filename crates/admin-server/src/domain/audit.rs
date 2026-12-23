@@ -1,5 +1,8 @@
 pub use liar_admin_protocol::AuditAction;
-use liar_admin_protocol::AuditOutcome;
+use liar_admin_protocol::{
+    AuditOutcome,
+    commands::{CommandResult, OpsCommand, SanctionDuration},
+};
 use liar_ops_protocol::Role;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -13,6 +16,8 @@ pub enum AuditTarget {
     Session(Uuid),
     Account(Uuid),
     Match(Uuid),
+    Sanction(Uuid),
+    DailyRecord(Uuid),
     Permission(&'static str),
 }
 impl AuditTarget {
@@ -24,23 +29,67 @@ impl AuditTarget {
             Self::Session(id) => ("session", id.to_string()),
             Self::Account(id) => ("account", id.to_string()),
             Self::Match(id) => ("match", id.to_string()),
+            Self::Sanction(id) => ("sanction", id.to_string()),
+            Self::DailyRecord(id) => ("daily_record", id.to_string()),
             Self::Permission(name) => ("permission", (*name).into()),
+        }
+    }
+
+    /// The target of a stored command row; anything else is not a command's.
+    pub fn command(kind: &str, reference: &str) -> Option<Self> {
+        let id = Uuid::try_parse(reference).ok()?;
+        match kind {
+            "account" => Some(Self::Account(id)),
+            "sanction" => Some(Self::Sanction(id)),
+            "daily_record" => Some(Self::DailyRecord(id)),
+            _ => None,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Every value is a short string, so the console can show any detail as text.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AuditDetail {
     None,
     Role(Role),
-    RoleChange { from: Role, to: Role },
+    RoleChange {
+        from: Role,
+        to: Role,
+    },
+    /// The memo is the operator's own note, kept only here.
+    Command {
+        duration: Option<SanctionDuration>,
+        memo: Option<String>,
+    },
+    Receipt {
+        result: CommandResult,
+        result_ref: Option<Uuid>,
+    },
 }
 impl AuditDetail {
-    pub fn json(self) -> Value {
+    pub fn json(&self) -> Value {
         match self {
             Self::None => Value::Object(Map::new()),
             Self::Role(role) => json!({"role": role}),
             Self::RoleChange { from, to } => json!({"from": from, "to": to}),
+            Self::Command { duration, memo } => {
+                let mut detail = Map::new();
+                if let Some(duration) = duration {
+                    detail.insert("duration".into(), duration.as_str().into());
+                }
+                if let Some(memo) = memo {
+                    detail.insert("memo".into(), memo.as_str().into());
+                }
+                Value::Object(detail)
+            }
+            Self::Receipt { result, result_ref } => {
+                let mut detail = Map::new();
+                detail.insert("result".into(), result.as_str().into());
+                if let Some(id) = result_ref {
+                    detail.insert("result_ref".into(), id.to_string().into());
+                }
+                Value::Object(detail)
+            }
         }
     }
 }
@@ -54,6 +103,8 @@ pub struct AuditRecord {
     pub outcome: AuditOutcome,
     pub reason: Option<&'static str>,
     pub detail: AuditDetail,
+    /// Ties the rows of one console command together and to the game server's receipt.
+    pub command_key: Option<Uuid>,
 }
 impl AuditRecord {
     pub fn succeeded(request_id: Uuid, operator_id: Uuid, action: AuditAction) -> Self {
@@ -65,6 +116,7 @@ impl AuditRecord {
             outcome: AuditOutcome::Succeeded,
             reason: None,
             detail: AuditDetail::None,
+            command_key: None,
         }
     }
     pub fn denied(
@@ -81,6 +133,7 @@ impl AuditRecord {
             outcome: AuditOutcome::Denied,
             reason: Some(reason),
             detail: AuditDetail::None,
+            command_key: None,
         }
     }
     pub fn on(mut self, target: AuditTarget) -> Self {
@@ -90,5 +143,48 @@ impl AuditRecord {
     pub fn with(mut self, detail: AuditDetail) -> Self {
         self.detail = detail;
         self
+    }
+    pub fn keyed(mut self, command_key: Uuid) -> Self {
+        self.command_key = Some(command_key);
+        self
+    }
+
+    /// Written before the command leaves; without it, nothing is sent.
+    pub fn requested(
+        request_id: Uuid,
+        operator_id: Uuid,
+        command_key: Uuid,
+        command: &OpsCommand,
+        memo: Option<String>,
+    ) -> Self {
+        let audited = super::Audited::of(command);
+        Self {
+            request_id,
+            operator_id: Some(operator_id),
+            action: audited.action,
+            target: Some(audited.target),
+            outcome: AuditOutcome::Requested,
+            reason: Some(audited.reason),
+            detail: AuditDetail::Command {
+                duration: audited.duration,
+                memo,
+            },
+            command_key: Some(command_key),
+        }
+    }
+
+    /// The result row of a requested command: same request, operator, action, target and key.
+    pub fn settle(
+        &self,
+        outcome: AuditOutcome,
+        reason: Option<&'static str>,
+        detail: AuditDetail,
+    ) -> Self {
+        Self {
+            outcome,
+            reason,
+            detail,
+            ..self.clone()
+        }
     }
 }

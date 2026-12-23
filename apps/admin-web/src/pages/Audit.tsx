@@ -44,13 +44,26 @@ function query(choices: Choices): AuditFilter {
   };
 }
 
+/** A command is recorded with the reason the player is told, which has its own names. */
+const REASON_PREFIXES = ["reason", "action_reason", "reversal_reason"];
+
 function Detail({ event }: { event: AuditEventView }) {
   const { t, label } = useAdmin();
-  const { from, to, role } = event.detail;
+  const { from, to, role, duration, result, memo } = event.detail;
   const change = from && to ? t("audit.role_change", { from, to }) : role;
+  const code = event.reason_code;
+  const reason =
+    code &&
+    (REASON_PREFIXES.map((prefix) => label(prefix, code)).find(
+      (text) => text !== code,
+    ) ??
+      code);
   const parts = [
-    event.reason_code && label("reason", event.reason_code),
+    reason,
     change,
+    duration && label("duration", duration),
+    result && label("command_result", result),
+    memo && t("audit.memo", { memo }),
   ].filter(Boolean);
   return parts.length > 0 ? (
     <span class="caption"> · {parts.join(" · ")}</span>

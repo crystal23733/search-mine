@@ -2,14 +2,19 @@
 mod access;
 mod administration;
 mod browser;
+mod commands;
 mod lookup;
 
 use crate::{
     application::{
-        AccessService, AdministrationService, Gate, LiveService, LookupService, RequestKind,
+        AccessService, AdministrationService, CommandService, Gate, LiveService, LookupService,
+        RequestKind,
     },
     domain::{AdminError, DigestKeys},
-    ports::{At, Clock, CurrentSession, LiveFeed, OidcVerifier, PasskeyVerifier, ReadModel, Store},
+    ports::{
+        At, Clock, CommandSender, CurrentSession, LiveFeed, OidcVerifier, PasskeyVerifier,
+        ReadModel, Store,
+    },
 };
 use axum::{
     Json, Router,
@@ -40,6 +45,7 @@ struct App {
     administration: AdministrationService,
     lookup: LookupService,
     live: LiveService,
+    commands: CommandService,
     store: Arc<dyn Store>,
     config: AdminConfig,
 }
@@ -67,15 +73,16 @@ impl App {
     }
 }
 
-/// What the read-only screens are built from: the database views and the game server.
-pub struct ReadPorts {
+/// The game as the console reaches it: the database views, the live state and commands.
+pub struct GamePorts {
     pub model: Arc<dyn ReadModel>,
     pub live: Arc<dyn LiveFeed>,
+    pub commands: Arc<dyn CommandSender>,
 }
 
 pub fn router(
     store: Arc<dyn Store>,
-    reads: ReadPorts,
+    game: GamePorts,
     oidc: Arc<dyn OidcVerifier>,
     passkeys: Arc<dyn PasskeyVerifier>,
     clock: Arc<dyn Clock>,
@@ -86,8 +93,9 @@ pub fn router(
         gate: Gate::new(store.clone(), clock),
         access: AccessService::new(store.clone(), oidc, passkeys, digests),
         administration: AdministrationService::new(store.clone()),
-        lookup: LookupService::new(reads.model.clone(), store.clone()),
-        live: LiveService::new(reads.live, reads.model),
+        lookup: LookupService::new(game.model.clone(), store.clone()),
+        commands: CommandService::new(store.clone(), game.model.clone(), game.commands),
+        live: LiveService::new(game.live, game.model),
         store,
         config,
     });
@@ -131,6 +139,7 @@ pub fn router(
         .route("/dailies/{id}/records", get(lookup::daily_records))
         .route("/live/rooms", get(lookup::live_rooms))
         .route("/live/matches", get(lookup::live_matches))
+        .route("/commands", post(commands::submit))
         .fallback(async || Failure(AdminError::NotFound))
         .layer(middleware::from_fn_with_state(app.clone(), require_origin));
     Router::new()
@@ -189,7 +198,9 @@ impl From<AdminError> for Failure {
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         let status = match self.0 {
-            AdminError::Invalid | AdminError::InvitationInvalid => StatusCode::BAD_REQUEST,
+            AdminError::Invalid
+            | AdminError::InvitationInvalid
+            | AdminError::ConfirmationMismatch => StatusCode::BAD_REQUEST,
             AdminError::Unauthenticated => StatusCode::UNAUTHORIZED,
             AdminError::Forbidden | AdminError::PasskeyRejected => StatusCode::FORBIDDEN,
             AdminError::NotFound => StatusCode::NOT_FOUND,

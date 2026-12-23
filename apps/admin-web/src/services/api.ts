@@ -7,6 +7,8 @@ import type {
   AuditPage,
   AuthorizationView,
   ChangeRole,
+  CommandOutcome,
+  CommandSubmission,
   DailyDay,
   DailyRecord,
   DashboardView,
@@ -84,8 +86,13 @@ export interface ReadsApi {
   liveRooms(cursor?: string, background?: boolean): Promise<LiveRooms>;
   liveMatches(cursor?: string, background?: boolean): Promise<LiveMatchesView>;
 }
+/** Changes in the game. Never sent twice on its own: the operator decides to try again. */
+export interface CommandsApi {
+  command(submission: CommandSubmission): Promise<CommandOutcome>;
+}
 export type AdminApi = SignInApi &
   AccountApi &
   OperatorsApi &
   AuditApi &
-  ReadsApi;
+  ReadsApi &
+  CommandsApi;

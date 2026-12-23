@@ -1,12 +1,13 @@
 //! Composition root of the operator API.
 use liar_admin_server::{
+    application::settle_unconfirmed,
     config::{ProcessSettings, ServerConfig},
     http,
     infra::{
-        GoogleEndpoints, GoogleOidc, HttpLiveFeed, PgReadModel, PgStore, SystemClock,
+        GoogleEndpoints, GoogleOidc, HttpCommands, HttpLiveFeed, PgReadModel, PgStore, SystemClock,
         WebauthnPasskeys, connect, connect_reads,
     },
-    ports::{LiveFeed, NoLiveFeed},
+    ports::{Clock, CommandSender, LiveFeed, NoCommands, NoLiveFeed},
 };
 use std::sync::Arc;
 
@@ -35,18 +36,35 @@ async fn main() -> Result<(), Failure> {
     let listener = tokio::net::TcpListener::bind(&config.bind)
         .await
         .map_err(|_| "Operator API could not bind its address")?;
-    let live: Arc<dyn LiveFeed> = match config.ops {
-        Some((url, keys)) => Arc::new(
-            HttpLiveFeed::new(url, keys, Arc::new(SystemClock))
-                .map_err(|_| "Game server client is unavailable")?,
-        ),
-        None => Arc::new(NoLiveFeed),
+    let (live, commands): (Arc<dyn LiveFeed>, Arc<dyn CommandSender>) = match config.ops {
+        Some((url, keys)) => {
+            let keys = Arc::new(keys);
+            (
+                Arc::new(
+                    HttpLiveFeed::new(url.clone(), keys.clone(), Arc::new(SystemClock))
+                        .map_err(|_| "Game server client is unavailable")?,
+                ),
+                Arc::new(
+                    HttpCommands::new(url, keys, Arc::new(SystemClock))
+                        .map_err(|_| "Game server client is unavailable")?,
+                ),
+            )
+        }
+        None => (Arc::new(NoLiveFeed), Arc::new(NoCommands)),
+    };
+    // Commands whose result was never written are asked about once, without delaying the start.
+    let settling = {
+        let (store, commands) = (store.clone(), commands.clone());
+        tokio::spawn(async move {
+            let _ = settle_unconfirmed(&*store, &*commands, SystemClock.now()).await;
+        })
     };
     let app = http::router(
         store.clone(),
-        http::ReadPorts {
+        http::GamePorts {
             model: reads.clone(),
             live,
+            commands,
         },
         Arc::new(oidc),
         Arc::new(passkeys),
@@ -57,6 +75,7 @@ async fn main() -> Result<(), Failure> {
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown)
         .await?;
+    settling.abort();
     reads.close().await;
     store.close().await;
     Ok(())

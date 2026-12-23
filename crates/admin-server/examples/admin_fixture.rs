@@ -19,9 +19,12 @@ use liar_admin_server::{
     domain::{AdminError, DigestKeys, InvitationCode, pkce_challenge},
     http::{self, AdminConfig},
     infra::{GoogleEndpoints, GoogleOidc, PgReadModel, PgStore, WebauthnPasskeys},
-    ports::{Clock, LiveFeed, OperatorStore, PortFuture},
+    ports::{Clock, CommandSender, Delivery, LiveFeed, OperatorStore, PortFuture},
 };
-use liar_ops_protocol::live::{LiveMatch, LiveMatches, LiveSeat, SeatConnection};
+use liar_ops_protocol::{
+    commands::{CommandReceipt, CommandRequest, CommandResult, OpsCommand},
+    live::{LiveMatch, LiveMatches, LiveSeat, SeatConnection},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -121,6 +124,102 @@ impl LiveFeed for FixtureLive {
             }],
             next: None,
         })
+    }
+}
+
+/// Stands in for the game server's command path: the same rows, one receipt per key, but none
+/// of the game's memory. It writes with the fixture's own connection.
+struct FixtureCommands {
+    root: PgPool,
+    receipts: Mutex<HashMap<Uuid, CommandReceipt>>,
+}
+impl FixtureCommands {
+    async fn apply(&self, request: CommandRequest) -> Result<Delivery, AdminError> {
+        if let Some(receipt) = self.receipts.lock().unwrap().get(&request.command_key) {
+            return Ok(Delivery::Done(receipt.clone()));
+        }
+        let actor = request.actor.operator_id;
+        let key = request.command_key;
+        let sanction = |kind: &'static str,
+                        account: Uuid,
+                        days: Option<u32>,
+                        reason: &'static str| {
+            sqlx::query_scalar::<_, Uuid>("INSERT INTO account_sanctions(account_id,kind,reason_code,starts_at,ends_at,issued_by_operator,issued_at,command_key) SELECT $1,$2,$3,now(),CASE WHEN $2='nickname_reset' THEN now() ELSE now()+$4*interval '1 day' END,$5,now(),$6 WHERE EXISTS (SELECT 1 FROM auth_accounts WHERE id=$1) RETURNING id")
+                .bind(account)
+                .bind(kind)
+                .bind(reason)
+                .bind(days.map(f64::from))
+                .bind(actor)
+                .bind(key)
+                .fetch_optional(&self.root)
+        };
+        let applied = match request.command {
+            OpsCommand::AccountSuspend { account_id, duration, reason } => {
+                sanction("play_suspension", account_id, duration.days(), reason.as_str()).await
+            }
+            OpsCommand::AccountExcludeRanking { account_id, duration, reason } => {
+                sanction("ranking_exclusion", account_id, duration.days(), reason.as_str()).await
+            }
+            OpsCommand::AccountResetNickname { account_id, reason } => {
+                sqlx::query("UPDATE auth_accounts SET nickname=NULL WHERE id=$1")
+                    .bind(account_id)
+                    .execute(&self.root)
+                    .await
+                    .map_err(|_| AdminError::Unavailable)?;
+                sanction("nickname_reset", account_id, None, reason.as_str()).await
+            }
+            OpsCommand::SanctionLift { sanction_id, reason } => {
+                sqlx::query_scalar("UPDATE account_sanctions SET lifted_at=now(),lifted_by_operator=$2,lift_reason_code=$3 WHERE id=$1 AND kind<>'nickname_reset' AND lifted_at IS NULL AND (ends_at IS NULL OR ends_at>now()) RETURNING id")
+                    .bind(sanction_id)
+                    .bind(actor)
+                    .bind(reason.as_str())
+                    .fetch_optional(&self.root)
+                    .await
+            }
+            OpsCommand::DailyInvalidate { completion_id, reason } => {
+                sqlx::query_scalar("INSERT INTO daily_completion_invalidations(completion_id,reason_code,invalidated_at,invalidated_by_operator,command_key) VALUES($1,$2,now(),$3,$4) ON CONFLICT (completion_id) DO UPDATE SET reason_code=$2,invalidated_at=now(),invalidated_by_operator=$3,command_key=$4,restored_at=NULL,restored_by_operator=NULL,restore_reason_code=NULL WHERE daily_completion_invalidations.restored_at IS NOT NULL RETURNING completion_id")
+                    .bind(completion_id)
+                    .bind(reason.as_str())
+                    .bind(actor)
+                    .bind(key)
+                    .fetch_optional(&self.root)
+                    .await
+            }
+            OpsCommand::DailyRestore { completion_id, reason } => {
+                sqlx::query_scalar("UPDATE daily_completion_invalidations SET restored_at=now(),restored_by_operator=$2,restore_reason_code=$3 WHERE completion_id=$1 AND restored_at IS NULL RETURNING completion_id")
+                    .bind(completion_id)
+                    .bind(actor)
+                    .bind(reason.as_str())
+                    .fetch_optional(&self.root)
+                    .await
+            }
+        }
+        .map_err(|_| AdminError::Unavailable)?;
+        let receipt = CommandReceipt {
+            command_key: key,
+            kind: request.command.kind().into(),
+            result: if applied.is_some() {
+                CommandResult::Applied
+            } else {
+                CommandResult::Unchanged
+            },
+            result_ref: applied,
+            accepted_at: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs() as i64,
+        };
+        self.receipts.lock().unwrap().insert(key, receipt.clone());
+        Ok(Delivery::Done(receipt))
+    }
+}
+impl CommandSender for FixtureCommands {
+    fn send(&self, request: CommandRequest) -> PortFuture<'_, Delivery> {
+        Box::pin(self.apply(request))
+    }
+    fn receipt(&self, key: Uuid) -> PortFuture<'_, Option<CommandReceipt>> {
+        let found = self.receipts.lock().unwrap().get(&key).cloned();
+        Box::pin(async move { Ok(found) })
     }
 }
 
@@ -277,7 +376,10 @@ async fn main() {
         reads,
     } = Database::create("admin_browser").await;
     let player = seed(&root).await;
-    root.close().await;
+    let commands = Arc::new(FixtureCommands {
+        root: root.clone(),
+        receipts: Mutex::default(),
+    });
     let clock = Arc::new(FixtureClock::default());
     let live = Arc::new(FixtureLive {
         up: AtomicBool::new(true),
@@ -300,9 +402,10 @@ async fn main() {
     .unwrap();
     let api = http::router(
         store.clone(),
-        http::ReadPorts {
+        http::GamePorts {
             model: reads.clone(),
             live: live.clone(),
+            commands,
         },
         Arc::new(oidc),
         Arc::new(WebauthnPasskeys::new(&Url::parse(ORIGIN).unwrap()).unwrap()),
@@ -350,5 +453,6 @@ async fn main() {
         .unwrap();
     store.close().await;
     reads.close().await;
+    root.close().await;
     database::drop(&name).await;
 }

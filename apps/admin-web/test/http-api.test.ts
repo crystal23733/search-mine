@@ -127,6 +127,39 @@ describe("operator API requests", () => {
     expect(change.fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("posts a command once, even after a burst or a silent game server", async () => {
+    const submission = {
+      command_key: "k",
+      command: {
+        kind: "sanction_lift" as const,
+        sanction_id: "s",
+        reason: "early_release" as const,
+      },
+      memo: null,
+      confirmation: null,
+    };
+    const done = connect(reply(200, { result: "applied", result_ref: "s" }));
+    await expect(done.api.command(submission)).resolves.toEqual({
+      result: "applied",
+      result_ref: "s",
+    });
+    expect(`${done.sent().method} ${done.sent().url}`).toBe(
+      "POST /api/commands",
+    );
+    expect(JSON.parse(done.sent().body as string)).toEqual(submission);
+    for (const [status, error] of [
+      [429, "rate_limited"],
+      [503, "live_unavailable"],
+      [400, "confirmation_mismatch"],
+    ] as const) {
+      const refused = connect(reply(status, { error }));
+      await expect(refused.api.command(submission)).rejects.toMatchObject({
+        code: error,
+      });
+      expect(refused.fetch).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("reports a refused session once, with the failure", async () => {
     const { api, onSignedOut } = connect(
       reply(401, { error: "unauthenticated" }),

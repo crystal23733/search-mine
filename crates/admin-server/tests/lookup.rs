@@ -268,7 +268,16 @@ async fn an_account_shows_ninety_days_of_results_and_the_visit_is_recorded() {
     let detail = read(&harness, &mut viewer, &format!("/api/accounts/{player}"))
         .await
         .ok();
-    assert_eq!(keys(&detail), ["account", "daily_records", "matches"]);
+    assert_eq!(
+        keys(&detail),
+        [
+            "account",
+            "daily_invalidated",
+            "daily_records",
+            "matches",
+            "sanctions"
+        ]
+    );
     assert_eq!(detail["daily_records"], json!(1));
     let matches = detail["matches"].as_array().unwrap();
     let ids: Vec<_> = matches.iter().map(|row| row["match_id"].clone()).collect();
@@ -579,6 +588,7 @@ async fn dailies_list_verified_times_in_the_public_order() {
             "completed_at",
             "completion_id",
             "elapsed_ms",
+            "invalidated",
             "mistakes",
             "nickname"
         ]
@@ -808,10 +818,16 @@ async fn the_read_role_reaches_views_only_and_changes_nothing() {
         .fetch_all(&harness.root)
         .await
         .unwrap();
-    // Each name here was reviewed: a public rules version and a fixed job result word.
+    // Each name here was reviewed: the fixed reason words a player is shown about a measure,
+    // a fixed job result word and a public rules version.
     assert_eq!(
         columns,
-        ["job_runs.result_code", "match_summary.rules_hash"]
+        [
+            "account_sanctions.lift_reason_code",
+            "account_sanctions.reason_code",
+            "job_runs.result_code",
+            "match_summary.rules_hash"
+        ]
     );
     harness.close().await;
 }

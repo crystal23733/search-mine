@@ -1,15 +1,15 @@
 use crate::{
     domain::{
-        AdminError, AuditAction, AuditRecord, AuditTarget, SearchCursor, SearchTerm, fill_seats,
-        summarize_jobs,
+        AdminError, AuditAction, AuditRecord, AuditTarget, SanctionRow, SearchCursor, SearchTerm,
+        fill_seats, summarize_jobs,
     },
     ports::{At, CurrentSession, ReadModel, Store},
 };
 use liar_admin_protocol::{
     AccountDetail, DailyDay, DailyRecord, DashboardView, JobsView, LiveStatus, MatchDetail,
-    RecoveryState, SearchResults,
+    RecoveryState, SanctionView, SearchResults,
 };
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
 
 const SEARCH_PAGE: usize = 20;
@@ -74,10 +74,13 @@ impl LookupService {
     ) -> Result<AccountDetail, AdminError> {
         self.require_active().await?;
         let account = self.reads.account(id).await?.ok_or(AdminError::NotFound)?;
+        let (daily_records, daily_invalidated) = self.reads.account_dailies(id).await?;
         let detail = AccountDetail {
             account,
             matches: self.reads.account_matches(id).await?,
-            daily_records: self.reads.account_dailies(id).await?,
+            daily_records,
+            daily_invalidated,
+            sanctions: self.sanctions(id, at.now).await?,
         };
         self.viewed(
             session,
@@ -111,6 +114,37 @@ impl LookupService {
         )
         .await?;
         Ok(found)
+    }
+
+    /// Operators are named as they are called now; one that is gone is nobody.
+    async fn sanctions(&self, account: Uuid, now: i64) -> Result<Vec<SanctionView>, AdminError> {
+        let rows = self.reads.sanctions(account).await?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let names: HashMap<_, _> = self
+            .store
+            .operators()
+            .await?
+            .into_iter()
+            .map(|operator| (operator.id, operator.display_name))
+            .collect();
+        let name = |id: Option<Uuid>| id.and_then(|id| names.get(&id).cloned());
+        Ok(rows
+            .into_iter()
+            .map(|row: SanctionRow| SanctionView {
+                state: row.state(now),
+                id: row.id,
+                kind: row.kind,
+                reason: row.reason,
+                starts_at: row.starts_at,
+                ends_at: row.ends_at,
+                lifted_at: row.lifted_at,
+                lift_reason: row.lift_reason,
+                issued_by: name(row.issued_by),
+                lifted_by: name(row.lifted_by),
+            })
+            .collect())
     }
 
     /// Recorded before the answer is given: without the row, nothing is shown.

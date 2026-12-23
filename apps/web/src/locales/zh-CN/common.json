@@ -497,5 +497,20 @@
   "restriction.reason.cheating_suspected": "涉嫌作弊",
   "restriction.still": "本地练习、教程和我的信息（包括同意设置、退出登录和删除账号）仍可使用。",
   "restriction.appeal": "如果你认为这是误判，请通过使用条款中的联系方式告诉我们。",
-  "restriction.practice": "本地练习"
+  "restriction.practice": "本地练习",
+  "service.title": "公告",
+  "service.kind.info": "通知",
+  "service.kind.incident": "故障",
+  "service.kind.maintenance": "维护",
+  "service.maintenanceScheduled": "将于 {{start}} 至 {{end}} 进行维护。期间无法开始新游戏，已开始的游戏会进行到结束。",
+  "service.maintenanceActive": "正在维护。{{end}} 起可以重新开始新游戏。",
+  "service.blocked.maintenance": "维护期间无法使用。将于 {{end}} 重新开放。",
+  "service.blocked.quick_match": "快速对战暂时停止。请稍后再试。",
+  "service.blocked.friend_rooms": "好友对战暂时停止。请稍后再试。",
+  "service.blocked.multiplayer_rooms": "多人对战房间暂时停止。请稍后再试。",
+  "service.blocked.daily_official": "官方每日挑战暂时停止。本地每日练习仍可使用。",
+  "service.refusedMaintenance": "正在维护，无法开始新游戏。已开始的游戏会进行到结束。",
+  "service.refusedFeature": "此功能暂时停止。请稍后再试。",
+  "service.noBots": "目前不会有机器人加入。你可以继续等待其他玩家，或取消等待。",
+  "service.roomsOff": "多人对战房间暂时停止，因此没有可显示的房间。"
 }

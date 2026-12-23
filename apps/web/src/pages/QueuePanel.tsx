@@ -4,15 +4,25 @@ import type { OnlinePanelProps } from "./OnlineEntry";
 import { useUi } from "../ui/context";
 import { Button } from "../ui/atoms/Button";
 import { Card } from "../ui/atoms/Card";
+import { ServiceBlockNote } from "../ui/molecules/ServiceBlockNote";
+import { useServiceBlock, useServiceStatus } from "../ui/useServiceStatus";
 export function QueuePanel({ controller, state, locked }: OnlinePanelProps) {
   const { t, locale } = useUi();
+  const { block, id } = useServiceBlock("quick_match");
+  // With bot backfill off, the server keeps waiting for a person after ten seconds.
+  const bots = useServiceStatus().state.value?.features.bot_backfill !== false;
   const [difficulty, setDifficulty] = useState<LobbyDifficulty>("normal");
   const selectedDifficulty =
     state.status === "ready" ? difficulty : (state.difficulty ?? difficulty);
   return (
     <div class="queue-panel">
       <Card>
-        {state.lobby?.state.type === "queued" ? (
+        {state.lobby?.state.type === "queued" && !bots ? (
+          <>
+            <p class="service-block">{t("service.noBots")}</p>
+            <h2>{t("queue.searching")}</h2>
+          </>
+        ) : state.lobby?.state.type === "queued" ? (
           <>
             <div
               class="queue-clock"
@@ -64,13 +74,17 @@ export function QueuePanel({ controller, state, locked }: OnlinePanelProps) {
           ))}
         </fieldset>
         {state.status === "ready" && (
-          <Button
-            variant="primary"
-            disabled={state.working || locked}
-            onClick={() => void controller.join(difficulty)}
-          >
-            {t("queue.find")}
-          </Button>
+          <>
+            <Button
+              variant="primary"
+              disabled={state.working || locked || block !== null}
+              aria-describedby={id}
+              onClick={() => void controller.join(difficulty)}
+            >
+              {t("queue.find")}
+            </Button>
+            <ServiceBlockNote block={block} id={id} />
+          </>
         )}
         {state.status === "waiting" && (
           <>

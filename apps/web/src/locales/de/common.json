@@ -497,5 +497,20 @@
   "restriction.reason.cheating_suspected": "Verdacht auf Betrug",
   "restriction.still": "Lokales Üben, das Tutorial und Meine Daten, einschließlich Einwilligungen, Abmelden und Konto löschen, bleiben verfügbar.",
   "restriction.appeal": "Wenn du das für einen Fehler hältst, schreib uns an die Kontaktadresse in den Nutzungsbedingungen.",
-  "restriction.practice": "Lokal üben"
+  "restriction.practice": "Lokal üben",
+  "service.title": "Hinweise",
+  "service.kind.info": "Hinweis",
+  "service.kind.incident": "Störung",
+  "service.kind.maintenance": "Wartung",
+  "service.maintenanceScheduled": "Wartung von {{start}} bis {{end}}. In dieser Zeit können keine neuen Spiele beginnen; laufende Spiele werden zu Ende gespielt.",
+  "service.maintenanceActive": "Die Wartung läuft. Ab {{end}} können wieder neue Spiele beginnen.",
+  "service.blocked.maintenance": "Während der Wartung nicht verfügbar. Wieder geöffnet ab {{end}}.",
+  "service.blocked.quick_match": "Das schnelle Spiel ist vorübergehend pausiert. Bitte versuche es später erneut.",
+  "service.blocked.friend_rooms": "Das Spielen mit Freunden ist vorübergehend pausiert. Bitte versuche es später erneut.",
+  "service.blocked.multiplayer_rooms": "Die Mehrspieler-Räume sind vorübergehend pausiert. Bitte versuche es später erneut.",
+  "service.blocked.daily_official": "Die offizielle tägliche Herausforderung ist vorübergehend pausiert. Die lokale tägliche Übung funktioniert weiterhin.",
+  "service.refusedMaintenance": "Die Wartung läuft, daher können keine neuen Spiele beginnen. Laufende Spiele werden zu Ende gespielt.",
+  "service.refusedFeature": "Diese Funktion ist vorübergehend pausiert. Bitte versuche es später erneut.",
+  "service.noBots": "Gerade tritt kein Bot bei. Warte weiter auf eine andere Person oder brich ab.",
+  "service.roomsOff": "Die Mehrspieler-Räume sind pausiert, daher werden keine Räume angezeigt."
 }

@@ -110,6 +110,17 @@ export function registerDailyOfficialTests(approve: Approve, login: Login) {
           .then((r) => r.json());
         const date = new Date(clock.utc * 1000).toISOString().slice(0, 10);
         const replay = await solveDaily(page, date);
+        // Rendering work scheduled on a real frame must finish before the clock is replaced:
+        // Preact runs effects from a frame and then a timeout, and the second would land on
+        // the paused clock. The start's service-status answer can still be drawing here.
+        await page.evaluate(
+          () =>
+            new Promise<void>((settled) =>
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => setTimeout(settled, 0)),
+              ),
+            ),
+        );
         await page.clock.install({ time: new Date(clock.utc * 1000) });
         await page.clock.pauseAt(new Date(clock.utc * 1000 + 1000));
         const starts: string[] = [],

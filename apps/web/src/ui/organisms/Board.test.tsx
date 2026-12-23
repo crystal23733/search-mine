@@ -324,3 +324,14 @@ test("own attack motion is one-shot and never replays a mounted confirmation", a
   );
   unmount();
 });
+test("a board counts as a game in progress only during countdown and play, so notices stay away", async () => {
+  const { rerender, tree, view, ui, unmount } = await setup();
+  const play = ui.services.play;
+  await waitFor(() => expect(play.read()).toBe(true));
+  rerender(tree({ ...view, phase: "finished" }));
+  await waitFor(() => expect(play.read()).toBe(false));
+  rerender(tree({ ...view, phase: "countdown" }));
+  await waitFor(() => expect(play.read()).toBe(true));
+  unmount();
+  await waitFor(() => expect(play.read()).toBe(false));
+});

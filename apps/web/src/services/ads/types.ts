@@ -3,6 +3,7 @@ import type { AuthPort } from "../auth/types";
 import type { ConsentPort } from "../consent";
 import type { LearningPort } from "../learning";
 import type { PreferencesPort } from "../preferences";
+import type { ServiceStatusPort } from "../service-status";
 
 export interface AutoAdsScriptPort {
   configured(): boolean;
@@ -25,5 +26,7 @@ export interface AutoAdsDependencies {
   activity: Pick<ActivityPort, "read" | "subscribe">;
   learning: Pick<LearningPort, "read" | "persistent">;
   preferences: Pick<PreferencesPort, "persistent" | "subscribe">;
+  /** Ads and their tag wait for service-status to say ads are on (fail-closed). */
+  service: Pick<ServiceStatusPort, "adsAllowed" | "subscribe">;
   documents?: DocumentNavigation;
 }

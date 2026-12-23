@@ -49,9 +49,11 @@ function setup(path = "/ko/", configure = true) {
     load: vi.fn<(signal: AbortSignal) => Promise<void>>().mockResolvedValue(),
   };
   const documents = { navigate: vi.fn(), reload: vi.fn() };
+  const service = { ads: true };
   const deps = {
     script,
     documents,
+    service: { adsAllowed: () => service.ads, subscribe },
     consent: { read: () => ({ ...choice }), subscribe },
     auth: {
       read: () => state,
@@ -67,6 +69,7 @@ function setup(path = "/ko/", configure = true) {
     deps,
     script,
     documents,
+    service,
     choice,
     state,
     busy,
@@ -471,4 +474,31 @@ test("reopening active Google choices navigates to the isolated management docum
     `${location.origin}/ko/consent#manage`,
   );
   expect(s.documents.reload).not.toHaveBeenCalled();
+});
+
+test("ads wait for a confirmed yes from service-status: neither the tag nor messaging before it", () => {
+  const s = setup();
+  s.service.ads = false;
+  const messaging = {
+    eligible: () => true,
+    prepared: vi.fn(() => false),
+    prepare: vi.fn(async () => {}),
+  };
+  cleanup.push(createAutoAdsBrowser(window, { ...s.deps, messaging }).dispose);
+  s.notify();
+  expect(messaging.prepare).not.toHaveBeenCalled();
+  expect(s.script.load).not.toHaveBeenCalled();
+  s.service.ads = true;
+  s.notify();
+  expect(messaging.prepare).toHaveBeenCalledTimes(1);
+});
+
+test("a document whose ads started leaves when service-status turns ads off or cannot be read", () => {
+  const s = setup();
+  s.start();
+  expect(s.script.load).toHaveBeenCalledTimes(1);
+  s.service.ads = false;
+  s.notify();
+  expect(s.documents.reload).toHaveBeenCalledTimes(1);
+  expect(s.script.load).toHaveBeenCalledTimes(1);
 });

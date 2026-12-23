@@ -261,5 +261,7 @@ export const decodeFailure = struct({
     "daily_expired",
     "daily_rate_limited",
     "daily_unavailable",
+    "daily_maintenance",
+    "daily_feature_disabled",
   ),
 });

@@ -34,6 +34,8 @@ export const roomError = one(
   "conflict",
   "rate_limited",
   "unavailable",
+  "maintenance",
+  "feature_disabled",
 );
 export const seat = int(3);
 export const boundedName = (limit: number) => (value: unknown) =>

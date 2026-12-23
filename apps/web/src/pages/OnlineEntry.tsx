@@ -19,6 +19,8 @@ import { ResultLookup } from "../ui/molecules/ResultLookup";
 import { ReconnectNotice } from "../ui/organisms/ReconnectNotice";
 import { MatchLayout } from "../ui/templates/MatchLayout";
 import { RestrictionNotice } from "../ui/organisms/RestrictionNotice";
+import { refusalKey } from "../services/service-status";
+import { useRefusalRefresh } from "../ui/useServiceStatus";
 export interface OnlinePanelProps {
   controller: OnlineController;
   state: OnlineState;
@@ -113,8 +115,10 @@ function OnlineSession({
     state.opponent === "bot"
       ? `${t("match.bot")}${state.difficulty ? ` · ${t(`match.${state.difficulty}`)}` : ""}`
       : t("queue.human");
+  useRefusalRefresh(state.error);
   const error =
-    state.error === "invalid_code"
+    refusalKey(state.error) ??
+    (state.error === "invalid_code"
       ? "friends.invalid"
       : state.error === "not_found"
         ? "friends.notFound"
@@ -128,7 +132,7 @@ function OnlineSession({
                 ? "queue.limit"
                 : state.error === "stale" || state.error === "busy"
                   ? "queue.stale"
-                  : "queue.error";
+                  : "queue.error");
   return (
     <>
       <div class="page-title">

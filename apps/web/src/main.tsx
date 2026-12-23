@@ -14,6 +14,8 @@ import { createLearning } from "./services/learning";
 import { createDailyRecords } from "./services/daily-records";
 import { createSharePort } from "./services/daily-share";
 import { createActivity } from "./services/activity";
+import { createServiceStatus } from "./services/service-status";
+import { createPlay } from "./services/play";
 import { createOffline } from "./services/offline";
 import { createBrowserConsent } from "./services/consent-browser";
 import { createOptionalEvents } from "./services/privacy/collector";
@@ -125,6 +127,15 @@ const consent = createBrowserConsent(
     : undefined,
 );
 const learning = createLearning(storage);
+// Read before ads may start: they wait for a confirmed yes (fail-closed).
+const service = createServiceStatus({
+  fetch: window.fetch.bind(window),
+  window,
+  clock: () => Date.now(),
+  locale,
+});
+void service.refresh();
+const play = createPlay();
 const autoAds = createAutoAdsBrowser(window, {
   script: publisher,
   messaging: publisher.configured()
@@ -143,6 +154,7 @@ const autoAds = createAutoAdsBrowser(window, {
   activity,
   learning,
   preferences,
+  service,
 });
 const navigation = autoAds.navigation;
 let controlHttp: Promise<ConsentControlPort> | undefined;
@@ -202,12 +214,15 @@ import.meta.hot?.dispose(() => {
   optionalEvents.dispose();
   consent.dispose();
   publisher.dispose();
+  service.dispose();
 });
 root.replaceChildren();
 render(
   <App
     services={{
       install,
+      service,
+      play,
       publicSiteOrigin: import.meta.env.VITE_PUBLIC_SITE_ORIGIN,
       consent,
       consentControl,

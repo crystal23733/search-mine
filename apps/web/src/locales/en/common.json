@@ -497,5 +497,20 @@
   "restriction.reason.cheating_suspected": "Suspected cheating",
   "restriction.still": "Local practice, the tutorial and My info, including consent, signing out and deleting your account, are still available.",
   "restriction.appeal": "If you think this is a mistake, contact us at the address in the Terms.",
-  "restriction.practice": "Practice locally"
+  "restriction.practice": "Practice locally",
+  "service.title": "Notices",
+  "service.kind.info": "Notice",
+  "service.kind.incident": "Incident",
+  "service.kind.maintenance": "Maintenance",
+  "service.maintenanceScheduled": "Maintenance from {{start}} to {{end}}. New games cannot start during it; games already under way play to the end.",
+  "service.maintenanceActive": "Maintenance is under way. New games can start again at {{end}}.",
+  "service.blocked.maintenance": "Not available during maintenance. It opens again at {{end}}.",
+  "service.blocked.quick_match": "Quick match is paused for now. Please try again later.",
+  "service.blocked.friend_rooms": "Playing with friends is paused for now. Please try again later.",
+  "service.blocked.multiplayer_rooms": "Multiplayer rooms are paused for now. Please try again later.",
+  "service.blocked.daily_official": "The official daily challenge is paused for now. Local daily practice still works.",
+  "service.refusedMaintenance": "Maintenance is under way, so new games cannot start. Games already under way play to the end.",
+  "service.refusedFeature": "This feature is paused for now. Please try again later.",
+  "service.noBots": "No bot will join right now. Keep waiting for another player, or cancel.",
+  "service.roomsOff": "Multiplayer rooms are paused, so no rooms are listed."
 }

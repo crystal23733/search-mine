@@ -497,5 +497,20 @@
   "restriction.reason.cheating_suspected": "Sospecha de trampas",
   "restriction.still": "La práctica local, el tutorial y Mi información, incluidos el consentimiento, cerrar sesión y eliminar la cuenta, siguen disponibles.",
   "restriction.appeal": "Si crees que es un error, escríbenos a la dirección de contacto de las Condiciones.",
-  "restriction.practice": "Practicar sin conexión"
+  "restriction.practice": "Practicar sin conexión",
+  "service.title": "Avisos",
+  "service.kind.info": "Aviso",
+  "service.kind.incident": "Incidencia",
+  "service.kind.maintenance": "Mantenimiento",
+  "service.maintenanceScheduled": "Mantenimiento de {{start}} a {{end}}. Durante ese tiempo no se pueden iniciar partidas nuevas; las que ya empezaron terminan con normalidad.",
+  "service.maintenanceActive": "Hay un mantenimiento en curso. Se podrán iniciar partidas nuevas a partir de {{end}}.",
+  "service.blocked.maintenance": "No disponible durante el mantenimiento. Vuelve a abrir a las {{end}}.",
+  "service.blocked.quick_match": "La partida rápida está en pausa por ahora. Inténtalo más tarde.",
+  "service.blocked.friend_rooms": "Jugar con amigos está en pausa por ahora. Inténtalo más tarde.",
+  "service.blocked.multiplayer_rooms": "Las salas multijugador están en pausa por ahora. Inténtalo más tarde.",
+  "service.blocked.daily_official": "El desafío diario oficial está en pausa por ahora. La práctica diaria local sigue disponible.",
+  "service.refusedMaintenance": "Hay un mantenimiento en curso, así que no se pueden iniciar partidas nuevas. Las que ya empezaron terminan con normalidad.",
+  "service.refusedFeature": "Esta función está en pausa por ahora. Inténtalo más tarde.",
+  "service.noBots": "Ahora no se unirá ningún bot. Sigue esperando a otro jugador o cancela.",
+  "service.roomsOff": "Las salas multijugador están en pausa, así que no se muestra ninguna sala."
 }

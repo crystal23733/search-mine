@@ -19,6 +19,9 @@ import { NavLink } from "../ui/molecules/NavLink";
 import { Board } from "../ui/organisms/Board";
 import { MatchLayout } from "../ui/templates/MatchLayout";
 import { RestrictionNotice } from "../ui/organisms/RestrictionNotice";
+import { ServiceBlockNote } from "../ui/molecules/ServiceBlockNote";
+import { refusalKey } from "../services/service-status";
+import { useRefusalRefresh, useServiceBlock } from "../ui/useServiceStatus";
 export function OfficialDailyPage() {
   const { services, t, locale } = useUi();
   const controller = useMemo(
@@ -45,6 +48,9 @@ export function OfficialDailyPage() {
     "idle",
   );
   const revision = services.auth.revision();
+  const { block, id } = useServiceBlock("daily_official");
+  useRefusalRefresh(state.refusal);
+  const refused = refusalKey(state.refusal);
   useLayoutEffect(() => {
     controller.activate();
     return () => controller.dispose();
@@ -119,7 +125,8 @@ export function OfficialDailyPage() {
         )}
         <div class="match-controls">
           <Button
-            disabled={!available}
+            disabled={!available || block !== null}
+            aria-describedby={id}
             onClick={() => {
               const a = services.auth.read().account;
               if (a?.nickname)
@@ -143,6 +150,8 @@ export function OfficialDailyPage() {
           </Button>
           <NavLink path="/daily/rankings">{t("ranking.title")}</NavLink>
         </div>
+        <ServiceBlockNote block={block} id={id} />
+        {refused && <p role="alert">{t(refused)}</p>}
         {state.status === "idle" && <p>{t("official.idle")}</p>}
         {state.status === "loading" && <output>{t("match.loading")}</output>}
         {state.status === "saving" && <output>{t("official.saving")}</output>}
@@ -152,7 +161,7 @@ export function OfficialDailyPage() {
         {state.restriction && (
           <RestrictionNotice restriction={state.restriction} />
         )}
-        {state.status === "error" && !state.restriction && (
+        {state.status === "error" && !state.restriction && !refused && (
           <p role="alert">{t("official.unavailable")}</p>
         )}
         {state.status === "interrupted" && (
@@ -317,6 +326,7 @@ export function OfficialDailyPage() {
         <Button
           disabled={
             !available ||
+            block !== null ||
             confirmation?.accountId !== auth.account?.id ||
             confirmation?.revision !== revision
           }

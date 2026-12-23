@@ -18,9 +18,16 @@ import { OfficialDailyPage } from "./OfficialDailyPage";
 import type { AppServices } from "../services/ports";
 import type { AuthState } from "../services/auth/types";
 import type { DailyChallengeApi } from "../services/daily/official";
-import { AccountRestricted } from "../services/restriction";
-async function setup(guest = false) {
-  const base = dailyTestPorts(),
+import { AccountRestricted, endText } from "../services/restriction";
+import { DailyFailure } from "../services/daily/types";
+import {
+  ALL_ON,
+  SERVICE_NOW,
+  serviceAnswer,
+  serviceStatusFake,
+} from "../../test/service-status";
+async function setup(guest = false, service = serviceStatusFake()) {
+  const base = { ...dailyTestPorts(), service },
     view = officialView();
   let authState: AuthState = {
     ...base.auth.read(),
@@ -306,5 +313,68 @@ test("a suspended account sees why the official start was refused instead of an 
   expect(screen.queryByText(/could not|unavailable right now/i)).toBeNull();
   expect(screen.queryByRole("grid")).toBeNull();
   expect(s.core.init).not.toHaveBeenCalled();
+  s.unmount();
+});
+
+test("a switched-off official daily keeps its start closed and leaves local practice open", async () => {
+  const service = serviceStatusFake();
+  service.answer(
+    serviceAnswer({ features: { ...ALL_ON, daily_official: false } }),
+  );
+  const s = await setup(false, service);
+  const start = screen.getByRole("button", {
+    name: "Start official challenge",
+  });
+  expect((start as HTMLButtonElement).disabled).toBe(true);
+  const id = start.getAttribute("aria-describedby")!;
+  expect(document.getElementById(id)?.textContent).toBe(
+    s.services.i18n.t("en", "service.blocked.daily_official"),
+  );
+  s.unmount();
+});
+
+test("an official start refused for maintenance says when it opens, not an outage", async () => {
+  const service = serviceStatusFake();
+  const s = await setup(false, service);
+  s.start.mockImplementationOnce(async () => {
+    service.answer(
+      serviceAnswer({
+        maintenance: {
+          starts_at: SERVICE_NOW - 1,
+          ends_at: SERVICE_NOW + 600,
+          active: true,
+        },
+      }),
+    );
+    throw new DailyFailure("maintenance");
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Start official challenge" }),
+  );
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Confirm and start",
+    }),
+  );
+  expect(
+    await screen.findByText(
+      s.services.i18n.t("en", "service.refusedMaintenance"),
+    ),
+  ).toBeTruthy();
+  await waitFor(() => expect(service.refresh).toHaveBeenCalled());
+  expect(
+    screen.queryByText(
+      "The challenge or record could not be loaded. Try again.",
+    ),
+  ).toBeNull();
+  const start = screen.getByRole("button", {
+    name: "Start official challenge",
+  });
+  const id = start.getAttribute("aria-describedby")!;
+  expect(document.getElementById(id)?.textContent).toBe(
+    s.services.i18n.t("en", "service.blocked.maintenance", {
+      end: endText("en", SERVICE_NOW + 600)!,
+    }),
+  );
   s.unmount();
 });

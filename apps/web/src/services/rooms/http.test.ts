@@ -54,6 +54,12 @@ test("an authenticated room command carries proof and preserves explicit server 
   const fetcher = vi.fn<typeof fetch>();
   fetcher.mockResolvedValueOnce(reply({ type: "current", room: null }));
   fetcher.mockResolvedValueOnce(reply({ type: "error", error: "full" }, 409));
+  fetcher.mockResolvedValueOnce(
+    reply({ type: "error", error: "maintenance" }, 503),
+  );
+  fetcher.mockResolvedValueOnce(
+    reply({ type: "error", error: "feature_disabled" }, 503),
+  );
   const api = createRoomsHttp(auth, fetcher);
   const owner = { accountId: account.id, revision: auth.revision() };
   const signal = new AbortController().signal;
@@ -73,4 +79,16 @@ test("an authenticated room command carries proof and preserves explicit server 
       signal,
     ),
   ).rejects.toMatchObject({ code: "full" });
+  for (const code of ["maintenance", "feature_disabled"])
+    await expect(
+      api.command(
+        owner,
+        {
+          type: "create",
+          request_id: roomId,
+          options: { title: "Room", capacity: 4, visibility: "public" },
+        } as never,
+        signal,
+      ),
+    ).rejects.toMatchObject({ code });
 });

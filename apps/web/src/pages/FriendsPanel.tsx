@@ -6,6 +6,8 @@ import { useUi } from "../ui/context";
 import { Button } from "../ui/atoms/Button";
 import { Card } from "../ui/atoms/Card";
 import { NavLink } from "../ui/molecules/NavLink";
+import { ServiceBlockNote } from "../ui/molecules/ServiceBlockNote";
+import { useServiceBlock } from "../ui/useServiceStatus";
 export function FriendsPanel({
   controller,
   state,
@@ -60,7 +62,9 @@ export function FriendsPanel({
         });
     }
   };
-  const disabled = locked || state.working || state.status !== "ready";
+  const { block, id } = useServiceBlock("friend_rooms");
+  const disabled =
+    locked || state.working || state.status !== "ready" || block !== null;
   const number = (n: number) =>
     new Intl.NumberFormat(locale, { minimumIntegerDigits: 2 }).format(n);
   if (!room && state.status === "error") return null;
@@ -163,10 +167,12 @@ export function FriendsPanel({
           <Button
             variant="primary"
             disabled={disabled}
+            aria-describedby={id}
             onClick={() => void controller.createRoom()}
           >
             {t("friends.create")}
           </Button>
+          <ServiceBlockNote block={block} id={id} />
           <form
             class="friend-join"
             onSubmit={(e) => {
@@ -190,7 +196,11 @@ export function FriendsPanel({
               disabled={disabled}
               onInput={(e) => setValue(e.currentTarget.value)}
             />
-            <Button type="submit" disabled={disabled || !roomCode(value)}>
+            <Button
+              type="submit"
+              disabled={disabled || !roomCode(value)}
+              aria-describedby={id}
+            >
               {t("friends.join")}
             </Button>
           </form>

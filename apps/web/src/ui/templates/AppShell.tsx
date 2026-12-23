@@ -3,7 +3,14 @@ import { useUi } from "../context";
 import { Header } from "../organisms/Header";
 import { NavLink } from "../molecules/NavLink";
 import { OfflineNotice } from "../organisms/OfflineNotice";
-export function AppShell({ children }: { children: ComponentChildren }) {
+import { ServiceBanner } from "../organisms/ServiceBanner";
+export function AppShell({
+  children,
+  route,
+}: {
+  children: ComponentChildren;
+  route: string;
+}) {
   const { t, locale } = useUi();
   return (
     <div class="app-shell">
@@ -11,6 +18,7 @@ export function AppShell({ children }: { children: ComponentChildren }) {
         {t("skip")}
       </a>
       <Header />
+      <ServiceBanner route={route} />
       <OfflineNotice />
       <main id="main" tabIndex={-1}>
         {children}

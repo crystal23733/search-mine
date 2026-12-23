@@ -1,5 +1,6 @@
 use super::{boundary::*, service::DailyService, *};
 use crate::{
+    admission::{AdmissionGate, Entry},
     auth::{AuthClock, AuthError, BrowserCookies, BrowserSecurity},
     online::{AuthorityRegistry, SessionReader},
     results::ResultRate,
@@ -26,6 +27,13 @@ use std::{
 };
 use tokio::sync::Semaphore;
 
+/// What an official attempt asks before it starts or counts: operator measures on the
+/// account, then maintenance and the daily switch.
+pub struct DailyGates {
+    pub sanctions: Arc<dyn SanctionGate>,
+    pub admission: Arc<dyn AdmissionGate>,
+}
+
 #[derive(Clone)]
 pub struct DailyAuthentication {
     authorities: Arc<AuthorityRegistry>,
@@ -47,6 +55,7 @@ struct Context {
     security: Arc<BrowserSecurity>,
     authentication: DailyAuthentication,
     gate: Arc<dyn SanctionGate>,
+    admission: Arc<dyn AdmissionGate>,
     requests: Arc<Semaphore>,
     rate: Mutex<ResultRate>,
 }
@@ -58,6 +67,8 @@ pub(super) fn failure(error: Failure) -> Response {
         Failure::Expired => (StatusCode::GONE, "daily_expired"),
         Failure::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "daily_unavailable"),
         Failure::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "daily_rate_limited"),
+        Failure::Maintenance => (StatusCode::SERVICE_UNAVAILABLE, "daily_maintenance"),
+        Failure::FeatureDisabled => (StatusCode::SERVICE_UNAVAILABLE, "daily_feature_disabled"),
     };
     (status, Json(serde_json::json!({"code":code}))).into_response()
 }
@@ -94,7 +105,7 @@ pub fn daily_router(
     sessions: Arc<dyn SessionReader>,
     security: Arc<BrowserSecurity>,
     authentication: DailyAuthentication,
-    gate: Arc<dyn SanctionGate>,
+    gates: DailyGates,
     requests: usize,
 ) -> Result<Router, OnlineError> {
     if !(1..=64).contains(&requests) {
@@ -119,7 +130,8 @@ pub fn daily_router(
             sessions,
             security,
             authentication,
-            gate,
+            gate: gates.sanctions,
+            admission: gates.admission,
             requests: Arc::new(Semaphore::new(requests)),
             rate: Mutex::new(ResultRate::new(4096)),
         })))
@@ -217,6 +229,12 @@ async fn respond(
             {
                 let body = DailyRestricted { code: RestrictedCode::AccountRestricted, restriction };
                 return Ok((StatusCode::FORBIDDEN, Json(body)).into_response());
+            }
+            // Maintenance stops new official attempts; a finished one is still saved.
+            match operation {
+                Operation::Start => ctx.admission.admit(Entry::DailyStart)?,
+                Operation::Submit | Operation::TimedSubmit => ctx.admission.admit(Entry::DailySubmit)?,
+                _ => {}
             }
             let source = body.to_vec();
             let expected = Arc::new(ctx.service.verifier.run(move || decode(source, operation)).await.map_err(Failure::from)?);

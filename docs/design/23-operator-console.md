@@ -697,7 +697,7 @@ stateDiagram-v2
 
 게임 데이터 변경은 모두 게임 서버를 거치므로 게임 서버는 명령 커밋 직후 메모리 상태를 바로 바꾼다. 폴링이 없고 재시작 때 DB에서 읽는다. 변경은 `revision` CAS로 동시 수정을 막는다.
 
-**명령과 저장 계약 ([#298](https://github.com/crystal23733/search-mine/issues/298), P4-1).** 명령 여섯 개를 제재와 같은 경로·서명·receipt·멱등 규칙으로 처리한다. 메모리 반영과 진입 집행은 #299다.
+**명령과 저장 계약 ([#298](https://github.com/crystal23733/search-mine/issues/298), P4-1).** 명령 여섯 개를 제재와 같은 경로·서명·receipt·멱등 규칙으로 처리한다. 메모리 반영과 진입 집행은 아래 #299 계약이다.
 
 | `kind` | 필드 | 최소 역할 |
 |---|---|---|
@@ -716,6 +716,28 @@ stateDiagram-v2
 - **켜기**: `LIAR_OPS_COMMANDS`는 `disabled`(기본)·`operations`(P4 명령만)·`enabled`(모두)다. 켜지지 않은 명령은 경로가 꺼진 것과 같은 404다. 공지·점검·스위치는 개인정보를 다루지 않아 정책 반영 전에도 `operations`로 켤 수 있다. 제재·신고는 `enabled`만 받는다.
 - **크기**: 8언어 공지가 8KiB를 넘을 수 있어 명령 본문 상한을 16KiB로 올린다. 다른 경로는 그대로다.
 - **보존과 권한**: 공지와 점검 창은 끝나거나 철회·취소된 지 1년 뒤 receipt 정리 작업이 지운다(문구·창은 cascade). `liar_app`은 공지·창에 SELECT·INSERT·DELETE와 철회·종료 열 UPDATE, 문구에 SELECT·INSERT·DELETE, 스위치에 SELECT와 값 열 UPDATE만 가진다. 스위치 7행은 migration이 켜짐·revision 0으로 만든다.
+
+**진입 집행과 service-status 계약 ([#299](https://github.com/crystal23733/search-mine/issues/299), P4-2).**
+
+- **메모리 상태**: 게임 서버의 `ServiceControl`이 끝나지 않은 공지(문구 포함)·취소되지 않고 끝나지 않은 점검 창·스위치 7개를 메모리에 둔다. 시작할 때 DB에서 읽고, 읽지 못하면 시작하지 않는다(점검 중인데 열린 채로 뜨지 않게). 새로 `applied`된 P4 명령은 응답 전에 DB에서 다시 읽는다. 다시 읽지 못하면 마지막 상태를 유지하고 1초마다 성공할 때까지 다시 시도한다. 그 밖의 폴링은 없다.
+- **gate 상태**는 벽시계 초에서 계산한다: 어떤 창이 `starts_at ≤ now < ends_at`이면 Paused, 아니면 앞으로 시작할 창이 있으면 Scheduled, 아니면 Open이다. 그래서 `starts_at`·`ends_at`에 저절로 바뀌고 재시작해도 같은 상태로 돌아온다. SIGTERM drain은 기존대로이고 `GET /ops/v1/live`의 `admission`은 `open`·`scheduled`·`paused`·`draining`(drain이 우선)이다.
+- **정리**: 로비는 자기 lock 안에서 매 tick(20ms)과 명령마다 gate를 읽는다. Paused로 들어가는 첫 순간 빠른 대전 대기열, 아직 시작하지 않은 1:1 코드 방, 판이 없는 다인 대기 방을 비운다. 이미 준비 중인 매치·라운드와 진행 판은 계속한다. 비워진 사람은 다음 상태 조회에서 대기 없음으로 보이고 이유는 service-status의 점검으로 안내한다([#301](https://github.com/crystal23733/search-mine/issues/301)). 같은 lock에서 거절하므로 정리 직후 새로 들어오는 경로가 없다.
+- **거절 표**: 상태 조회·취소·나가기·준비 해제·heartbeat·재접속·결과·내 정보·동의는 언제나 계속한다. 제재 게이트를 먼저 묻고 그다음 gate를 묻는다.
+
+| 진입 | Paused | 스위치 off |
+|---|---|---|
+| 빠른 대전 `queue_join` | `maintenance` | `quick_match` → `feature_disabled` |
+| 1:1 코드 방 `room_create`·`room_join` | `maintenance` | `friend_rooms` → `feature_disabled` |
+| 1:1 코드 방 `ready:true` | `maintenance` | 계속 |
+| 다인 방 `create`·`join`·`start` | `maintenance` | `multiplayer_rooms` → `feature_disabled` |
+| 다인 방 `ready:true` | `maintenance` | 계속 |
+| 다인 방 공개 목록 `list` | 계속 | 빈 목록 |
+| 공식 데일리 `start` | `daily_maintenance` | `daily_official` → `daily_feature_disabled` |
+| 공식 데일리 `submit`·`submit-timed` | 계속(결과 저장) | `daily_feature_disabled` |
+
+- **응답 모양**: 로비는 503 `{"error":"maintenance"|"feature_disabled"}`, 다인 방은 503 `RoomPayload::Error`의 같은 두 코드, 데일리는 503 `{"code":"daily_maintenance"|"daily_feature_disabled"}`다.
+- **`bot_backfill` off**: 10초가 지난 대기표도 봇을 받지 않고 사람끼리만 짝을 짓는다. 다시 켜면 다음 tick에 지난 대기표가 봇을 받는다. `player_reports`·`ads`는 서버 진입이 없고 service-status로만 알린다(신고 API는 P5).
+- **service-status**: `GET /api/v1/service-status?locale=<8언어>`. `locale`이 없으면 en, 다른 값이나 다른 query는 400 `{"error":"malformed"}`다. 쿠키를 읽지 않고 `Cache-Control: public, max-age=15`로 답한다. 공개 nginx도 이 경로의 200만 15초 캐시로 두고 나머지 `/api/`는 `no-store` 그대로다. 본문은 `{v:1, server_time, notices, maintenance, features}`다. `notices`는 지금 보이는 공지(시작 순, 최대 3개)의 `{id, kind(info·incident·maintenance), locale, title, body, starts_at, ends_at}`이고 요청 언어가 없으면 en 문구와 `locale:"en"`을 준다. `maintenance`는 진행 중인 창 또는 가장 먼저 시작할 창의 `{starts_at, ends_at, active}`이거나 null이다. `features`는 스위치 7개의 켜짐 값만이다. 운영자·사유·revision·메모는 없다. DB가 없는 구성에서는 503 `{"error":"unavailable"}`이고, 화면은 이때 광고를 요청하지 않는다(fail-closed).
 
 ### 방·매치 운영 (FR24)
 

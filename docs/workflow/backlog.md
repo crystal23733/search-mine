@@ -49,7 +49,7 @@
 | 이슈 | 내용 | 상태 |
 |---|---|---|
 | [#298](https://github.com/crystal23733/search-mine/issues/298) | 공지·점검·스위치 명령과 저장 | [검증](../verification/298-service-commands.md) |
-| [#299](https://github.com/crystal23733/search-mine/issues/299) | AdmissionGate·기능 스위치 집행과 service-status | 대기 |
+| [#299](https://github.com/crystal23733/search-mine/issues/299) | AdmissionGate·기능 스위치 집행과 service-status | [검증](../verification/299-admission-gate.md) |
 | [#300](https://github.com/crystal23733/search-mine/issues/300) | 공지·점검·스위치 명령 API와 콘솔 화면 | 대기 |
 | [#301](https://github.com/crystal23733/search-mine/issues/301) | 공지 배너·점검·기능 꺼짐 안내 8언어 | 대기 |
 

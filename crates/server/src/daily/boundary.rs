@@ -12,6 +12,16 @@ pub(super) enum Failure {
     Expired,
     Unavailable,
     RateLimited,
+    Maintenance,
+    FeatureDisabled,
+}
+impl From<crate::admission::Refusal> for Failure {
+    fn from(refusal: crate::admission::Refusal) -> Self {
+        match refusal {
+            crate::admission::Refusal::Maintenance => Self::Maintenance,
+            crate::admission::Refusal::FeatureDisabled => Self::FeatureDisabled,
+        }
+    }
 }
 impl From<ReplayError> for Failure {
     fn from(error: ReplayError) -> Self {

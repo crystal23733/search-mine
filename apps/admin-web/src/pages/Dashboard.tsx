@@ -104,7 +104,11 @@ function StatusTiles({ view }: { view: DashboardView }) {
         label={t("dashboard.admission")}
         value={snapshot ? t(`admission.${snapshot.admission}`) : NO_VALUE}
         detail={snapshot ? undefined : t("live.missing")}
-        tone={snapshot?.admission === "draining" ? "warning" : undefined}
+        tone={
+          snapshot?.admission === "draining" || snapshot?.admission === "paused"
+            ? "warning"
+            : undefined
+        }
       />
       <Tile
         label={t("dashboard.recovery")}

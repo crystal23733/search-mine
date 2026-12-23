@@ -9,8 +9,9 @@ use liar_core::{
     generator::{BoardGenerator, GenerationBudget},
     rules::RulesSnapshot,
 };
+use liar_ops_protocol::service::SwitchKey;
 use liar_protocol::sanctions::{AccountRestriction, RestrictionKind, RestrictionReason};
-use liar_server::{auth::*, lobby::*, online::*, sanctions::*};
+use liar_server::{admission::*, auth::*, lobby::*, online::*, sanctions::*};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -132,9 +133,26 @@ impl SanctionGate for Gate {
     }
 }
 
+/// Service state the test changes, read back the way a committed command is.
+#[derive(Default)]
+struct Plan(Mutex<Option<ServiceSnapshot>>);
+impl ServiceSource for Plan {
+    fn load(&self) -> SourceFuture<'_> {
+        let snapshot = self
+            .0
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(ServiceSnapshot::open);
+        Box::pin(async move { Ok(snapshot) })
+    }
+}
+
 struct Fixture {
     app: Router,
     gate: Arc<Gate>,
+    plan: Arc<Plan>,
+    admission: ServiceControl,
     sessions: Arc<Sessions>,
     clock: Arc<Clock>,
     registry: Arc<MatchRegistry>,
@@ -249,6 +267,8 @@ impl Fixture {
             hold: AtomicBool::new(pending),
             released: Notify::new(),
         });
+        let plan = Arc::new(Plan::default());
+        let admission = ServiceControl::new(plan.clone(), clock.clone(), ServiceSnapshot::open());
         let service = LobbyService::new(
             LobbyLimits {
                 capacity: 16,
@@ -261,6 +281,7 @@ impl Fixture {
                 registry: registry.clone(),
                 bots: BotExecutor::new(1, Arc::new(CoreBotFactory)).unwrap(),
                 journal: Arc::new(Results),
+                admission: Arc::new(admission.clone()),
             },
             LobbyAuthentication {
                 authorities: lobby.clone(),
@@ -297,6 +318,8 @@ impl Fixture {
         Self {
             app,
             gate,
+            plan,
+            admission,
             sessions,
             clock,
             registry,
@@ -351,6 +374,10 @@ impl Fixture {
     }
     async fn call(&self, user: &User, command: Value) -> (StatusCode, Value) {
         response(self.app.clone(), self.request(user, command)).await
+    }
+    async fn plan(&self, snapshot: ServiceSnapshot) {
+        *self.plan.0.lock().unwrap() = Some(snapshot);
+        assert!(self.admission.refresh().await);
     }
 }
 async fn response(app: Router, request: Request<Body>) -> (StatusCode, Value) {
@@ -912,5 +939,108 @@ async fn a_suspended_account_is_turned_away_from_every_way_into_play() {
             StatusCode::SERVICE_UNAVAILABLE,
             &json!({"type": "error", "error": "unavailable"})
         )
+    );
+}
+
+#[tokio::test]
+async fn maintenance_and_switched_off_features_turn_entries_away_with_their_own_codes() {
+    let f = Fixture::new(8, false);
+    let user = f.user(None);
+    let room = Uuid::new_v4().to_string();
+    let id = || Uuid::new_v4().to_string();
+    // The auth clock reads 18000, inside this window.
+    f.plan(ServiceSnapshot {
+        windows: vec![Window {
+            id: Uuid::new_v4(),
+            starts_at: 17990,
+            ends_at: 18100,
+        }],
+        ..ServiceSnapshot::open()
+    })
+    .await;
+    let maintenance = (
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({"error": "maintenance"}),
+    );
+    for command in [
+        json!({"type": "queue_join", "difficulty": "normal"}),
+        json!({"type": "room_create"}),
+        json!({"type": "room_join", "code": "ABCD2345"}),
+        json!({"type": "ready", "room_id": room, "ready": true}),
+    ] {
+        assert_eq!(
+            f.call(&user, command.clone()).await,
+            maintenance,
+            "{command}"
+        );
+    }
+    for intent in [
+        json!({"type": "create", "request_id": id(),
+               "options": {"title": "Race", "visibility": "public", "capacity": 4}}),
+        json!({"type": "join", "request_id": id(), "entrance": {"kind": "public", "room_id": room}}),
+        json!({"type": "ready", "request_id": id(), "room_id": room, "revision": "1", "ready": true}),
+        json!({"type": "start", "request_id": id(), "room_id": room, "revision": "1"}),
+    ] {
+        let (status, body) = f.room(&user, intent.clone()).await;
+        assert_eq!(
+            (status, &body["payload"]),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                &json!({"type": "error", "error": "maintenance"})
+            ),
+            "{intent}"
+        );
+    }
+    // Looking and the public list stay open.
+    assert_eq!(
+        f.call(&user, json!({"type": "status"})).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        f.room(&user, json!({"type": "status"})).await.0,
+        StatusCode::OK
+    );
+
+    let feature_disabled = (
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({"error": "feature_disabled"}),
+    );
+    f.plan(ServiceSnapshot::open().with_switch(SwitchKey::QuickMatch, false))
+        .await;
+    assert_eq!(
+        f.call(&user, json!({"type": "queue_join", "difficulty": "normal"}))
+            .await,
+        feature_disabled
+    );
+    f.plan(ServiceSnapshot::open().with_switch(SwitchKey::FriendRooms, false))
+        .await;
+    assert_eq!(
+        f.call(&user, json!({"type": "room_create"})).await,
+        feature_disabled
+    );
+    f.plan(ServiceSnapshot::open().with_switch(SwitchKey::MultiplayerRooms, false))
+        .await;
+    let (status, body) = f
+        .room(
+            &user,
+            json!({"type": "create", "request_id": id(),
+                   "options": {"title": "Race", "visibility": "public", "capacity": 4}}),
+        )
+        .await;
+    assert_eq!(
+        (status, &body["payload"]),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            &json!({"type": "error", "error": "feature_disabled"})
+        )
+    );
+    // Turned back on, the next request goes in.
+    f.plan(ServiceSnapshot::open()).await;
+    let (status, body) = f
+        .call(&user, json!({"type": "queue_join", "difficulty": "normal"}))
+        .await;
+    assert_eq!(
+        (status, &body["state"]["type"]),
+        (StatusCode::OK, &json!("queued"))
     );
 }

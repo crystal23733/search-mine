@@ -88,6 +88,8 @@ pub struct LobbyState {
     waiting: VecDeque<Ticket>,
     rooms: HashMap<RoomCode, Room>,
     starting: HashMap<ReservationKey, Reservation>,
+    /// Off, a ticket past its deadline keeps waiting for a person instead of getting a bot.
+    backfill: bool,
 }
 impl LobbyState {
     pub fn new(capacity: usize) -> Result<Self, LobbyError> {
@@ -102,6 +104,7 @@ impl LobbyState {
             waiting: VecDeque::new(),
             rooms: HashMap::new(),
             starting: HashMap::new(),
+            backfill: true,
         })
     }
     pub fn join(
@@ -319,7 +322,9 @@ impl LobbyState {
             }
         }
         self.rooms.retain(|_, room| now < room.expires_at);
-        while let Some(ticket) = self.waiting.front().copied() {
+        while self.backfill
+            && let Some(ticket) = self.waiting.front().copied()
+        {
             if now < ticket.deadline {
                 break;
             }
@@ -416,6 +421,14 @@ impl LobbyState {
             },
         );
         Ok(())
+    }
+    pub fn set_backfill(&mut self, backfill: bool) {
+        self.backfill = backfill;
+    }
+    /// Empties the queue and every code room not yet starting. Matches being prepared stay.
+    pub fn close_waiting(&mut self) {
+        self.waiting.clear();
+        self.rooms.retain(|_, room| room.reservation.is_some());
     }
     /// Players waiting for a quick match.
     pub fn queued(&self) -> usize {

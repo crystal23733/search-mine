@@ -82,7 +82,7 @@ export type RecentActivity = { completed_matches: number,
 stopped_matches: number, new_accounts: number, };
 export type WeeklyMetric = { week: string, computed_at: number, complete: boolean, participants: number, repeat_accounts: number, human_participations: number, bot_participations: number, };
 export type ReturnMetric = { cohort: string, computed_at: number, complete: boolean, sample_size: number, retained: number | null, };
-export type Admission = "open" | "draining";
+export type Admission = "open" | "scheduled" | "paused" | "draining";
 export type LiveSnapshot = { observed_at: number, ready: boolean, admission: Admission, duel_matches: number, bot_matches: number, race_matches: number,
 /**
  * Multiplayer rounds whose boards and seats are still being prepared.

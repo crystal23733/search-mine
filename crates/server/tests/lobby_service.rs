@@ -4,12 +4,14 @@ use liar_core::{
     generator::{BoardGenerator, GenerationBudget},
     rules::RulesSnapshot,
 };
+use liar_ops_protocol::service::SwitchKey;
 use liar_protocol::{
     game::PublicEndReason,
     online::{OnlineError, OnlinePayload},
     rooms::{RoomEntrance, RoomIntent, RoomOptions, RoomPhase, RoomVisibility, RoomWireError},
 };
 use liar_server::{
+    admission::*,
     auth::{AuthClock, Nickname, SessionInvalidator},
     lobby::*,
     online::*,
@@ -188,6 +190,20 @@ impl Gate {
 impl Drop for Gate {
     fn drop(&mut self) {
         self.release();
+    }
+}
+/// Service state the test changes, read back the way a committed command is.
+#[derive(Default)]
+struct Plan(Mutex<Option<ServiceSnapshot>>);
+impl ServiceSource for Plan {
+    fn load(&self) -> SourceFuture<'_> {
+        let snapshot = self
+            .0
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(ServiceSnapshot::open);
+        Box::pin(async move { Ok(snapshot) })
     }
 }
 struct LobbyHarness {
@@ -490,6 +506,8 @@ struct Fixture {
     service: Arc<LobbyHarness>,
     boards: Arc<BoardPool>,
     slots: ConnectionSlots,
+    plan: Arc<Plan>,
+    admission: ServiceControl,
 }
 impl Fixture {
     fn new(gate: &Gate, capacity: usize, matches: usize, workers: usize) -> Self {
@@ -516,6 +534,8 @@ impl Fixture {
         };
         let pool = boards();
         let slots = ConnectionSlots::new(16).unwrap();
+        let plan = Arc::new(Plan::default());
+        let admission = ServiceControl::new(plan.clone(), clock.clone(), ServiceSnapshot::open());
         let inner = LobbyService::new_with_round_connections(
             LobbyLimits { capacity, workers },
             pool.clone(),
@@ -525,6 +545,7 @@ impl Fixture {
                 registry: registry.clone(),
                 bots: BotExecutor::new(2, Arc::new(CoreBotFactory)).unwrap(),
                 journal: journal.clone(),
+                admission: Arc::new(admission.clone()),
             },
             authentication.clone(),
             slots.clone(),
@@ -543,7 +564,13 @@ impl Fixture {
             service,
             boards: pool,
             slots,
+            plan,
+            admission,
         }
+    }
+    async fn plan(&self, snapshot: ServiceSnapshot) {
+        *self.plan.0.lock().unwrap() = Some(snapshot);
+        assert!(self.admission.refresh().await);
     }
     fn live(&self) -> liar_server::operations::RuntimeLive {
         liar_server::operations::RuntimeLive {
@@ -554,6 +581,7 @@ impl Fixture {
             connection_limit: 16,
             owner: None,
             clock: self.clock.clone(),
+            admission: Arc::new(self.admission.clone()),
         }
     }
     async fn connect(&self, account: Uuid) -> MatchConnection {
@@ -1213,6 +1241,7 @@ fn replace_ports(f: &mut Fixture, boards: Arc<dyn BoardSource>, codes: Arc<dyn R
             registry: f.registry.clone(),
             bots: BotExecutor::new(2, Arc::new(CoreBotFactory)).unwrap(),
             journal: f.journal.clone(),
+            admission: Arc::new(f.admission.clone()),
         },
         f.service.authentication.clone(),
     )
@@ -1336,7 +1365,8 @@ async fn invalid_limits_identity_and_clock_fail_closed() {
                 LobbyMatchServices {
                     registry: f.registry.clone(),
                     bots: BotExecutor::new(1, Arc::new(CoreBotFactory)).unwrap(),
-                    journal: f.journal.clone()
+                    journal: f.journal.clone(),
+                    admission: Arc::new(f.admission.clone()),
                 },
                 f.service.authentication.clone(),
             ),
@@ -1580,7 +1610,8 @@ async fn composition_rejects_reusing_socket_authority_for_http_lobby_requests() 
             LobbyMatchServices {
                 registry: f.registry.clone(),
                 bots: BotExecutor::new(1, Arc::new(CoreBotFactory)).unwrap(),
-                journal: f.journal.clone()
+                journal: f.journal.clone(),
+                admission: Arc::new(f.admission.clone()),
             },
             LobbyAuthentication {
                 authorities: f.authorities.clone(),
@@ -1837,4 +1868,173 @@ async fn a_withdrawn_account_leaves_queues_and_rooms_that_have_not_started() {
     // The places they left are open to them again, as after leaving.
     lobby.join(queued, Difficulty::Normal).unwrap();
     lobby.join_room(guest, code).unwrap();
+}
+
+fn race(request: Uuid) -> RoomIntent {
+    RoomIntent::Create {
+        request_id: request.to_string(),
+        options: RoomOptions {
+            title: "Race".into(),
+            capacity: 4,
+            visibility: RoomVisibility::Public,
+        },
+    }
+}
+
+#[tokio::test]
+async fn maintenance_clears_waiting_play_keeps_matches_and_refuses_entries_until_it_ends() {
+    use liar_ops_protocol::live::Admission;
+    use liar_server::operations::LiveSource;
+    let gate = Gate::new(true, false);
+    let f = Fixture::new(&gate, 8, 2, 1);
+    let [first, second, queued, host, racer, late] = [(); 6].map(|()| Uuid::new_v4());
+    f.plan(ServiceSnapshot {
+        windows: vec![Window {
+            id: Uuid::new_v4(),
+            starts_at: 18010,
+            ends_at: 18100,
+        }],
+        ..ServiceSnapshot::open()
+    })
+    .await;
+    assert_eq!(f.live().snapshot().unwrap().admission, Admission::Scheduled);
+    pair(&f, first, second);
+    assert!(matches!(
+        matched(&f.service, first).await,
+        LobbyView::Matched { .. }
+    ));
+    assert!(matches!(
+        f.service.join(queued, Difficulty::Normal),
+        Ok(LobbyView::Waiting(LobbyStatus::Queued { .. }))
+    ));
+    assert!(matches!(
+        f.service.create_room(host),
+        Ok(LobbyView::Waiting(LobbyStatus::Room { .. }))
+    ));
+    let nickname = Nickname::parse("Player").unwrap();
+    let racer_lease = f.service.lease(racer).unwrap();
+    assert!(
+        f.service
+            .inner
+            .room_command(&racer_lease, &nickname, race(Uuid::new_v4()))
+            .unwrap()
+            .is_some()
+    );
+
+    f.clock.1.store(18010, Ordering::SeqCst);
+    // The lobby's own tick clears waiting play once the window starts.
+    eventually(|| {
+        matches!(f.service.status(queued), Ok(LobbyView::Idle))
+            && matches!(f.service.status(host), Ok(LobbyView::Idle))
+    })
+    .await;
+    assert_eq!(
+        f.service
+            .inner
+            .room_command(&racer_lease, &nickname, RoomIntent::Status),
+        Ok(None)
+    );
+    assert!(f.service.inner.room_list(None).unwrap().rooms.is_empty());
+    // A match that already started goes on.
+    assert!(matches!(
+        f.service.status(first),
+        Ok(LobbyView::Matched { .. })
+    ));
+    let paused = Err(LobbyServiceError::Admission(Refusal::Maintenance));
+    assert_eq!(f.service.join(late, Difficulty::Normal), paused);
+    assert_eq!(f.service.create_room(late), paused);
+    assert_eq!(
+        f.service
+            .inner
+            .room_command(&racer_lease, &nickname, race(Uuid::new_v4())),
+        Err(RoomWireError::Maintenance)
+    );
+    assert_eq!(f.live().snapshot().unwrap().admission, Admission::Paused);
+    assert!(matches!(f.service.status(late), Ok(LobbyView::Idle)));
+
+    // The window ends on its own.
+    f.clock.1.store(18100, Ordering::SeqCst);
+    assert!(matches!(
+        f.service.join(late, Difficulty::Normal),
+        Ok(LobbyView::Waiting(LobbyStatus::Queued { .. }))
+    ));
+    assert_eq!(f.live().snapshot().unwrap().admission, Admission::Open);
+    // Shutting down still wins over any window.
+    f.plan(ServiceSnapshot {
+        windows: vec![Window {
+            id: Uuid::new_v4(),
+            starts_at: 18000,
+            ends_at: 18200,
+        }],
+        ..ServiceSnapshot::open()
+    })
+    .await;
+    f.service.inner.begin_drain().unwrap();
+    assert_eq!(f.live().snapshot().unwrap().admission, Admission::Draining);
+}
+
+#[tokio::test]
+async fn switches_close_only_their_own_entries_and_bot_backfill_waits_for_people() {
+    let gate = Gate::new(true, false);
+    let f = Fixture::new(&gate, 8, 2, 1);
+    let [a, b, c, d] = [(); 4].map(|()| Uuid::new_v4());
+    let off = Err(LobbyServiceError::Admission(Refusal::FeatureDisabled));
+    let nickname = Nickname::parse("Player").unwrap();
+
+    f.plan(ServiceSnapshot::open().with_switch(SwitchKey::QuickMatch, false))
+        .await;
+    assert_eq!(f.service.join(a, Difficulty::Normal), off);
+    assert!(f.service.create_room(a).is_ok());
+
+    f.plan(ServiceSnapshot::open().with_switch(SwitchKey::FriendRooms, false))
+        .await;
+    assert_eq!(f.service.create_room(b), off);
+    assert_eq!(
+        f.service.join_room(b, RoomCode::parse("ABCD2345").unwrap()),
+        off
+    );
+    let lease = f.service.lease(b).unwrap();
+    assert!(
+        f.service
+            .inner
+            .room_command(&lease, &nickname, race(Uuid::new_v4()))
+            .unwrap()
+            .is_some()
+    );
+
+    f.plan(ServiceSnapshot::open().with_switch(SwitchKey::MultiplayerRooms, false))
+        .await;
+    let other = f.service.lease(d).unwrap();
+    assert_eq!(
+        f.service
+            .inner
+            .room_command(&other, &nickname, race(Uuid::new_v4())),
+        Err(RoomWireError::FeatureDisabled)
+    );
+    // The public list is empty while rooms are off.
+    assert!(f.service.inner.room_list(None).unwrap().rooms.is_empty());
+    f.plan(ServiceSnapshot::open()).await;
+    assert_eq!(f.service.inner.room_list(None).unwrap().rooms.len(), 1);
+
+    // With backfill off, a player keeps waiting for a person past the ten seconds.
+    f.plan(ServiceSnapshot::open().with_switch(SwitchKey::BotBackfill, false))
+        .await;
+    assert!(matches!(
+        f.service.join(c, Difficulty::Normal),
+        Ok(LobbyView::Waiting(LobbyStatus::Queued { .. }))
+    ));
+    f.clock.0.fetch_add(11_000, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert!(matches!(
+        f.service.status(c),
+        Ok(LobbyView::Waiting(LobbyStatus::Queued { .. }))
+    ));
+    f.plan(ServiceSnapshot::open()).await;
+    assert!(matches!(
+        matched(&f.service, c).await,
+        LobbyView::Matched {
+            opponent: OpponentKind::Bot,
+            ..
+        }
+    ));
 }

@@ -32,7 +32,10 @@ fn failure(error: RoomWireError) -> Failure {
         | RoomWireError::NotReady
         | RoomWireError::Conflict
         | RoomWireError::Stale => StatusCode::CONFLICT,
-        RoomWireError::Capacity | RoomWireError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+        RoomWireError::Capacity
+        | RoomWireError::Unavailable
+        | RoomWireError::Maintenance
+        | RoomWireError::FeatureDisabled => StatusCode::SERVICE_UNAVAILABLE,
         RoomWireError::RateLimited => StatusCode::TOO_MANY_REQUESTS,
     };
     (status, error)

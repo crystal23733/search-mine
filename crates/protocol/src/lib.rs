@@ -6,6 +6,7 @@ pub mod events;
 pub mod game;
 pub mod lobby;
 pub mod me;
+pub mod notices;
 pub mod online;
 pub mod results;
 pub mod rooms;
@@ -50,6 +51,7 @@ pub fn public_types() -> String {
     declarations.extend(lobby::declarations(&config));
     declarations.extend(rooms::declarations(&config));
     declarations.extend(sanctions::declarations(&config));
+    declarations.extend(notices::declarations(&config));
     declarations.extend(rounds::declarations(&config));
     declarations.extend(results::declarations(&config));
     declarations.extend(me::declarations(&config));

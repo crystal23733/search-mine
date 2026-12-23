@@ -160,7 +160,13 @@ async fn stored_sealed_time_is_projected_by_real_own_retry_practice_and_owner_hi
             ),
             clock.clone(),
         ),
-        Arc::new(liar_server::sanctions::PgSanctionGate::new(pool.clone())),
+        liar_server::daily::DailyGates {
+            sanctions: Arc::new(liar_server::sanctions::PgSanctionGate::new(pool.clone())),
+            admission: Arc::new(liar_server::admission::ServiceControl::fixed(
+                liar_server::admission::ServiceSnapshot::open(),
+                Arc::new(liar_server::auth::SystemAuthClock),
+            )),
+        },
         4,
     )
     .unwrap()
@@ -261,7 +267,13 @@ async fn production_http_native_verifier_pg_first_retry_practice_history_and_era
             Arc::new(DailyTicketRegistry::new(64, authorities, clock.clone()).unwrap()),
             clock.clone(),
         ),
-        Arc::new(liar_server::sanctions::PgSanctionGate::new(pool.clone())),
+        liar_server::daily::DailyGates {
+            sanctions: Arc::new(liar_server::sanctions::PgSanctionGate::new(pool.clone())),
+            admission: Arc::new(liar_server::admission::ServiceControl::fixed(
+                liar_server::admission::ServiceSnapshot::open(),
+                Arc::new(liar_server::auth::SystemAuthClock),
+            )),
+        },
         4,
     )
     .unwrap()
@@ -448,7 +460,13 @@ async fn actual_logout_or_erasure_while_native_worker_is_live_cannot_restore_a_c
             Arc::new(PgSessionReader::new(store.clone(), clock.clone())),
             security.clone(),
             DailyAuthentication::new(tickets, clock.clone()),
-            Arc::new(liar_server::sanctions::PgSanctionGate::new(pool.clone())),
+            liar_server::daily::DailyGates {
+                sanctions: Arc::new(liar_server::sanctions::PgSanctionGate::new(pool.clone())),
+                admission: Arc::new(liar_server::admission::ServiceControl::fixed(
+                    liar_server::admission::ServiceSnapshot::open(),
+                    Arc::new(liar_server::auth::SystemAuthClock),
+                )),
+            },
             4,
         )
         .unwrap();

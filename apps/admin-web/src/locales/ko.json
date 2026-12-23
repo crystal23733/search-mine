@@ -234,6 +234,8 @@
   "dashboard.activity_closed": "복구 확인 중이라 표시하지 않음",
   "dashboard.all_jobs": "전체 보기 →",
   "admission.open": "열림",
+  "admission.scheduled": "점검 예정 · 아직 열림",
+  "admission.paused": "점검 중 · 새 입장 없음",
   "admission.draining": "정리 중 · 새 입장 없음",
   "recovery.active": "해제 · 조회 가능",
   "recovery.quarantined": "격리 중 · 이용자 조회 닫힘",

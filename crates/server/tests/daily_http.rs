@@ -6,11 +6,13 @@ use tower::ServiceExt;
 
 use axum::{Router, body::to_bytes, http::header};
 use liar_core::rules::RulesSnapshot;
+use liar_ops_protocol::service::SwitchKey;
 use liar_protocol::{
     online::OnlineError,
     sanctions::{AccountRestriction, RestrictionKind, RestrictionReason},
 };
 use liar_server::{
+    admission::*,
     auth::*,
     daily::*,
     online::{AuthorityRegistry, PortFuture, SessionReader},
@@ -196,9 +198,25 @@ impl SanctionGate for Gate {
     }
 }
 
+/// Service state the test changes, read back the way a committed command is.
+#[derive(Default)]
+struct Plan(Mutex<Option<ServiceSnapshot>>);
+impl ServiceSource for Plan {
+    fn load(&self) -> SourceFuture<'_> {
+        let snapshot = self
+            .0
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(ServiceSnapshot::open);
+        Box::pin(async move { Ok(snapshot) })
+    }
+}
 struct Fixture {
     app: Router,
     gate: Arc<Gate>,
+    plan: Arc<Plan>,
+    admission: ServiceControl,
     records: Arc<Records>,
     sessions: Arc<Sessions>,
     clock: Arc<Clock>,
@@ -266,6 +284,8 @@ impl Fixture {
         let security = Arc::new(BrowserSecurity::new("https://game.example", [5; 32]).unwrap());
         let workers = BoundedReplayVerifier::new(verifier);
         let gate = Arc::new(Gate::default());
+        let plan = Arc::new(Plan::default());
+        let admission = ServiceControl::new(plan.clone(), clock.clone(), ServiceSnapshot::open());
         let app = daily_router(
             records.clone(),
             workers.clone(),
@@ -275,7 +295,10 @@ impl Fixture {
                 Arc::new(DailyTicketRegistry::new(64, authorities.clone(), clock.clone()).unwrap()),
                 clock.clone(),
             ),
-            gate.clone(),
+            liar_server::daily::DailyGates {
+                sanctions: gate.clone(),
+                admission: Arc::new(admission.clone()),
+            },
             requests,
         )
         .unwrap()
@@ -288,6 +311,8 @@ impl Fixture {
         Self {
             app,
             gate,
+            plan,
+            admission,
             records,
             sessions,
             clock,
@@ -337,6 +362,10 @@ impl Fixture {
     }
     async fn call(&self, operation: &str, body: Value) -> (StatusCode, Value) {
         response(self.app.clone(), self.request(operation, body)).await
+    }
+    async fn plan(&self, snapshot: ServiceSnapshot) {
+        *self.plan.0.lock().unwrap() = Some(snapshot);
+        assert!(self.admission.refresh().await);
     }
 }
 struct CachedEvidence(ReplayEvidence);
@@ -673,7 +702,10 @@ async fn bounded_requests_timeout_and_twenty_per_second_rate_do_not_wait_unbound
                 Arc::new(DailyTicketRegistry::new(64, f.authorities, f.clock.clone()).unwrap()),
                 f.clock
             ),
-            f.gate,
+            liar_server::daily::DailyGates {
+                sanctions: f.gate,
+                admission: Arc::new(f.admission)
+            },
             0
         )
         .is_err()
@@ -860,4 +892,57 @@ async fn a_suspended_account_cannot_start_or_submit_an_official_daily() {
             json!({"code": "daily_unavailable"})
         )
     );
+}
+
+#[tokio::test]
+async fn maintenance_stops_official_starts_and_a_switched_off_daily_takes_nothing() {
+    let f = Fixture::new(4);
+    let mut start = f.body("definition");
+    start.as_object_mut().unwrap().remove("date");
+    start.as_object_mut().unwrap().remove("seed_version");
+    start["attempt_id"] = json!(Uuid::new_v4().to_string());
+
+    f.plan(ServiceSnapshot::open().with_switch(SwitchKey::DailyOfficial, false))
+        .await;
+    for (operation, body) in [
+        ("start", start.clone()),
+        ("submit", f.body("submit")),
+        ("submit-timed", f.body("submit")),
+    ] {
+        assert_eq!(
+            f.call(operation, body).await,
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"code": "daily_feature_disabled"})
+            ),
+            "{operation}"
+        );
+    }
+    assert!(f.records.saved.lock().unwrap().is_none());
+    for operation in ["definition", "own"] {
+        assert_eq!(f.call(operation, f.body(operation)).await.0, StatusCode::OK);
+    }
+
+    f.plan(ServiceSnapshot {
+        windows: vec![Window {
+            id: Uuid::new_v4(),
+            starts_at: NOW - 10,
+            ends_at: NOW + 600,
+        }],
+        ..ServiceSnapshot::open()
+    })
+    .await;
+    assert_eq!(
+        f.call("start", start.clone()).await,
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"code": "daily_maintenance"})
+        )
+    );
+    // A finished attempt is still saved during maintenance.
+    assert_eq!(f.call("submit", f.body("submit")).await.0, StatusCode::OK);
+    assert!(f.records.saved.lock().unwrap().is_some());
+
+    f.plan(ServiceSnapshot::open()).await;
+    assert_eq!(f.call("start", start).await.0, StatusCode::OK);
 }

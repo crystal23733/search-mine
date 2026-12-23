@@ -1,5 +1,6 @@
 //! The running game server as operators see it, read from memory only.
 use crate::{
+    admission::{AdmissionGate, GateState},
     auth::AuthClock,
     lobby::{BoardPool, LobbyService},
     online::{ConnectionSlots, MatchRegistry, PgResultHealth},
@@ -24,6 +25,7 @@ pub struct RuntimeLive {
     pub connection_limit: usize,
     pub owner: Option<PgResultHealth>,
     pub clock: Arc<dyn AuthClock>,
+    pub admission: Arc<dyn AdmissionGate>,
 }
 
 impl LiveSource for RuntimeLive {
@@ -35,10 +37,12 @@ impl LiveSource for RuntimeLive {
         Ok(LiveSnapshot {
             observed_at: self.clock.now(),
             ready: accepting && self.owner.as_ref().is_none_or(PgResultHealth::available),
-            admission: if accepting {
-                Admission::Open
-            } else {
-                Admission::Draining
+            // Shutting down wins over any maintenance window.
+            admission: match (accepting, self.admission.state()) {
+                (false, _) => Admission::Draining,
+                (true, GateState::Open) => Admission::Open,
+                (true, GateState::Scheduled) => Admission::Scheduled,
+                (true, GateState::Paused) => Admission::Paused,
             },
             duel_matches: matches.duel,
             bot_matches: matches.bot,

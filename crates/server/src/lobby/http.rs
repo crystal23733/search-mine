@@ -39,7 +39,10 @@ fn status(code: LobbyErrorCode) -> StatusCode {
     match code {
         LobbyErrorCode::Malformed | LobbyErrorCode::UnsupportedVersion => StatusCode::BAD_REQUEST,
         LobbyErrorCode::Unauthorized => StatusCode::UNAUTHORIZED,
-        LobbyErrorCode::Unavailable | LobbyErrorCode::Capacity => StatusCode::SERVICE_UNAVAILABLE,
+        LobbyErrorCode::Unavailable
+        | LobbyErrorCode::Capacity
+        | LobbyErrorCode::Maintenance
+        | LobbyErrorCode::FeatureDisabled => StatusCode::SERVICE_UNAVAILABLE,
         LobbyErrorCode::RateLimited => StatusCode::TOO_MANY_REQUESTS,
         LobbyErrorCode::NotFound => StatusCode::NOT_FOUND,
         LobbyErrorCode::Busy | LobbyErrorCode::Full | LobbyErrorCode::Stale => StatusCode::CONFLICT,

@@ -258,10 +258,16 @@ impl From<StoreRefusal> for CommandRefusal {
     }
 }
 
+/// Reads the service state into memory again after an operations command changes it.
+pub trait ServiceRefresh: Send + Sync {
+    fn refresh(&self) -> CommandFuture<'_, ()>;
+}
+
 pub struct CommandService {
     store: Arc<dyn CommandStore>,
     withdrawal: Arc<dyn PlayWithdrawal>,
     access: CommandAccess,
+    refresh: Option<Arc<dyn ServiceRefresh>>,
 }
 impl CommandService {
     /// Takes every command; `with_access` narrows it to what the deployment turned on.
@@ -270,7 +276,14 @@ impl CommandService {
             store,
             withdrawal,
             access: CommandAccess::All,
+            refresh: None,
         }
+    }
+
+    /// The reply to a notice, window or switch command waits until memory holds the change.
+    pub fn with_refresh(mut self, refresh: Arc<dyn ServiceRefresh>) -> Self {
+        self.refresh = Some(refresh);
+        self
     }
 
     pub fn with_access(mut self, access: CommandAccess) -> Self {
@@ -294,6 +307,7 @@ impl CommandService {
         if actor.role < command.required_role() {
             return Err(CommandRefusal::Forbidden);
         }
+        let family = command.family();
         let leaving = match command {
             OpsCommand::AccountSuspend { account_id, .. }
             | OpsCommand::AccountResetNickname { account_id, .. } => Some(account_id),
@@ -306,11 +320,15 @@ impl CommandService {
         };
         let digest = command_digest(&request);
         let stored = self.store.apply(Accepted { request, digest }).await?;
-        if stored.fresh
-            && stored.receipt.result == CommandResult::Applied
-            && let Some(account) = leaving
-        {
-            self.withdrawal.withdraw(account);
+        if stored.fresh && stored.receipt.result == CommandResult::Applied {
+            if let Some(account) = leaving {
+                self.withdrawal.withdraw(account);
+            }
+            if family == CommandFamily::Operations
+                && let Some(refresh) = &self.refresh
+            {
+                refresh.refresh().await;
+            }
         }
         Ok(stored.receipt)
     }

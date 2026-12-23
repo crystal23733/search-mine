@@ -1,11 +1,12 @@
 use super::{LobbyAuthentication, LobbyService, RoomCodeSource};
 use crate::{
+    admission::{Entry, Refusal},
     auth::Nickname,
     online::ConnectionAuthority,
     room_code::RoomCode,
     rooms::{RoomError, RoomPolicy, RoomSettings, RoundKey},
 };
-use liar_ops_protocol::live::LiveRooms;
+use liar_ops_protocol::{live::LiveRooms, service::SwitchKey};
 use liar_protocol::{
     online::OnlineError,
     rooms::{
@@ -86,6 +87,11 @@ impl RoomState {
         self.failures.retain(|room, _| self.policy.has_room(*room));
         self.results.retain(|room, _| self.policy.has_room(*room));
         Ok(())
+    }
+
+    pub(super) fn close_waiting(&mut self) {
+        self.policy.close_waiting();
+        self.release_inactive();
     }
 
     pub(super) fn withdraw(&mut self, account: Uuid, now: u64) {
@@ -274,6 +280,13 @@ impl LobbyService {
         if inner.draining {
             return Err(RoomWireError::Unavailable);
         }
+        // Rooms switched off list nothing, so no one is shown a room they cannot join.
+        if !self.admission.enabled(SwitchKey::MultiplayerRooms) {
+            return Ok(RoomList {
+                rooms: Vec::new(),
+                next: None,
+            });
+        }
         let now = self.now_ms();
         inner
             .rooms
@@ -313,6 +326,21 @@ impl LobbyService {
         let now = self.now_ms();
         self.advance(&mut inner, now)
             .map_err(|_| RoomWireError::Unavailable)?;
+        let gate = match &intent {
+            RoomIntent::Create { .. } | RoomIntent::Join { .. } | RoomIntent::Start { .. } => {
+                Some(Entry::Room)
+            }
+            RoomIntent::Ready { ready: true, .. } => Some(Entry::RoomReady),
+            _ => None,
+        };
+        if let Some(entry) = gate {
+            self.admission
+                .admit(entry)
+                .map_err(|refusal| match refusal {
+                    Refusal::Maintenance => RoomWireError::Maintenance,
+                    Refusal::FeatureDisabled => RoomWireError::FeatureDisabled,
+                })?;
+        }
         let account = authority.account();
         let entry = if inner.policy.status(account).is_some() {
             Err(RoomWireError::Busy)

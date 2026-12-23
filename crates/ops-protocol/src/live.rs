@@ -13,6 +13,10 @@ pub const LIVE_PAGE_SIZE: usize = 50;
 #[serde(rename_all = "snake_case")]
 pub enum Admission {
     Open,
+    /// A maintenance window is ahead; nothing is closed yet.
+    Scheduled,
+    /// A maintenance window is under way: running matches go on, nothing new starts.
+    Paused,
     /// Shutting down: running matches finish, nothing new starts.
     Draining,
 }

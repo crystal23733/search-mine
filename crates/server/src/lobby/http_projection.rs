@@ -1,4 +1,5 @@
 use super::{LobbyError, LobbyServiceError, LobbyStatus, LobbyView, OpponentKind};
+use crate::admission::Refusal;
 use liar_protocol::{lobby::*, online::OnlineError};
 pub(super) fn code(error: LobbyServiceError) -> LobbyErrorCode {
     match error {
@@ -19,6 +20,8 @@ pub(super) fn code(error: LobbyServiceError) -> LobbyErrorCode {
             OnlineError::UnsupportedVersion => LobbyErrorCode::UnsupportedVersion,
             _ => LobbyErrorCode::Unavailable,
         },
+        LobbyServiceError::Admission(Refusal::Maintenance) => LobbyErrorCode::Maintenance,
+        LobbyServiceError::Admission(Refusal::FeatureDisabled) => LobbyErrorCode::FeatureDisabled,
     }
 }
 pub(super) fn difficulty(value: liar_core::bot::Difficulty) -> LobbyDifficulty {

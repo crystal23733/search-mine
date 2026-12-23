@@ -10,16 +10,19 @@ use liar_ops_protocol::{
         OpsCommand, ReversalReason, SanctionDuration, receipt_path,
     },
     live::{LiveMatches, LiveRooms, LiveSnapshot},
+    service::{NoticeKind, NoticeText, ServiceReason, SwitchKey},
     signing::{OpsKeys, Request as Signed},
 };
 use liar_protocol::online::OnlineError;
 use liar_server::{
     auth::AuthClock,
     operations::{
-        Accepted, CommandFuture, CommandRefusal, CommandService, CommandStore, DailyState,
-        Forbidden, LiveSource, OpsConfigError, PlayWithdrawal, SanctionKind, SanctionState,
-        StoreRefusal, Stored, command_digest, invalidate_result, lift_result, load_ops_config,
-        ops_router, ops_router_with_commands, reset_result, restore_result, sanction_result,
+        Accepted, CommandAccess, CommandFuture, CommandRefusal, CommandService, CommandStore,
+        DailyState, Forbidden, LiveSource, NoticeState, OpsConfigError, PlayWithdrawal,
+        SanctionKind, SanctionState, StoreRefusal, Stored, WindowState, command_digest,
+        invalidate_result, lift_result, load_ops_config, maintenance_close_result,
+        notice_withdraw_result, ops_router, ops_router_with_commands, publish_result, reset_result,
+        restore_result, sanction_result, schedule_result, switch_result,
     },
 };
 use serde_json::{Value, json};
@@ -302,7 +305,7 @@ async fn the_store_answer_is_passed_on_with_the_digest_it_was_given() {
                 reason: ReversalReason::AppealAccepted,
             },
         );
-        assert_eq!(service.run(lift).await, Err(expected));
+        assert_eq!(service.run(lift.clone()).await, Err(expected));
         let applied = store.applied.lock().unwrap();
         assert_eq!(applied.len(), 1);
         assert_eq!(applied[0].request, lift);
@@ -336,7 +339,7 @@ async fn only_a_first_suspension_or_reset_takes_the_account_out_of_waiting_play(
         ),
         (
             Role::Moderator,
-            reset,
+            reset.clone(),
             stored("account_reset_nickname", CommandResult::Applied, true),
             true,
         ),
@@ -369,7 +372,7 @@ async fn only_a_first_suspension_or_reset_takes_the_account_out_of_waiting_play(
         let withdrawal = Arc::new(Withdrawal::default());
         let service = CommandService::new(Store::answering(answer.clone()), withdrawal.clone());
         assert_eq!(
-            service.run(request(role, command)).await,
+            service.run(request(role, command.clone())).await,
             Ok(answer.unwrap().receipt)
         );
         let expected: Vec<Uuid> = if withdrawn { vec![ACCOUNT] } else { vec![] };
@@ -621,20 +624,213 @@ fn commands_open_only_when_asked_for_by_name() {
         values.push(("LIAR_OPS_COMMANDS", value));
         load_ops_config(settings(&values))
     };
-    assert!(!load_ops_config(settings(&base)).unwrap().unwrap().commands);
-    assert!(!with("disabled").unwrap().unwrap().commands);
-    assert!(with("enabled").unwrap().unwrap().commands);
-    for value in ["true", "ENABLED", ""] {
+    let access = |value| with(value).unwrap().unwrap().commands;
+    assert_eq!(
+        load_ops_config(settings(&base)).unwrap().unwrap().commands,
+        CommandAccess::Disabled
+    );
+    assert_eq!(access("disabled"), CommandAccess::Disabled);
+    assert_eq!(access("operations"), CommandAccess::Operations);
+    assert_eq!(access("enabled"), CommandAccess::All);
+    for value in ["true", "ENABLED", "", "sanctions"] {
         assert_eq!(with(value).unwrap_err(), OpsConfigError);
     }
     // Commands need the listener they arrive on.
-    assert_eq!(
-        load_ops_config(settings(&[("LIAR_OPS_COMMANDS", "enabled")])).unwrap_err(),
-        OpsConfigError
-    );
+    for value in ["enabled", "operations"] {
+        assert_eq!(
+            load_ops_config(settings(&[("LIAR_OPS_COMMANDS", value)])).unwrap_err(),
+            OpsConfigError
+        );
+    }
     assert!(
         load_ops_config(settings(&[("LIAR_OPS_COMMANDS", "disabled")]))
             .unwrap()
             .is_none()
     );
+}
+
+fn notice(texts: Vec<NoticeText>) -> OpsCommand {
+    OpsCommand::NoticePublish {
+        notice_id: ACCOUNT,
+        notice_kind: NoticeKind::Info,
+        starts_at: None,
+        ends_at: NOW,
+        texts,
+        reason: ServiceReason::ServiceAnnouncement,
+    }
+}
+
+fn notice_text(locale: &str, title: &str, body: &str) -> NoticeText {
+    NoticeText {
+        locale: locale.into(),
+        title: title.into(),
+        body: body.into(),
+    }
+}
+
+#[test]
+fn notices_windows_and_switches_are_decided_from_what_was_read() {
+    assert_eq!(publish_result(true, 2, false), CommandResult::Applied);
+    for (timely, active, taken) in [(false, 0, false), (true, 3, false), (true, 0, true)] {
+        assert_eq!(
+            publish_result(timely, active, taken),
+            CommandResult::Conflict
+        );
+    }
+    assert_eq!(
+        schedule_result(true, false, 2, false),
+        CommandResult::Applied
+    );
+    for (timely, overlaps, active, taken) in [
+        (false, false, 0, false),
+        (true, true, 0, false),
+        (true, false, 3, false),
+        (true, false, 0, true),
+    ] {
+        assert_eq!(
+            schedule_result(timely, overlaps, active, taken),
+            CommandResult::Conflict
+        );
+    }
+    assert_eq!(notice_withdraw_result(None), CommandResult::NotFound);
+    assert_eq!(
+        notice_withdraw_result(Some(NoticeState::Showing)),
+        CommandResult::Applied
+    );
+    assert_eq!(
+        notice_withdraw_result(Some(NoticeState::Closed)),
+        CommandResult::Unchanged
+    );
+    for (state, cancel, end_now) in [
+        (None, CommandResult::NotFound, CommandResult::NotFound),
+        (
+            Some(WindowState::Scheduled),
+            CommandResult::Applied,
+            CommandResult::Conflict,
+        ),
+        (
+            Some(WindowState::Paused),
+            CommandResult::Conflict,
+            CommandResult::Applied,
+        ),
+        (
+            Some(WindowState::Closed),
+            CommandResult::Unchanged,
+            CommandResult::Unchanged,
+        ),
+    ] {
+        assert_eq!(maintenance_close_result(state, false), cancel, "{state:?}");
+        assert_eq!(maintenance_close_result(state, true), end_now, "{state:?}");
+    }
+    assert_eq!(switch_result(None, false, 0), CommandResult::NotFound);
+    assert_eq!(
+        switch_result(Some((true, 4)), false, 4),
+        CommandResult::Applied
+    );
+    assert_eq!(
+        switch_result(Some((false, 4)), false, 4),
+        CommandResult::Unchanged
+    );
+    assert_eq!(
+        switch_result(Some((true, 5)), false, 4),
+        CommandResult::Conflict
+    );
+    assert_eq!(
+        switch_result(Some((true, 5)), true, 4),
+        CommandResult::Conflict
+    );
+}
+
+#[tokio::test]
+async fn service_commands_are_checked_normalized_and_never_take_anyone_out_of_play() {
+    let store = Store::answering(stored("notice_publish", CommandResult::Applied, true));
+    let withdrawal = Arc::new(Withdrawal::default());
+    let service = CommandService::new(store.clone(), withdrawal.clone());
+    for (role, command, refusal) in [
+        (
+            Role::Moderator,
+            notice(vec![notice_text("ko", "제목", "본문")]),
+            CommandRefusal::Malformed,
+        ),
+        (
+            Role::Moderator,
+            OpsCommand::MaintenanceCancel {
+                window_id: ACCOUNT,
+                reason: ServiceReason::PlannedMaintenance,
+            },
+            CommandRefusal::Forbidden,
+        ),
+        (
+            Role::Moderator,
+            OpsCommand::SwitchSet {
+                key: SwitchKey::Ads,
+                enabled: false,
+                revision: 0,
+                reason: ServiceReason::AbuseMitigation,
+            },
+            CommandRefusal::Forbidden,
+        ),
+        (
+            Role::Owner,
+            OpsCommand::MaintenanceSchedule {
+                window_id: ACCOUNT,
+                starts_at: NOW,
+                ends_at: NOW + 60,
+                texts: vec![notice_text("en", "t", "b")],
+                reason: ServiceReason::PlannedMaintenance,
+            },
+            CommandRefusal::Malformed,
+        ),
+    ] {
+        assert_eq!(service.run(request(role, command)).await, Err(refusal));
+    }
+    assert!(store.applied.lock().unwrap().is_empty());
+    service
+        .run(request(
+            Role::Moderator,
+            notice(vec![notice_text("en", " Update ", "b")]),
+        ))
+        .await
+        .unwrap();
+    let applied = store.applied.lock().unwrap();
+    let OpsCommand::NoticePublish { texts, .. } = &applied[0].request.command else {
+        panic!("the notice reaches the store");
+    };
+    assert_eq!(texts[0].title, "Update");
+    assert!(withdrawal.0.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn operations_access_keeps_sanctions_closed_and_carries_eight_language_notices() {
+    let store = Store::answering(stored("notice_publish", CommandResult::Applied, true));
+    let service = CommandService::new(store.clone(), Arc::new(Withdrawal::default()))
+        .with_access(CommandAccess::Operations);
+    let router =
+        ops_router_with_commands(Arc::new(Idle), Arc::new(service), keys(), Arc::new(Clock));
+    assert_eq!(
+        send(
+            &router,
+            post(&body(Role::Owner, suspend(SanctionDuration::Days7)))
+        )
+        .await,
+        (StatusCode::NOT_FOUND, json!({"code": "not_found"}))
+    );
+    assert!(store.applied.lock().unwrap().is_empty());
+    let texts: Vec<_> = liar_ops_protocol::service::NOTICE_LOCALES
+        .iter()
+        .map(|locale| notice_text(locale, &"공".repeat(40), &"지".repeat(280)))
+        .collect();
+    let large = body(Role::Moderator, notice(texts));
+    assert!(
+        large.len() > 8 * 1024 && large.len() < 16 * 1024,
+        "{}",
+        large.len()
+    );
+    let (status, _) = send(&router, post(&large)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(store.applied.lock().unwrap().len(), 1);
+    let mut oversized = large.clone();
+    oversized.extend(std::iter::repeat_n(b' ', 16 * 1024 - large.len() + 1));
+    let (status, _) = send(&router, post(&oversized)).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
 }

@@ -2,6 +2,7 @@
 //! Role requirements and request signatures live here once so both processes agree.
 pub mod commands;
 pub mod live;
+pub mod service;
 pub mod signing;
 
 use serde::{Deserialize, Serialize};

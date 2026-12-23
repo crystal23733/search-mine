@@ -1,10 +1,15 @@
 //! Commands applied in PostgreSQL through the serving role. The target, its change and the
 //! receipt are one transaction, so a key never acts twice.
 use super::commands::{
-    Accepted, CommandFuture, CommandStore, DailyState, SanctionKind, SanctionState, StoreRefusal,
-    Stored, invalidate_result, lift_result, reset_result, restore_result, sanction_result,
+    Accepted, CommandFuture, CommandStore, DailyState, NoticeState, SanctionKind, SanctionState,
+    StoreRefusal, Stored, WindowState, invalidate_result, lift_result, maintenance_close_result,
+    notice_withdraw_result, publish_result, reset_result, restore_result, sanction_result,
+    schedule_result, switch_result,
 };
-use liar_ops_protocol::commands::{CommandReceipt, CommandResult, OpsCommand};
+use liar_ops_protocol::{
+    commands::{CommandReceipt, CommandResult, OpsCommand},
+    service::NoticeText,
+};
 use sqlx::{PgConnection, PgPool, Row, postgres::PgRow};
 use std::time::Duration;
 use uuid::Uuid;
@@ -77,14 +82,14 @@ impl CommandStore for PgCommands {
 
 impl PgCommands {
     async fn apply_once(&self, accepted: &Accepted) -> Result<Stored, Failure> {
-        let request = accepted.request;
+        let request = &accepted.request;
         let mut tx = self.pool.begin().await?;
         if let Some(saved) = saved(&mut *tx, request.command_key).await? {
             return replay(saved, accepted).map_err(Failure::Refused);
         }
         let operator = request.actor.operator_id;
         let key = request.command_key;
-        let (result, reference) = match request.command {
+        let (result, reference) = match request.command.clone() {
             OpsCommand::AccountResetNickname { account_id, reason } => {
                 let has_nickname: Option<bool> = sqlx::query_scalar(
                     "SELECT nickname IS NOT NULL FROM auth_accounts WHERE id=$1 FOR UPDATE",
@@ -227,6 +232,211 @@ impl PgCommands {
                 }
                 (result, target.map(|_| completion_id))
             }
+            OpsCommand::NoticePublish {
+                notice_id,
+                notice_kind,
+                starts_at,
+                ends_at,
+                texts,
+                reason,
+            } => {
+                serialize_notices(&mut tx).await?;
+                let (timely, active, taken): (bool, i64, bool) = sqlx::query_as(
+                    "SELECT s >= now() - interval '60 seconds' AND s <= now() + interval '30 days'
+                              AND e > now() AND e > s AND e - s <= interval '30 days',
+                            (SELECT count(*) FROM service_notices
+                               WHERE withdrawn_at IS NULL AND ends_at > now()),
+                            EXISTS(SELECT 1 FROM service_notices WHERE id=$1)
+                              OR EXISTS(SELECT 1 FROM maintenance_windows WHERE id=$1)
+                     FROM (SELECT coalesce(to_timestamp($2::bigint::float8), now()) AS s,
+                                  to_timestamp($3::bigint::float8) AS e) t",
+                )
+                .bind(notice_id)
+                .bind(starts_at)
+                .bind(ends_at)
+                .fetch_one(&mut *tx)
+                .await?;
+                let result = publish_result(timely, active, taken);
+                if result == CommandResult::Applied {
+                    let notice = Notice {
+                        id: notice_id,
+                        kind: notice_kind.as_str(),
+                        starts_at,
+                        ends_at,
+                        reason: reason.as_str(),
+                    };
+                    insert_notice(&mut tx, &notice, &texts, operator, key).await?;
+                }
+                (
+                    result,
+                    (result == CommandResult::Applied).then_some(notice_id),
+                )
+            }
+            OpsCommand::NoticeWithdraw { notice_id, reason } => {
+                let row: Option<(String, bool)> = sqlx::query_as(
+                    "SELECT kind, withdrawn_at IS NULL AND ends_at > now()
+                     FROM service_notices WHERE id=$1 FOR UPDATE",
+                )
+                .bind(notice_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                let target = row.map(|(kind, showing)| match (kind.as_str(), showing) {
+                    (_, false) => NoticeState::Closed,
+                    ("maintenance", true) => NoticeState::Maintenance,
+                    _ => NoticeState::Showing,
+                });
+                let result = notice_withdraw_result(target);
+                if result == CommandResult::Applied {
+                    withdraw_notice(&mut tx, notice_id, operator, reason.as_str()).await?;
+                }
+                (result, target.map(|_| notice_id))
+            }
+            OpsCommand::MaintenanceSchedule {
+                window_id,
+                starts_at,
+                ends_at,
+                texts,
+                reason,
+            } => {
+                serialize_notices(&mut tx).await?;
+                let (timely, overlaps, active, taken): (bool, bool, i64, bool) = sqlx::query_as(
+                    "SELECT s >= now() - interval '60 seconds' AND s <= now() + interval '30 days',
+                            EXISTS(SELECT 1 FROM maintenance_windows
+                               WHERE cancelled_at IS NULL AND ends_at > now()
+                                 AND starts_at < e AND ends_at > s),
+                            (SELECT count(*) FROM service_notices
+                               WHERE withdrawn_at IS NULL AND ends_at > now()),
+                            EXISTS(SELECT 1 FROM service_notices WHERE id=$1)
+                              OR EXISTS(SELECT 1 FROM maintenance_windows WHERE id=$1)
+                     FROM (SELECT to_timestamp($2::bigint::float8) AS s,
+                                  to_timestamp($3::bigint::float8) AS e) t",
+                )
+                .bind(window_id)
+                .bind(starts_at)
+                .bind(ends_at)
+                .fetch_one(&mut *tx)
+                .await?;
+                let result = schedule_result(timely, overlaps, active, taken);
+                if result == CommandResult::Applied {
+                    // The notice warns from now until the window ends, under the same id.
+                    let notice = Notice {
+                        id: window_id,
+                        kind: "maintenance",
+                        starts_at: None,
+                        ends_at,
+                        reason: reason.as_str(),
+                    };
+                    insert_notice(&mut tx, &notice, &texts, operator, key).await?;
+                    sqlx::query(
+                        "INSERT INTO maintenance_windows
+                           (id, notice_id, starts_at, ends_at, reason_code, created_by_operator, command_key)
+                         VALUES ($1, $1, to_timestamp($2::bigint::float8), to_timestamp($3::bigint::float8),
+                                 $4, $5, $6)",
+                    )
+                    .bind(window_id)
+                    .bind(starts_at)
+                    .bind(ends_at)
+                    .bind(reason.as_str())
+                    .bind(operator)
+                    .bind(key)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                (
+                    result,
+                    (result == CommandResult::Applied).then_some(window_id),
+                )
+            }
+            OpsCommand::MaintenanceCancel { window_id, reason }
+            | OpsCommand::MaintenanceEndNow { window_id, reason } => {
+                let end_now = matches!(request.command, OpsCommand::MaintenanceEndNow { .. });
+                let state: Option<String> = sqlx::query_scalar(
+                    "SELECT CASE WHEN cancelled_at IS NOT NULL OR ends_at <= now() THEN 'closed'
+                                 WHEN now() <= starts_at THEN 'scheduled' ELSE 'paused' END
+                     FROM maintenance_windows WHERE id=$1 FOR UPDATE",
+                )
+                .bind(window_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                let target = state.map(|state| match state.as_str() {
+                    "scheduled" => WindowState::Scheduled,
+                    "paused" => WindowState::Paused,
+                    _ => WindowState::Closed,
+                });
+                let result = maintenance_close_result(target, end_now);
+                if result == CommandResult::Applied {
+                    let reason = reason.as_str();
+                    if end_now {
+                        sqlx::query(
+                            "UPDATE maintenance_windows
+                             SET ends_at=now(), ended_early_at=now(), closed_by_operator=$2,
+                                 close_reason_code=$3
+                             WHERE id=$1",
+                        )
+                        .bind(window_id)
+                        .bind(operator)
+                        .bind(reason)
+                        .execute(&mut *tx)
+                        .await?;
+                        sqlx::query(
+                            "UPDATE service_notices SET ends_at=now()
+                             WHERE id=(SELECT notice_id FROM maintenance_windows WHERE id=$1)
+                               AND ends_at > now()",
+                        )
+                        .bind(window_id)
+                        .execute(&mut *tx)
+                        .await?;
+                    } else {
+                        sqlx::query(
+                            "UPDATE maintenance_windows
+                             SET cancelled_at=now(), closed_by_operator=$2, close_reason_code=$3
+                             WHERE id=$1",
+                        )
+                        .bind(window_id)
+                        .bind(operator)
+                        .bind(reason)
+                        .execute(&mut *tx)
+                        .await?;
+                        let notice: Uuid = sqlx::query_scalar(
+                            "SELECT notice_id FROM maintenance_windows WHERE id=$1",
+                        )
+                        .bind(window_id)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                        withdraw_notice(&mut tx, notice, operator, reason).await?;
+                    }
+                }
+                (result, target.map(|_| window_id))
+            }
+            OpsCommand::SwitchSet {
+                key: switch,
+                enabled,
+                revision,
+                reason,
+            } => {
+                let current: Option<(bool, i64)> = sqlx::query_as(
+                    "SELECT enabled, revision FROM service_switches WHERE key=$1 FOR UPDATE",
+                )
+                .bind(switch.as_str())
+                .fetch_optional(&mut *tx)
+                .await?;
+                let result = switch_result(current, enabled, revision);
+                if result == CommandResult::Applied {
+                    sqlx::query(
+                        "UPDATE service_switches
+                         SET enabled=$2, revision=revision+1, reason_code=$3,
+                             updated_by_operator=$4, updated_at=now()
+                         WHERE key=$1",
+                    )
+                    .bind(switch.as_str())
+                    .bind(enabled)
+                    .bind(reason.as_str())
+                    .bind(operator)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                (result, None)
+            }
         };
         let accepted_at: i64 = sqlx::query_scalar(
             "INSERT INTO ops_command_receipts
@@ -254,6 +464,80 @@ impl PgCommands {
             fresh: true,
         })
     }
+}
+
+/// One lock for every notice and window change, so two at once cannot both pass the limit or
+/// take the same hours.
+async fn serialize_notices(tx: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(298001)")
+        .execute(tx)
+        .await
+        .map(|_| ())
+}
+
+struct Notice<'a> {
+    id: Uuid,
+    kind: &'a str,
+    /// None starts it at the transaction's time.
+    starts_at: Option<i64>,
+    ends_at: i64,
+    reason: &'a str,
+}
+
+async fn insert_notice(
+    tx: &mut PgConnection,
+    notice: &Notice<'_>,
+    texts: &[NoticeText],
+    operator: Uuid,
+    key: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO service_notices
+           (id, kind, starts_at, ends_at, reason_code, created_by_operator, command_key)
+         VALUES ($1, $2, coalesce(to_timestamp($3::bigint::float8), now()),
+                 to_timestamp($4::bigint::float8), $5, $6, $7)",
+    )
+    .bind(notice.id)
+    .bind(notice.kind)
+    .bind(notice.starts_at)
+    .bind(notice.ends_at)
+    .bind(notice.reason)
+    .bind(operator)
+    .bind(key)
+    .execute(&mut *tx)
+    .await?;
+    let column = |pick: fn(&NoticeText) -> &str| -> Vec<&str> { texts.iter().map(pick).collect() };
+    sqlx::query(
+        "INSERT INTO service_notice_texts (notice_id, locale, title, body)
+         SELECT $1, locale, title, body FROM unnest($2::text[], $3::text[], $4::text[])
+           AS t(locale, title, body)",
+    )
+    .bind(notice.id)
+    .bind(column(|text| &text.locale))
+    .bind(column(|text| &text.title))
+    .bind(column(|text| &text.body))
+    .execute(tx)
+    .await
+    .map(|_| ())
+}
+
+async fn withdraw_notice(
+    tx: &mut PgConnection,
+    notice: Uuid,
+    operator: Uuid,
+    reason: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE service_notices
+         SET withdrawn_at=now(), withdrawn_by_operator=$2, withdraw_reason_code=$3
+         WHERE id=$1 AND withdrawn_at IS NULL",
+    )
+    .bind(notice)
+    .bind(operator)
+    .bind(reason)
+    .execute(tx)
+    .await
+    .map(|_| ())
 }
 
 /// `days` is None for a measure without an end, and zero for one that ends as it starts.

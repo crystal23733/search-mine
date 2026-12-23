@@ -156,7 +156,7 @@ ends_at: number | null, lifted_at: number | null, lift_reason: ReversalReason | 
 export type SanctionDuration = "1d" | "3d" | "7d" | "30d" | "permanent";
 export type ActionReason = "offensive_nickname" | "offensive_room_name" | "abusive_play" | "cheating_suspected";
 export type ReversalReason = "issued_in_error" | "appeal_accepted" | "early_release";
-export type CommandResult = "applied" | "unchanged" | "not_found";
+export type CommandResult = "applied" | "unchanged" | "not_found" | "conflict";
 export type ConsoleCommand = { "kind": "account_reset_nickname", account_id: string, reason: ActionReason, } | { "kind": "account_suspend", account_id: string, duration: SanctionDuration, reason: ActionReason, } | { "kind": "account_exclude_ranking", account_id: string, duration: SanctionDuration, reason: ActionReason, } | { "kind": "sanction_lift", sanction_id: string, reason: ReversalReason, } | { "kind": "daily_invalidate", completion_id: string, reason: ActionReason, } | { "kind": "daily_restore", completion_id: string, reason: ReversalReason, };
 export type CommandSubmission = { command_key: string, command: ConsoleCommand, memo: string | null, confirmation: string | null, };
 export type CommandOutcome = { result: CommandResult,

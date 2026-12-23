@@ -55,6 +55,9 @@ impl CommandService {
         if command_key.is_nil() {
             return Err(AdminError::Invalid);
         }
+        let Some(audited) = Audited::of(&command) else {
+            return Err(AdminError::Invalid);
+        };
         let note = memo(note.as_deref())?;
         // Player data stays closed during a recovery, and so do changes to it.
         if self.reads.recovery().await? != RecoveryState::Active {
@@ -78,7 +81,6 @@ impl CommandService {
         match (target, confirmation) {
             (Some(account), typed) => {
                 if !confirms(typed.as_deref().unwrap_or_default(), &account) {
-                    let audited = Audited::of(&command);
                     let record = AuditRecord::denied(
                         at.request_id,
                         Some(session.operator_id),
@@ -98,7 +100,7 @@ impl CommandService {
             at.request_id,
             session.operator_id,
             command_key,
-            &command,
+            &audited,
             note,
         );
         // Without this row, the command is not sent.

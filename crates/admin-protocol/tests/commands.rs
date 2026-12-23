@@ -84,7 +84,7 @@ fn the_console_shape_is_the_ops_command_shape_for_every_command() {
     assert_eq!(pairs.len(), 14);
     for (console, ops) in pairs {
         let wire = serde_json::to_value(console).unwrap();
-        assert_eq!(wire, serde_json::to_value(ops).unwrap());
+        assert_eq!(wire, serde_json::to_value(&ops).unwrap());
         assert_eq!(serde_json::from_value::<OpsCommand>(wire).unwrap(), ops);
         assert_eq!(OpsCommand::from(console), ops);
     }

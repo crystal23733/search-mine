@@ -110,6 +110,7 @@ const DONE: Record<CommandResult, "success" | "warning"> = {
   applied: "success",
   unchanged: "warning",
   not_found: "warning",
+  conflict: "warning",
 };
 
 /** Opening this screen is recorded in the audit log before anything is shown. */

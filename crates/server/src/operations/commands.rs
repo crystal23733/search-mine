@@ -2,7 +2,8 @@
 //! The rules here know nothing of storage; the store asks them once it has read the target.
 use liar_ops_protocol::{
     Role,
-    commands::{CommandReceipt, CommandRequest, CommandResult, OpsCommand},
+    commands::{CommandFamily, CommandReceipt, CommandRequest, CommandResult, OpsCommand},
+    service::ACTIVE_NOTICE_LIMIT,
 };
 use sha2::{Digest, Sha256};
 use std::{future::Future, pin::Pin, sync::Arc};
@@ -107,6 +108,93 @@ pub fn sanction_result(account_exists: bool) -> CommandResult {
     }
 }
 
+/// A new notice needs a time that is still ahead, room among the notices that have not ended,
+/// and an id no notice or window has.
+pub fn publish_result(timely: bool, active: i64, taken: bool) -> CommandResult {
+    if timely && active < ACTIVE_NOTICE_LIMIT && !taken {
+        CommandResult::Applied
+    } else {
+        CommandResult::Conflict
+    }
+}
+
+/// A window also needs hours no other open window holds.
+pub fn schedule_result(timely: bool, overlaps: bool, active: i64, taken: bool) -> CommandResult {
+    if overlaps {
+        CommandResult::Conflict
+    } else {
+        publish_result(timely, active, taken)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeState {
+    /// Not withdrawn and not ended, whether it has started or not.
+    Showing,
+    Closed,
+    /// Belongs to a window, which is cancelled or ended instead.
+    Maintenance,
+}
+
+pub fn notice_withdraw_result(target: Option<NoticeState>) -> CommandResult {
+    match target {
+        None => CommandResult::NotFound,
+        Some(NoticeState::Showing) => CommandResult::Applied,
+        Some(NoticeState::Closed) => CommandResult::Unchanged,
+        Some(NoticeState::Maintenance) => CommandResult::Conflict,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowState {
+    Scheduled,
+    Paused,
+    /// Cancelled or over.
+    Closed,
+}
+
+/// A window is cancelled before it starts and ended early once it has.
+pub fn maintenance_close_result(target: Option<WindowState>, end_now: bool) -> CommandResult {
+    match (target, end_now) {
+        (None, _) => CommandResult::NotFound,
+        (Some(WindowState::Closed), _) => CommandResult::Unchanged,
+        (Some(WindowState::Scheduled), false) | (Some(WindowState::Paused), true) => {
+            CommandResult::Applied
+        }
+        (Some(WindowState::Scheduled), true) | (Some(WindowState::Paused), false) => {
+            CommandResult::Conflict
+        }
+    }
+}
+
+/// `current` is the switch's value and revision; another change since the read is a conflict.
+pub fn switch_result(current: Option<(bool, i64)>, enabled: bool, revision: i64) -> CommandResult {
+    match current {
+        None => CommandResult::NotFound,
+        Some((_, current)) if current != revision => CommandResult::Conflict,
+        Some((value, _)) if value == enabled => CommandResult::Unchanged,
+        Some(_) => CommandResult::Applied,
+    }
+}
+
+/// Which commands the listener takes: `LIAR_OPS_COMMANDS` is `disabled`, `operations` or
+/// `enabled`. Sanctions wait for the published policy; notices and switches do not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandAccess {
+    Disabled,
+    Operations,
+    All,
+}
+impl CommandAccess {
+    pub const fn allows(self, family: CommandFamily) -> bool {
+        match self {
+            Self::Disabled => false,
+            Self::Operations => matches!(family, CommandFamily::Operations),
+            Self::All => true,
+        }
+    }
+}
+
 /// What a retried key must match: the same operator asking for the same thing.
 pub fn command_digest(request: &CommandRequest) -> [u8; 32] {
     let command = serde_json::to_vec(&request.command).expect("Commands always serialize");
@@ -117,7 +205,7 @@ pub fn command_digest(request: &CommandRequest) -> [u8; 32] {
     hash.finalize().into()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Accepted {
     pub request: CommandRequest,
     pub digest: [u8; 32],
@@ -153,6 +241,8 @@ pub trait PlayWithdrawal: Send + Sync {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandRefusal {
+    /// Not turned on here; answered like a route that does not exist.
+    Disabled,
     Malformed,
     Forbidden,
     KeyReused,
@@ -171,48 +261,61 @@ impl From<StoreRefusal> for CommandRefusal {
 pub struct CommandService {
     store: Arc<dyn CommandStore>,
     withdrawal: Arc<dyn PlayWithdrawal>,
+    access: CommandAccess,
 }
 impl CommandService {
+    /// Takes every command; `with_access` narrows it to what the deployment turned on.
     pub fn new(store: Arc<dyn CommandStore>, withdrawal: Arc<dyn PlayWithdrawal>) -> Self {
-        Self { store, withdrawal }
+        Self {
+            store,
+            withdrawal,
+            access: CommandAccess::All,
+        }
+    }
+
+    pub fn with_access(mut self, access: CommandAccess) -> Self {
+        self.access = access;
+        self
     }
 
     pub async fn run(&self, request: CommandRequest) -> Result<CommandReceipt, CommandRefusal> {
-        if request.command_key.is_nil()
-            || request.actor.operator_id.is_nil()
-            || target(&request.command).is_nil()
-        {
+        let CommandRequest {
+            command_key,
+            actor,
+            command,
+        } = request;
+        if !self.access.allows(command.family()) {
+            return Err(CommandRefusal::Disabled);
+        }
+        if command_key.is_nil() || actor.operator_id.is_nil() {
             return Err(CommandRefusal::Malformed);
         }
-        if request.actor.role < request.command.required_role() {
+        let command = command.checked().ok_or(CommandRefusal::Malformed)?;
+        if actor.role < command.required_role() {
             return Err(CommandRefusal::Forbidden);
         }
+        let leaving = match command {
+            OpsCommand::AccountSuspend { account_id, .. }
+            | OpsCommand::AccountResetNickname { account_id, .. } => Some(account_id),
+            _ => None,
+        };
+        let request = CommandRequest {
+            command_key,
+            actor,
+            command,
+        };
         let digest = command_digest(&request);
         let stored = self.store.apply(Accepted { request, digest }).await?;
-        if stored.fresh && stored.receipt.result == CommandResult::Applied {
-            match request.command {
-                OpsCommand::AccountSuspend { account_id, .. }
-                | OpsCommand::AccountResetNickname { account_id, .. } => {
-                    self.withdrawal.withdraw(account_id);
-                }
-                _ => {}
-            }
+        if stored.fresh
+            && stored.receipt.result == CommandResult::Applied
+            && let Some(account) = leaving
+        {
+            self.withdrawal.withdraw(account);
         }
         Ok(stored.receipt)
     }
 
     pub async fn receipt(&self, key: Uuid) -> Result<Option<CommandReceipt>, CommandRefusal> {
         Ok(self.store.receipt(key).await?)
-    }
-}
-
-fn target(command: &OpsCommand) -> Uuid {
-    match *command {
-        OpsCommand::AccountResetNickname { account_id, .. }
-        | OpsCommand::AccountSuspend { account_id, .. }
-        | OpsCommand::AccountExcludeRanking { account_id, .. } => account_id,
-        OpsCommand::SanctionLift { sanction_id, .. } => sanction_id,
-        OpsCommand::DailyInvalidate { completion_id, .. }
-        | OpsCommand::DailyRestore { completion_id, .. } => completion_id,
     }
 }

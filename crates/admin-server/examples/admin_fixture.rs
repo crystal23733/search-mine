@@ -193,6 +193,13 @@ impl FixtureCommands {
                     .fetch_optional(&self.root)
                     .await
             }
+            // The console does not send these yet (#300).
+            OpsCommand::NoticePublish { .. }
+            | OpsCommand::NoticeWithdraw { .. }
+            | OpsCommand::MaintenanceSchedule { .. }
+            | OpsCommand::MaintenanceCancel { .. }
+            | OpsCommand::MaintenanceEndNow { .. }
+            | OpsCommand::SwitchSet { .. } => return Err(AdminError::Invalid),
         }
         .map_err(|_| AdminError::Unavailable)?;
         let receipt = CommandReceipt {

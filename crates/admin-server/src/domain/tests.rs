@@ -789,7 +789,7 @@ mod commands {
             ),
         ];
         for (command, action, target, reason, duration) in cases {
-            let audited = Audited::of(&command);
+            let audited = Audited::of(&command).unwrap();
             assert_eq!(audited.action, action);
             assert_eq!(audited.target, target);
             assert_eq!(audited.reason, reason);
@@ -828,8 +828,13 @@ mod commands {
             reason: ActionReason::OffensiveNickname,
         };
         let key = Uuid::from_u128(3);
-        let asked =
-            AuditRecord::requested(Uuid::from_u128(1), Uuid::from_u128(2), key, &command, None);
+        let asked = AuditRecord::requested(
+            Uuid::from_u128(1),
+            Uuid::from_u128(2),
+            key,
+            &Audited::of(&command).unwrap(),
+            None,
+        );
         assert_eq!(asked.command_key, Some(key));
         assert_eq!(asked.outcome, liar_admin_protocol::AuditOutcome::Requested);
         assert_eq!(asked.reason, Some("offensive_nickname"));
@@ -866,5 +871,29 @@ mod commands {
         }
         assert_eq!(AuditTarget::command("operator", &id.to_string()), None);
         assert_eq!(AuditTarget::command("account", "not-an-id"), None);
+    }
+
+    #[test]
+    fn the_console_has_no_audit_shape_for_notice_maintenance_or_switch_commands_yet() {
+        use liar_ops_protocol::service::{ServiceReason, SwitchKey};
+        for command in [
+            OpsCommand::NoticeWithdraw {
+                notice_id: ACCOUNT,
+                reason: ServiceReason::IssuedInError,
+            },
+            OpsCommand::MaintenanceEndNow {
+                window_id: ACCOUNT,
+                reason: ServiceReason::PlannedMaintenance,
+            },
+            OpsCommand::SwitchSet {
+                key: SwitchKey::Ads,
+                enabled: false,
+                revision: 0,
+                reason: ServiceReason::AbuseMitigation,
+            },
+        ] {
+            // The command service refuses a command without one before writing anything.
+            assert_eq!(Audited::of(&command), None, "{}", command.kind());
+        }
     }
 }

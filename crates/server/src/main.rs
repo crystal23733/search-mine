@@ -11,8 +11,9 @@ use liar_server::lobby::*;
 use liar_server::me::*;
 use liar_server::online::*;
 use liar_server::operations::{
-    CommandService, JobKind, JobReporter, JobRunStore, LiveSource, PgCommandRetention, PgCommands,
-    PgJobRuns, RuntimeLive, load_ops_config, ops_router, ops_router_with_commands,
+    CommandAccess, CommandService, JobKind, JobReporter, JobRunStore, LiveSource,
+    PgCommandRetention, PgCommands, PgJobRuns, RuntimeLive, load_ops_config, ops_router,
+    ops_router_with_commands,
 };
 use liar_server::results::*;
 use liar_server::sanctions::{PgSanctionGate, SanctionGate};
@@ -245,7 +246,10 @@ async fn serve() -> ServerResult {
         )
         .map_err(|_| "Lobby initialization failed")?;
         lifecycle = Some((service.clone(), registry.clone()));
-        if ops.as_ref().is_some_and(|ops| ops.commands) {
+        if ops
+            .as_ref()
+            .is_some_and(|ops| ops.commands != CommandAccess::Disabled)
+        {
             // Its own two connections, so operator commands never wait on or hold game ones.
             let command_pool = PgPoolOptions::new()
                 .max_connections(2)
@@ -256,10 +260,13 @@ async fn serve() -> ServerResult {
                         .ok_or("Operator commands require a database")?,
                 )
                 .map_err(|_| "Operator command database configuration is invalid")?;
-            commands = Some(Arc::new(CommandService::new(
-                Arc::new(PgCommands::new(command_pool)),
-                service.clone(),
-            )));
+            commands = Some(Arc::new(
+                CommandService::new(Arc::new(PgCommands::new(command_pool)), service.clone())
+                    .with_access(
+                        ops.as_ref()
+                            .map_or(CommandAccess::Disabled, |ops| ops.commands),
+                    ),
+            ));
         }
         live = Some(Arc::new(RuntimeLive {
             lobby: service.clone(),
@@ -393,7 +400,7 @@ async fn serve() -> ServerResult {
                 Arc::new(ops.keys),
                 Arc::new(SystemAuthClock),
             ),
-            None if ops.commands => {
+            None if ops.commands != CommandAccess::Disabled => {
                 return Err("Operator commands require the online service".into());
             }
             None => ops_router(source, Arc::new(ops.keys), Arc::new(SystemAuthClock)),

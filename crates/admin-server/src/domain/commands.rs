@@ -4,7 +4,11 @@ use liar_admin_protocol::{
     AccountSummary, SanctionKind, SanctionState,
     commands::{ActionReason, OpsCommand, ReversalReason, SanctionDuration},
 };
-use liar_ops_protocol::{Permission, Role};
+use liar_ops_protocol::{
+    Permission, Role,
+    commands::CommandFamily,
+    service::{NoticeText, ServiceReason},
+};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -70,11 +74,20 @@ pub fn prerequisite(command: &OpsCommand) -> Prerequisite {
 
 /// The same line the game server draws with `required_role`, which cannot see a lift's target.
 pub fn command_permission(command: &OpsCommand, lifting_permanent: bool) -> Permission {
-    if lifting_permanent || command.required_role() == Role::Owner {
-        Permission::IssuePermanentSanctions
-    } else {
-        Permission::IssueSanctions
+    let owner = command.required_role() == Role::Owner;
+    match command.family() {
+        CommandFamily::Operations if owner => Permission::ManageService,
+        CommandFamily::Operations => Permission::ManageNotices,
+        CommandFamily::Sanctions if owner || lifting_permanent => {
+            Permission::IssuePermanentSanctions
+        }
+        CommandFamily::Sanctions => Permission::IssueSanctions,
     }
+}
+
+/// What a request is admitted with before its target is read; lifting may need more later.
+pub fn entry_permission(command: &OpsCommand) -> Permission {
+    command_permission(command, false)
 }
 
 /// The current nickname, or the last six characters of the ID of an account without one.
@@ -89,84 +102,165 @@ pub fn confirms(typed: &str, account: &AccountSummary) -> bool {
     }
 }
 
-/// How a command appears in the audit log.
+/// How a command appears in the audit log. `facts` are short values for the requested row;
+/// notice texts stay in the game's own tables and are not copied here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Audited {
     pub action: AuditAction,
     pub target: AuditTarget,
     pub reason: &'static str,
-    pub duration: Option<SanctionDuration>,
+    pub facts: Vec<(&'static str, String)>,
 }
 impl Audited {
-    /// None for notice, maintenance and switch commands: the console does not send them yet
-    /// (#300), so they have no audit shape and are refused before anything is written.
-    pub fn of(command: &OpsCommand) -> Option<Self> {
-        let (action, target, reason, duration) = match *command {
+    pub fn of(command: &OpsCommand) -> Self {
+        let duration =
+            |duration: SanctionDuration| vec![("duration", duration.as_str().to_owned())];
+        let (action, target, reason, facts) = match command {
             OpsCommand::AccountResetNickname { account_id, reason } => (
                 AuditAction::NicknameReset,
-                AuditTarget::Account(account_id),
+                AuditTarget::Account(*account_id),
                 reason.as_str(),
-                None,
+                Vec::new(),
             ),
             OpsCommand::AccountSuspend {
                 account_id,
-                duration,
+                duration: length,
                 reason,
             } => (
                 AuditAction::AccountSuspended,
-                AuditTarget::Account(account_id),
+                AuditTarget::Account(*account_id),
                 reason.as_str(),
-                Some(duration),
+                duration(*length),
             ),
             OpsCommand::AccountExcludeRanking {
                 account_id,
-                duration,
+                duration: length,
                 reason,
             } => (
                 AuditAction::RankingExcluded,
-                AuditTarget::Account(account_id),
+                AuditTarget::Account(*account_id),
                 reason.as_str(),
-                Some(duration),
+                duration(*length),
             ),
             OpsCommand::SanctionLift {
                 sanction_id,
                 reason,
             } => (
                 AuditAction::SanctionLifted,
-                AuditTarget::Sanction(sanction_id),
+                AuditTarget::Sanction(*sanction_id),
                 reason.as_str(),
-                None,
+                Vec::new(),
             ),
             OpsCommand::DailyInvalidate {
                 completion_id,
                 reason,
             } => (
                 AuditAction::DailyInvalidated,
-                AuditTarget::DailyRecord(completion_id),
+                AuditTarget::DailyRecord(*completion_id),
                 reason.as_str(),
-                None,
+                Vec::new(),
             ),
             OpsCommand::DailyRestore {
                 completion_id,
                 reason,
             } => (
                 AuditAction::DailyRestored,
-                AuditTarget::DailyRecord(completion_id),
+                AuditTarget::DailyRecord(*completion_id),
                 reason.as_str(),
-                None,
+                Vec::new(),
             ),
-            OpsCommand::NoticePublish { .. }
-            | OpsCommand::NoticeWithdraw { .. }
-            | OpsCommand::MaintenanceSchedule { .. }
-            | OpsCommand::MaintenanceCancel { .. }
-            | OpsCommand::MaintenanceEndNow { .. }
-            | OpsCommand::SwitchSet { .. } => return None,
+            OpsCommand::NoticePublish {
+                notice_id,
+                notice_kind,
+                starts_at,
+                ends_at,
+                texts,
+                reason,
+            } => {
+                let mut facts = vec![("notice_kind", notice_kind.as_str().to_owned())];
+                facts.extend(starts_at.map(|at| ("starts_at", at.to_string())));
+                facts.push(("ends_at", ends_at.to_string()));
+                facts.push(("locales", locales(texts)));
+                (
+                    AuditAction::NoticePublished,
+                    AuditTarget::Notice(*notice_id),
+                    reason.as_str(),
+                    facts,
+                )
+            }
+            OpsCommand::NoticeWithdraw { notice_id, reason } => service(
+                AuditAction::NoticeWithdrawn,
+                AuditTarget::Notice(*notice_id),
+                *reason,
+            ),
+            OpsCommand::MaintenanceSchedule {
+                window_id,
+                starts_at,
+                ends_at,
+                texts,
+                reason,
+            } => (
+                AuditAction::MaintenanceScheduled,
+                AuditTarget::MaintenanceWindow(*window_id),
+                reason.as_str(),
+                vec![
+                    ("starts_at", starts_at.to_string()),
+                    ("ends_at", ends_at.to_string()),
+                    ("locales", locales(texts)),
+                ],
+            ),
+            OpsCommand::MaintenanceCancel { window_id, reason } => service(
+                AuditAction::MaintenanceCancelled,
+                AuditTarget::MaintenanceWindow(*window_id),
+                *reason,
+            ),
+            OpsCommand::MaintenanceEndNow { window_id, reason } => service(
+                AuditAction::MaintenanceEnded,
+                AuditTarget::MaintenanceWindow(*window_id),
+                *reason,
+            ),
+            OpsCommand::SwitchSet {
+                key,
+                enabled,
+                revision,
+                reason,
+            } => (
+                AuditAction::SwitchChanged,
+                AuditTarget::Switch(*key),
+                reason.as_str(),
+                vec![
+                    ("enabled", enabled.to_string()),
+                    ("revision", revision.to_string()),
+                ],
+            ),
         };
-        Some(Self {
+        Self {
             action,
             target,
             reason,
-            duration,
-        })
+            facts,
+        }
     }
+}
+
+fn service(
+    action: AuditAction,
+    target: AuditTarget,
+    reason: ServiceReason,
+) -> (
+    AuditAction,
+    AuditTarget,
+    &'static str,
+    Vec<(&'static str, String)>,
+) {
+    (action, target, reason.as_str(), Vec::new())
+}
+
+/// The languages a notice was written in, as sent.
+fn locales(texts: &[NoticeText]) -> String {
+    texts
+        .iter()
+        .map(|text| text.locale.as_str())
+        .collect::<Vec<_>>()
+        .join(",")
 }

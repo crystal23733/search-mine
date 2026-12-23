@@ -1,9 +1,6 @@
 pub use liar_admin_protocol::AuditAction;
-use liar_admin_protocol::{
-    AuditOutcome,
-    commands::{CommandResult, SanctionDuration},
-};
-use liar_ops_protocol::Role;
+use liar_admin_protocol::{AuditOutcome, commands::CommandResult};
+use liar_ops_protocol::{Role, service::SwitchKey};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -18,6 +15,9 @@ pub enum AuditTarget {
     Match(Uuid),
     Sanction(Uuid),
     DailyRecord(Uuid),
+    Notice(Uuid),
+    MaintenanceWindow(Uuid),
+    Switch(SwitchKey),
     Permission(&'static str),
 }
 impl AuditTarget {
@@ -31,17 +31,25 @@ impl AuditTarget {
             Self::Match(id) => ("match", id.to_string()),
             Self::Sanction(id) => ("sanction", id.to_string()),
             Self::DailyRecord(id) => ("daily_record", id.to_string()),
+            Self::Notice(id) => ("notice", id.to_string()),
+            Self::MaintenanceWindow(id) => ("maintenance_window", id.to_string()),
+            Self::Switch(key) => ("switch", key.as_str().into()),
             Self::Permission(name) => ("permission", (*name).into()),
         }
     }
 
     /// The target of a stored command row; anything else is not a command's.
     pub fn command(kind: &str, reference: &str) -> Option<Self> {
+        if kind == "switch" {
+            return SwitchKey::parse(reference).map(Self::Switch);
+        }
         let id = Uuid::try_parse(reference).ok()?;
         match kind {
             "account" => Some(Self::Account(id)),
             "sanction" => Some(Self::Sanction(id)),
             "daily_record" => Some(Self::DailyRecord(id)),
+            "notice" => Some(Self::Notice(id)),
+            "maintenance_window" => Some(Self::MaintenanceWindow(id)),
             _ => None,
         }
     }
@@ -58,7 +66,7 @@ pub enum AuditDetail {
     },
     /// The memo is the operator's own note, kept only here.
     Command {
-        duration: Option<SanctionDuration>,
+        facts: Vec<(&'static str, String)>,
         memo: Option<String>,
     },
     Receipt {
@@ -72,10 +80,10 @@ impl AuditDetail {
             Self::None => Value::Object(Map::new()),
             Self::Role(role) => json!({"role": role}),
             Self::RoleChange { from, to } => json!({"from": from, "to": to}),
-            Self::Command { duration, memo } => {
+            Self::Command { facts, memo } => {
                 let mut detail = Map::new();
-                if let Some(duration) = duration {
-                    detail.insert("duration".into(), duration.as_str().into());
+                for (name, value) in facts {
+                    detail.insert((*name).into(), value.as_str().into());
                 }
                 if let Some(memo) = memo {
                     detail.insert("memo".into(), memo.as_str().into());
@@ -165,7 +173,7 @@ impl AuditRecord {
             outcome: AuditOutcome::Requested,
             reason: Some(audited.reason),
             detail: AuditDetail::Command {
-                duration: audited.duration,
+                facts: audited.facts.clone(),
                 memo,
             },
             command_key: Some(command_key),

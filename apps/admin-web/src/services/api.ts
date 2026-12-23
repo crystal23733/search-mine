@@ -24,6 +24,7 @@ import type {
   PasskeyView,
   Role,
   SearchResults,
+  ServiceView,
   SessionView,
 } from "@liar/admin-protocol";
 
@@ -85,6 +86,8 @@ export interface ReadsApi {
   dailyRecords(id: string): Promise<DailyRecord[]>;
   liveRooms(cursor?: string, background?: boolean): Promise<LiveRooms>;
   liveMatches(cursor?: string, background?: boolean): Promise<LiveMatchesView>;
+  /** Notices, maintenance windows and switches, with the game server's admission state. */
+  service(background?: boolean): Promise<ServiceView>;
 }
 /** Changes in the game. Never sent twice on its own: the operator decides to try again. */
 export interface CommandsApi {

@@ -196,6 +196,12 @@ actions! {
     SanctionLifted = "sanction.lift",
     DailyInvalidated = "daily.invalidate",
     DailyRestored = "daily.restore",
+    NoticePublished = "notice.publish",
+    NoticeWithdrawn = "notice.withdraw",
+    MaintenanceScheduled = "maintenance.schedule",
+    MaintenanceCancelled = "maintenance.cancel",
+    MaintenanceEnded = "maintenance.end_now",
+    SwitchChanged = "switch.set",
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -337,9 +343,20 @@ pub fn public_types() -> String {
         ActionReason,
         ReversalReason,
         CommandResult,
+        NoticeKind,
+        NoticeText,
+        ServiceReason,
+        SwitchKey,
         ConsoleCommand,
         CommandSubmission,
         CommandOutcome,
+        ServiceNoticeKind,
+        NoticeState,
+        NoticeView,
+        WindowState,
+        WindowView,
+        SwitchView,
+        ServiceView,
     );
     let actions: Vec<_> = AuditAction::ALL.iter().map(|a| a.as_str()).collect();
     source.push_str(&format!(

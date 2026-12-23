@@ -1,5 +1,8 @@
 use liar_admin_protocol::{CommandSubmission, ConsoleCommand, public_types};
-use liar_ops_protocol::commands::{ActionReason, OpsCommand, ReversalReason, SanctionDuration};
+use liar_ops_protocol::{
+    commands::{ActionReason, OpsCommand, ReversalReason, SanctionDuration},
+    service::{NoticeKind, NoticeText, ServiceReason, SwitchKey},
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -48,6 +51,92 @@ fn pairs() -> Vec<(ConsoleCommand, OpsCommand)> {
             },
         ),
     ];
+    let texts = vec![NoticeText {
+        locale: "en".into(),
+        title: "Maintenance".into(),
+        body: "Back soon.".into(),
+    }];
+    let reason = ServiceReason::PlannedMaintenance;
+    pairs.extend([
+        (
+            ConsoleCommand::NoticePublish {
+                notice_id: id,
+                notice_kind: NoticeKind::Incident,
+                starts_at: None,
+                ends_at: 1_000,
+                texts: texts.clone(),
+                reason,
+            },
+            OpsCommand::NoticePublish {
+                notice_id: id,
+                notice_kind: NoticeKind::Incident,
+                starts_at: None,
+                ends_at: 1_000,
+                texts: texts.clone(),
+                reason,
+            },
+        ),
+        (
+            ConsoleCommand::NoticeWithdraw {
+                notice_id: id,
+                reason,
+            },
+            OpsCommand::NoticeWithdraw {
+                notice_id: id,
+                reason,
+            },
+        ),
+        (
+            ConsoleCommand::MaintenanceSchedule {
+                window_id: id,
+                starts_at: 600,
+                ends_at: 1_200,
+                texts: texts.clone(),
+                reason,
+            },
+            OpsCommand::MaintenanceSchedule {
+                window_id: id,
+                starts_at: 600,
+                ends_at: 1_200,
+                texts,
+                reason,
+            },
+        ),
+        (
+            ConsoleCommand::MaintenanceCancel {
+                window_id: id,
+                reason,
+            },
+            OpsCommand::MaintenanceCancel {
+                window_id: id,
+                reason,
+            },
+        ),
+        (
+            ConsoleCommand::MaintenanceEndNow {
+                window_id: id,
+                reason,
+            },
+            OpsCommand::MaintenanceEndNow {
+                window_id: id,
+                reason,
+            },
+        ),
+        (
+            ConsoleCommand::SwitchSet {
+                key: SwitchKey::BotBackfill,
+                enabled: false,
+                revision: 4,
+                reason: ServiceReason::IncidentResponse,
+            },
+            OpsCommand::SwitchSet {
+                key: SwitchKey::BotBackfill,
+                enabled: false,
+                revision: 4,
+                reason: ServiceReason::IncidentResponse,
+            },
+        ),
+    ]);
     for duration in SanctionDuration::ALL {
         let reason = ActionReason::AbusivePlay;
         pairs.push((
@@ -81,9 +170,9 @@ fn pairs() -> Vec<(ConsoleCommand, OpsCommand)> {
 #[test]
 fn the_console_shape_is_the_ops_command_shape_for_every_command() {
     let pairs = pairs();
-    assert_eq!(pairs.len(), 14);
+    assert_eq!(pairs.len(), 20);
     for (console, ops) in pairs {
-        let wire = serde_json::to_value(console).unwrap();
+        let wire = serde_json::to_value(&console).unwrap();
         assert_eq!(wire, serde_json::to_value(&ops).unwrap());
         assert_eq!(serde_json::from_value::<OpsCommand>(wire).unwrap(), ops);
         assert_eq!(OpsCommand::from(console), ops);
@@ -127,6 +216,17 @@ fn the_console_types_are_exported() {
         "ActionReason",
         "ReversalReason",
         "SanctionView",
+        "NoticeText",
+        "NoticeKind",
+        "ServiceReason",
+        "SwitchKey",
+        "ServiceNoticeKind",
+        "NoticeState",
+        "NoticeView",
+        "WindowState",
+        "WindowView",
+        "SwitchView",
+        "ServiceView",
     ] {
         assert!(source.contains(&format!("export type {name} ")), "{name}");
     }

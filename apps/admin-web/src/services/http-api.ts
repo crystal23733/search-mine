@@ -161,6 +161,7 @@ export function createHttpApi(options: HttpApiOptions): AdminApi {
 
     dashboard: (background) => read("/dashboard", background),
     jobs: () => read("/jobs"),
+    service: (background) => read("/service", background),
     search: (q, after) => {
       const query = new URLSearchParams({ q });
       if (after !== undefined) query.set("after", after);

@@ -6,7 +6,7 @@ use axum::{
 };
 use liar_admin_protocol::{
     AccountDetail, DailyDay, DailyRecord, DashboardView, JobsView, LiveMatchesView, LiveRooms,
-    MatchDetail, SearchResults,
+    MatchDetail, SearchResults, ServiceView,
 };
 use liar_ops_protocol::Permission;
 use serde::Deserialize;
@@ -20,6 +20,16 @@ pub(super) async fn dashboard(
         .admit(&caller, Permission::ReadOperations, RequestKind::Query)
         .await?;
     Ok(Json(app.lookup.dashboard(at.now, app.live.status()).await?))
+}
+
+pub(super) async fn service(
+    State(app): Shared,
+    caller: Caller,
+) -> Result<Json<ServiceView>, Failure> {
+    let (_, at) = app
+        .admit(&caller, Permission::ReadOperations, RequestKind::Query)
+        .await?;
+    Ok(Json(app.lookup.service(at.now, app.live.status()).await?))
 }
 
 pub(super) async fn jobs(State(app): Shared, caller: Caller) -> Result<Json<JobsView>, Failure> {

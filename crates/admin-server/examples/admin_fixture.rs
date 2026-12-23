@@ -24,6 +24,7 @@ use liar_admin_server::{
 use liar_ops_protocol::{
     commands::{CommandReceipt, CommandRequest, CommandResult, OpsCommand},
     live::{LiveMatch, LiveMatches, LiveSeat, SeatConnection},
+    service::NoticeText,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -153,30 +154,44 @@ impl FixtureCommands {
                 .bind(key)
                 .fetch_optional(&self.root)
         };
-        let applied = match request.command {
-            OpsCommand::AccountSuspend { account_id, duration, reason } => {
-                sanction("play_suspension", account_id, duration.days(), reason.as_str()).await
-            }
-            OpsCommand::AccountExcludeRanking { account_id, duration, reason } => {
-                sanction("ranking_exclusion", account_id, duration.days(), reason.as_str()).await
-            }
+        let fail = |_| AdminError::Unavailable;
+        let marked = |row: Option<Uuid>| match row {
+            Some(id) => (CommandResult::Applied, Some(id)),
+            None => (CommandResult::Unchanged, None),
+        };
+        let (result, result_ref) = match request.command.clone() {
+            OpsCommand::AccountSuspend { account_id, duration, reason } => marked(
+                sanction("play_suspension", account_id, duration.days(), reason.as_str())
+                    .await
+                    .map_err(fail)?,
+            ),
+            OpsCommand::AccountExcludeRanking { account_id, duration, reason } => marked(
+                sanction("ranking_exclusion", account_id, duration.days(), reason.as_str())
+                    .await
+                    .map_err(fail)?,
+            ),
             OpsCommand::AccountResetNickname { account_id, reason } => {
                 sqlx::query("UPDATE auth_accounts SET nickname=NULL WHERE id=$1")
                     .bind(account_id)
                     .execute(&self.root)
                     .await
-                    .map_err(|_| AdminError::Unavailable)?;
-                sanction("nickname_reset", account_id, None, reason.as_str()).await
+                    .map_err(fail)?;
+                marked(
+                    sanction("nickname_reset", account_id, None, reason.as_str())
+                        .await
+                        .map_err(fail)?,
+                )
             }
-            OpsCommand::SanctionLift { sanction_id, reason } => {
+            OpsCommand::SanctionLift { sanction_id, reason } => marked(
                 sqlx::query_scalar("UPDATE account_sanctions SET lifted_at=now(),lifted_by_operator=$2,lift_reason_code=$3 WHERE id=$1 AND kind<>'nickname_reset' AND lifted_at IS NULL AND (ends_at IS NULL OR ends_at>now()) RETURNING id")
                     .bind(sanction_id)
                     .bind(actor)
                     .bind(reason.as_str())
                     .fetch_optional(&self.root)
                     .await
-            }
-            OpsCommand::DailyInvalidate { completion_id, reason } => {
+                    .map_err(fail)?,
+            ),
+            OpsCommand::DailyInvalidate { completion_id, reason } => marked(
                 sqlx::query_scalar("INSERT INTO daily_completion_invalidations(completion_id,reason_code,invalidated_at,invalidated_by_operator,command_key) VALUES($1,$2,now(),$3,$4) ON CONFLICT (completion_id) DO UPDATE SET reason_code=$2,invalidated_at=now(),invalidated_by_operator=$3,command_key=$4,restored_at=NULL,restored_by_operator=NULL,restore_reason_code=NULL WHERE daily_completion_invalidations.restored_at IS NOT NULL RETURNING completion_id")
                     .bind(completion_id)
                     .bind(reason.as_str())
@@ -184,33 +199,86 @@ impl FixtureCommands {
                     .bind(key)
                     .fetch_optional(&self.root)
                     .await
-            }
-            OpsCommand::DailyRestore { completion_id, reason } => {
+                    .map_err(fail)?,
+            ),
+            OpsCommand::DailyRestore { completion_id, reason } => marked(
                 sqlx::query_scalar("UPDATE daily_completion_invalidations SET restored_at=now(),restored_by_operator=$2,restore_reason_code=$3 WHERE completion_id=$1 AND restored_at IS NULL RETURNING completion_id")
                     .bind(completion_id)
                     .bind(actor)
                     .bind(reason.as_str())
                     .fetch_optional(&self.root)
                     .await
+                    .map_err(fail)?,
+            ),
+            // The game server's limits and overlap checks are left to its own tests; here a
+            // reused id is the only conflict.
+            OpsCommand::NoticePublish { notice_id, notice_kind, starts_at, ends_at, texts, reason } => {
+                self.notice(notice_id, notice_kind.as_str(), starts_at, ends_at, &texts, reason.as_str(), actor, key)
+                    .await?
             }
-            // The console does not send these yet (#300).
-            OpsCommand::NoticePublish { .. }
-            | OpsCommand::NoticeWithdraw { .. }
-            | OpsCommand::MaintenanceSchedule { .. }
-            | OpsCommand::MaintenanceCancel { .. }
-            | OpsCommand::MaintenanceEndNow { .. }
-            | OpsCommand::SwitchSet { .. } => return Err(AdminError::Invalid),
-        }
-        .map_err(|_| AdminError::Unavailable)?;
+            OpsCommand::MaintenanceSchedule { window_id, starts_at, ends_at, texts, reason } => {
+                let made = self
+                    .notice(window_id, "maintenance", None, ends_at, &texts, reason.as_str(), actor, key)
+                    .await?;
+                if made.0 == CommandResult::Applied {
+                    sqlx::query("INSERT INTO maintenance_windows(id,notice_id,starts_at,ends_at,reason_code,created_by_operator,command_key) VALUES($1,$1,to_timestamp($2),to_timestamp($3),$4,$5,$6)")
+                        .bind(window_id)
+                        .bind(starts_at as f64)
+                        .bind(ends_at as f64)
+                        .bind(reason.as_str())
+                        .bind(actor)
+                        .bind(key)
+                        .execute(&self.root)
+                        .await
+                        .map_err(fail)?;
+                }
+                made
+            }
+            OpsCommand::NoticeWithdraw { notice_id, reason } => {
+                let done: Option<Uuid> = sqlx::query_scalar("UPDATE service_notices SET withdrawn_at=now(),withdrawn_by_operator=$2,withdraw_reason_code=$3 WHERE id=$1 AND kind<>'maintenance' AND withdrawn_at IS NULL AND ends_at>now() RETURNING id")
+                    .bind(notice_id)
+                    .bind(actor)
+                    .bind(reason.as_str())
+                    .fetch_optional(&self.root)
+                    .await
+                    .map_err(fail)?;
+                (if done.is_some() { CommandResult::Applied } else { CommandResult::Unchanged }, Some(notice_id))
+            }
+            OpsCommand::MaintenanceCancel { window_id, reason } => {
+                self.close(window_id, reason.as_str(), actor, true).await?
+            }
+            OpsCommand::MaintenanceEndNow { window_id, reason } => {
+                self.close(window_id, reason.as_str(), actor, false).await?
+            }
+            OpsCommand::SwitchSet { key: switch, enabled, revision, reason } => {
+                let (current, stored): (bool, i64) = sqlx::query_as("SELECT enabled,revision FROM service_switches WHERE key=$1")
+                    .bind(switch.as_str())
+                    .fetch_one(&self.root)
+                    .await
+                    .map_err(fail)?;
+                let result = if stored != revision {
+                    CommandResult::Conflict
+                } else if current == enabled {
+                    CommandResult::Unchanged
+                } else {
+                    sqlx::query("UPDATE service_switches SET enabled=$2,revision=revision+1,reason_code=$3,updated_by_operator=$4,updated_at=now() WHERE key=$1")
+                        .bind(switch.as_str())
+                        .bind(enabled)
+                        .bind(reason.as_str())
+                        .bind(actor)
+                        .execute(&self.root)
+                        .await
+                        .map_err(fail)?;
+                    CommandResult::Applied
+                };
+                (result, None)
+            }
+        };
         let receipt = CommandReceipt {
             command_key: key,
             kind: request.command.kind().into(),
-            result: if applied.is_some() {
-                CommandResult::Applied
-            } else {
-                CommandResult::Unchanged
-            },
-            result_ref: applied,
+            result,
+            result_ref,
             accepted_at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -218,6 +286,80 @@ impl FixtureCommands {
         };
         self.receipts.lock().unwrap().insert(key, receipt.clone());
         Ok(Delivery::Done(receipt))
+    }
+}
+impl FixtureCommands {
+    #[allow(clippy::too_many_arguments)]
+    async fn notice(
+        &self,
+        id: Uuid,
+        kind: &str,
+        starts_at: Option<i64>,
+        ends_at: i64,
+        texts: &[NoticeText],
+        reason: &str,
+        actor: Uuid,
+        key: Uuid,
+    ) -> Result<(CommandResult, Option<Uuid>), AdminError> {
+        let fail = |_| AdminError::Unavailable;
+        let made: Option<Uuid> = sqlx::query_scalar("INSERT INTO service_notices(id,kind,starts_at,ends_at,reason_code,created_by_operator,command_key) VALUES($1,$2,COALESCE(to_timestamp($3),now()),to_timestamp($4),$5,$6,$7) ON CONFLICT DO NOTHING RETURNING id")
+            .bind(id)
+            .bind(kind)
+            .bind(starts_at.map(|at| at as f64))
+            .bind(ends_at as f64)
+            .bind(reason)
+            .bind(actor)
+            .bind(key)
+            .fetch_optional(&self.root)
+            .await
+            .map_err(fail)?;
+        if made.is_none() {
+            return Ok((CommandResult::Conflict, None));
+        }
+        for text in texts {
+            sqlx::query(
+                "INSERT INTO service_notice_texts(notice_id,locale,title,body) VALUES($1,$2,$3,$4)",
+            )
+            .bind(id)
+            .bind(&text.locale)
+            .bind(&text.title)
+            .bind(&text.body)
+            .execute(&self.root)
+            .await
+            .map_err(fail)?;
+        }
+        Ok((CommandResult::Applied, Some(id)))
+    }
+
+    /// Cancels a window not yet started, or ends one under way, and its notice with it.
+    async fn close(
+        &self,
+        id: Uuid,
+        reason: &str,
+        actor: Uuid,
+        cancel: bool,
+    ) -> Result<(CommandResult, Option<Uuid>), AdminError> {
+        let fail = |_| AdminError::Unavailable;
+        let closed: Option<Uuid> = sqlx::query_scalar("UPDATE maintenance_windows SET cancelled_at=CASE WHEN $4 THEN now() END,ended_early_at=CASE WHEN $4 THEN NULL ELSE now() END,ends_at=CASE WHEN $4 THEN ends_at ELSE now() END,closed_by_operator=$2,close_reason_code=$3 WHERE id=$1 AND cancelled_at IS NULL AND ended_early_at IS NULL AND CASE WHEN $4 THEN starts_at>now() ELSE starts_at<=now() AND ends_at>now() END RETURNING id")
+            .bind(id)
+            .bind(actor)
+            .bind(reason)
+            .bind(cancel)
+            .fetch_optional(&self.root)
+            .await
+            .map_err(fail)?;
+        if closed.is_none() {
+            return Ok((CommandResult::Unchanged, Some(id)));
+        }
+        sqlx::query("UPDATE service_notices SET withdrawn_at=CASE WHEN $4 THEN now() END,withdrawn_by_operator=CASE WHEN $4 THEN $2 END,withdraw_reason_code=CASE WHEN $4 THEN $3 END,ends_at=CASE WHEN $4 THEN ends_at ELSE now() END WHERE id=$1")
+            .bind(id)
+            .bind(actor)
+            .bind(reason)
+            .bind(cancel)
+            .execute(&self.root)
+            .await
+            .map_err(fail)?;
+        Ok((CommandResult::Applied, Some(id)))
     }
 }
 impl CommandSender for FixtureCommands {

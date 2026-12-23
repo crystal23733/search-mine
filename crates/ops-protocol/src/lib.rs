@@ -58,9 +58,13 @@ pub enum Permission {
     IssueSanctions,
     /// Measures without an end, and lifting them.
     IssuePermanentSanctions,
+    /// Publishing and withdrawing notices to players.
+    ManageNotices,
+    /// Maintenance windows and feature switches.
+    ManageService,
 }
 impl Permission {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::ReadOwnAccess,
         Self::ManageOwnSessions,
         Self::ManageOwnPasskeys,
@@ -72,6 +76,8 @@ impl Permission {
         Self::ManageOperators,
         Self::IssueSanctions,
         Self::IssuePermanentSanctions,
+        Self::ManageNotices,
+        Self::ManageService,
     ];
     pub const fn required_role(self) -> Role {
         match self {
@@ -80,18 +86,22 @@ impl Permission {
             | Self::ManageOwnPasskeys
             | Self::ReadOperations
             | Self::ReadPlayers => Role::Viewer,
-            Self::ReadOwnAudit | Self::IssueSanctions => Role::Moderator,
+            Self::ReadOwnAudit | Self::IssueSanctions | Self::ManageNotices => Role::Moderator,
             Self::ReadAllAudit
             | Self::ReadOperators
             | Self::ManageOperators
-            | Self::IssuePermanentSanctions => Role::Owner,
+            | Self::IssuePermanentSanctions
+            | Self::ManageService => Role::Owner,
         }
     }
     /// A passkey assertion within the last five minutes, separate from the sign-in itself.
     pub const fn requires_reauth(self) -> bool {
         matches!(
             self,
-            Self::ManageOwnPasskeys | Self::ManageOperators | Self::IssuePermanentSanctions
+            Self::ManageOwnPasskeys
+                | Self::ManageOperators
+                | Self::IssuePermanentSanctions
+                | Self::ManageService
         )
     }
     pub const fn as_str(self) -> &'static str {
@@ -107,6 +117,8 @@ impl Permission {
             Self::ManageOperators => "manage_operators",
             Self::IssueSanctions => "issue_sanctions",
             Self::IssuePermanentSanctions => "issue_permanent_sanctions",
+            Self::ManageNotices => "manage_notices",
+            Self::ManageService => "manage_service",
         }
     }
 }
@@ -137,7 +149,8 @@ mod tests {
                 ReadOperations,
                 ReadPlayers,
                 ReadOwnAudit,
-                IssueSanctions
+                IssueSanctions,
+                ManageNotices
             ]
         );
         assert_eq!(Role::Owner.permissions(), Permission::ALL);
@@ -147,7 +160,12 @@ mod tests {
             .collect();
         assert_eq!(
             sensitive,
-            [ManageOwnPasskeys, ManageOperators, IssuePermanentSanctions]
+            [
+                ManageOwnPasskeys,
+                ManageOperators,
+                IssuePermanentSanctions,
+                ManageService
+            ]
         );
     }
 

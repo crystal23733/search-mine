@@ -281,6 +281,8 @@ export function Operators() {
                     <td>
                       {own ? (
                         <span class="caption">{t("operators.own")}</span>
+                      ) : operator.status === "disabled" ? (
+                        <span class="caption">{t("operators.rejoin")}</span>
                       ) : (
                         operator.status === "active" && (
                           <div class="table__actions">

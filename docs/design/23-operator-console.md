@@ -291,6 +291,22 @@ sequenceDiagram
     Api-->>Web: 세션 쿠키 발급
 ```
 
+**비활성 운영자의 복귀 ([#319](https://github.com/crystal23733/search-mine/issues/319)).** 운영자는 지우지 않고 비활성화하므로, 실수로 비활성화했거나 패스키를 모두 잃은 운영자는 owner의 새 초대로 같은 운영자 기록에 돌아온다. 별도 "다시 켜기" 버튼은 두지 않는다. 버튼으로 되살리면 비활성화의 이유였을 수 있는 예전 패스키(잃어버린 기기)가 다시 통하기 때문이다.
+
+- **판정**: Google 확인 뒤 subject digest가 가리키는 운영자와 초대 유무로 정한다.
+
+| 초대 | digest가 가리키는 운영자 | 결과 |
+|---|---|---|
+| 없음 | 활성 | 패스키 확인(로그인) |
+| 없음 | 없음·비활성 | 거절 `not_allowed`(지금과 같다. 모르는 사람과 구분하지 않는다) |
+| 있음 | 없음 | 패스키 등록(새 운영자) |
+| 있음 | 비활성 | 패스키 등록(복귀) |
+| 있음 | 활성 | 거절 `already_registered` |
+
+- **복귀 등록**: 한 transaction에서 등록 거래가 가리키는 운영자가 아직 비활성인지 다시 확인한다. 그 사이 상태가 바뀌었으면 `invitation_invalid`로 거절한다. 그다음 같은 운영자 ID를 초대 역할의 `active`로 바꾸고(`disabled_at` 비움, revision 증가), 표시 이름을 새로 입력한 값으로 바꾸고, 예전 패스키를 모두 지우고 새 패스키 하나만 넣는다. 초대를 소비하고 세션을 발급한다. 감사는 `operator.enrolled` 대신 `operator.reactivated`(대상 운영자, 초대, 역할)다. Google 계정 연결(identity)은 그대로 두고, digest 키가 바뀌었으면 로그인과 같이 현재 키로 갱신한다.
+- **화면**: 등록 화면은 새 운영자와 같다. 운영자 관리의 비활성 행에 "새 초대 코드로 같은 Google 계정을 쓰면 이 기록으로 돌아옵니다."를 보인다. 감사 화면은 새 동작 이름을 보인다.
+- **DB 권한**: `liar_admin_auth`에 `ops_admin.operators(display_name)` UPDATE를 더한다(`deploy/admin/admin-grants.sql`). 운영 반영 뒤 `admin run --rm db-setup`이 필요하다.
+
 ### 로그인과 세션
 
 ```mermaid
@@ -965,7 +981,7 @@ erDiagram
 
 - `ops_admin`의 시각은 기존 게임 인증 테이블과 같은 UTC epoch 초(`bigint`)다.
 - 패스키 확인 상태는 서버만 읽는다. 상태는 한 번 꺼내면 비워지므로 같은 challenge를 두 번 쓸 수 없다.
-- 운영자는 물리 삭제하지 않고 `disabled`로 바꾼다. 감사의 `operator_id`가 계속 의미를 가진다.
+- 운영자는 물리 삭제하지 않고 `disabled`로 바꾼다. 감사의 `operator_id`가 계속 의미를 가진다. 새 초대로 복귀하면 같은 행이 다시 `active`가 된다(#319). 그래서 인증 거래의 `operator_id`는 패스키 로그인 단계에서는 꼭 있어야 하고, 패스키 등록 단계에서는 돌아오는 운영자일 때만 있으며, Google 단계에서는 없어야 한다(`202612240007_operator_rejoin.sql`).
 - `operator_audit_events`는 append-only다. 쓰기 역할은 INSERT/SELECT만 가지고 UPDATE/DELETE 권한이 없다. 보존 기간이 지난 행은 owner 권한 정리 작업만 지운다.
 - 거절된 로그인은 subject digest를 감사에 남기지 않는다. 허용 목록 밖 사람의 식별자를 쌓지 않기 위해서다.
 

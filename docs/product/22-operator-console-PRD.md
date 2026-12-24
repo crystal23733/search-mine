@@ -62,7 +62,7 @@ KR3은 실제 신고량이 있어야 측정된다. 측정 전에는 달성으로
 
 | ID | 기능 | 핵심 조건 |
 |---|---|---|
-| FR19 | 운영자 접근·계정·감사 | Tailscale 사설 HTTPS만, Google `openid` 허용 목록 + 패스키, CLI 최초 owner·owner 초대, viewer/moderator/owner, 5분 재인증, 세션 철회, 마지막 owner 보호, append-only 감사·조회 |
+| FR19 | 운영자 접근·계정·감사 | Tailscale 사설 HTTPS만, Google `openid` 허용 목록 + 패스키, CLI 최초 owner·owner 초대(비활성 운영자는 새 초대로 같은 기록에 복귀), viewer/moderator/owner, 5분 재인증, 세션 철회, 마지막 owner 보호, append-only 감사·조회 |
 | FR20 | 운영 조회 | 실시간 대시보드(관측 시각·unavailable 구분), 익명 NSM/D7, 이용자 검색·상세(최소 필드), 매치·데일리 조회, 작업·격리 현황. seed·credential·identity 미노출, 격리 중 이용자 조회 거절 |
 | FR21 | 제재·기록 관리 | 닉네임 초기화, 정지 1/3/7/30일·영구(owner), 순위 제외, 데일리 기록 무효화/복원, 해제. 게임 서버 SanctionGate가 모든 입장 경로에서 집행, 진행 판 유지, 8언어 안내, 권리 보존 |
 | FR22 | 신고 | 같은 매치(24시간)·같은 방 상대만, 사유 코드 4종, 공개 문자열 스냅샷, 중복 합침·하루 10건, 자동 제재 없음, 신고 큐 처리 |

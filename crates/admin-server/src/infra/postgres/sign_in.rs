@@ -121,6 +121,10 @@ impl SignInStore for PgStore {
                     (FlowStage::Assert, Some(operator), Admission::Assert)
                 }
                 (Some(_), None) => (FlowStage::Register, None, Admission::Register),
+                // A disabled operator comes back through a new invitation, with a new passkey.
+                (Some(_), Some((operator, false))) => {
+                    (FlowStage::Register, Some(operator), Admission::Register)
+                }
                 (invitation, known) => {
                     let reason = if invitation.is_some() {
                         "already_registered"
@@ -294,34 +298,52 @@ impl SignInStore for PgStore {
         Box::pin(async move {
             let mut tx = self.begin().await?;
             lock_membership(&mut tx).await?;
-            let row: Option<(Option<Uuid>, Vec<u8>, i32)> = sqlx::query_as(
-                "DELETE FROM ops_admin.operator_auth_transactions WHERE id=$1 AND stage='passkey_register' AND expires_at>$2 RETURNING invitation_id,subject_digest,digest_key_version",
+            let row: Option<RegisterFlow> = sqlx::query_as(
+                "DELETE FROM ops_admin.operator_auth_transactions WHERE id=$1 AND stage='passkey_register' AND expires_at>$2 RETURNING invitation_id,operator_id,subject_digest,digest_key_version",
             )
             .bind(enrollment.flow)
             .bind(at.now)
             .fetch_optional(&mut *tx)
             .await
             .map_err(db)?;
-            let (invitation, digest, version) = row.ok_or(AdminError::PasskeyRejected)?;
+            let (invitation, returning, digest, version) =
+                row.ok_or(AdminError::PasskeyRejected)?;
             let (invitation, role) = usable_invitation(&mut tx, None, invitation, at.now).await?;
-            let operator = enrollment.flow;
-            sqlx::query("INSERT INTO ops_admin.operators(id,display_name,role,status,created_by,created_at) SELECT $1,$2,role,'active',created_by,$3 FROM ops_admin.operator_invitations WHERE id=$4")
-                .bind(operator)
-                .bind(&enrollment.display_name)
-                .bind(at.now)
-                .bind(invitation)
-                .execute(&mut *tx)
-                .await
-                .map_err(db)?;
-            sqlx::query("INSERT INTO ops_admin.operator_identities(id,operator_id,provider,subject_digest,digest_key_version,linked_at) VALUES($1,$2,'google',$3,$4,$5)")
-                .bind(Uuid::new_v4())
-                .bind(operator)
-                .bind(digest)
-                .bind(version)
-                .bind(at.now)
-                .execute(&mut *tx)
-                .await
-                .map_err(unique)?;
+            let (operator, action) = match returning {
+                None => {
+                    let operator = enrollment.flow;
+                    sqlx::query("INSERT INTO ops_admin.operators(id,display_name,role,status,created_by,created_at) SELECT $1,$2,role,'active',created_by,$3 FROM ops_admin.operator_invitations WHERE id=$4")
+                        .bind(operator)
+                        .bind(&enrollment.display_name)
+                        .bind(at.now)
+                        .bind(invitation)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(db)?;
+                    sqlx::query("INSERT INTO ops_admin.operator_identities(id,operator_id,provider,subject_digest,digest_key_version,linked_at) VALUES($1,$2,'google',$3,$4,$5)")
+                        .bind(Uuid::new_v4())
+                        .bind(operator)
+                        .bind(digest)
+                        .bind(version)
+                        .bind(at.now)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(unique)?;
+                    (operator, AuditAction::OperatorEnrolled)
+                }
+                Some(operator) => {
+                    rejoin(
+                        &mut tx,
+                        operator,
+                        invitation,
+                        &enrollment.display_name,
+                        &digest,
+                        version,
+                    )
+                    .await?;
+                    (operator, AuditAction::OperatorReactivated)
+                }
+            };
             insert_passkey(
                 &mut tx,
                 operator,
@@ -338,12 +360,53 @@ impl SignInStore for PgStore {
                 .await
                 .map_err(db)?;
             sessions::insert(&mut tx, operator, &enrollment.session).await?;
-            let record =
-                AuditRecord::succeeded(at.request_id, operator, AuditAction::OperatorEnrolled)
-                    .on(AuditTarget::Invitation(invitation))
-                    .with(AuditDetail::Role(role));
+            let record = AuditRecord::succeeded(at.request_id, operator, action)
+                .on(AuditTarget::Invitation(invitation))
+                .with(AuditDetail::Role(role));
             audit::write(&mut tx, &record, at.now).await?;
             tx.commit().await.map_err(db)
         })
     }
+}
+
+/// A taken registration: its invitation, the operator it brings back if any, and the digest.
+type RegisterFlow = (Option<Uuid>, Option<Uuid>, Vec<u8>, i32);
+
+/// Brings a disabled operator back under the invitation's role, with only the passkey being
+/// registered now. Someone else's change since the Google step refuses the whole enrollment.
+async fn rejoin(
+    tx: &mut PgConnection,
+    operator: Uuid,
+    invitation: Uuid,
+    display_name: &str,
+    digest: &[u8],
+    version: i32,
+) -> Result<(), AdminError> {
+    let returned = sqlx::query(
+        "UPDATE ops_admin.operators o SET status='active',disabled_at=NULL,role=i.role,display_name=$3,revision=o.revision+1
+         FROM ops_admin.operator_invitations i WHERE o.id=$1 AND o.status='disabled' AND i.id=$2",
+    )
+    .bind(operator)
+    .bind(invitation)
+    .bind(display_name)
+    .execute(&mut *tx)
+    .await
+    .map_err(db)?;
+    if returned.rows_affected() != 1 {
+        return Err(AdminError::InvitationInvalid);
+    }
+    // The lost or replaced authenticator stops working with this enrollment.
+    sqlx::query("DELETE FROM ops_admin.operator_passkeys WHERE operator_id=$1")
+        .bind(operator)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    sqlx::query("UPDATE ops_admin.operator_identities SET subject_digest=$2,digest_key_version=$3 WHERE operator_id=$1 AND digest_key_version<>$3")
+        .bind(operator)
+        .bind(digest)
+        .bind(version)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    Ok(())
 }

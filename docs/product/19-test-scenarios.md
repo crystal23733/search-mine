@@ -625,7 +625,7 @@ TS15/16/18/19/20/21/26/28/31/35/36: 허용context source/locked빌드·secret제
 
 - 목적/전제: 활성 owner 없음/있음, viewer·moderator·owner 각 1명. 우선도 Critical.
 - 행동/결과: ① 활성 owner가 없을 때만 bootstrap CLI가 30분 owner 초대를 만들고 코드를 1회 출력. ② owner 초대 → 새 운영자가 Google+패스키로 한 transaction에 등록, 초대 소비. ③ 역할 매트릭스의 모든 API를 세 역할로 호출 → 허용/403이 표와 정확히 일치, 403도 감사. ④ 재인증 필요 동작을 6분 전 인증 세션으로 호출 → 재인증 요구, 새 assertion 뒤 성공.
-- 예외/경계: 사용/만료 초대 재사용 거절, 같은 Google subject의 두 번째 운영자 등록 거절. 마지막 owner 강등·자기 역할 변경 거절. 역할 변경 즉시 대상 세션 철회. 동시 역할 변경 revision 충돌 거절. 화면 버튼을 숨겨도 서버가 판정한다.
+- 예외/경계: 사용/만료 초대 재사용 거절, 같은 Google subject의 두 번째 운영자 등록 거절(활성 운영자). 비활성 운영자는 새 초대로 같은 운영자 ID에 초대 역할로 돌아오고 예전 패스키는 지워진다(#319). 등록 중 상태가 바뀌면 거절. 마지막 owner 강등·자기 역할 변경 거절. 역할 변경 즉시 대상 세션 철회. 동시 역할 변경 revision 충돌 거절. 화면 버튼을 숨겨도 서버가 판정한다.
 - 테스트 경계: InvitationService/Permission/AuditService · 실PG·HTTP·CLI.
 
 ## TS48: 운영 조회와 최소 정보 (US21/US22)

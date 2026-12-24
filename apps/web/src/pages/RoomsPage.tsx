@@ -18,6 +18,8 @@ import { RestrictionNotice } from "../ui/organisms/RestrictionNotice";
 import { ServiceBlockNote } from "../ui/molecules/ServiceBlockNote";
 import { refusalKey, type ServiceBlock } from "../services/service-status";
 import { useRefusalRefresh, useServiceBlock } from "../ui/useServiceStatus";
+import { ReportButton } from "../ui/organisms/ReportButton";
+import { memberSubjects, standingSubjects } from "../services/reports/subjects";
 
 const joinError = (error: RoomWireError) => {
   const refused = refusalKey(error);
@@ -37,6 +39,8 @@ const joinError = (error: RoomWireError) => {
     case "capacity":
     case "rate_limited":
       return "queue.limit";
+    case "room_closed_by_operator":
+      return "rooms.closedByOperator";
     default:
       return "queue.error";
   }
@@ -163,6 +167,7 @@ function RoomsExperience({ port }: { port: RoomPort }) {
               result={room.result_summary.result}
               seat={room.round.seat}
               failed={room.result_summary.recording === "failed"}
+              reports={standingSubjects(room)}
             />
           ) : (
             room.round &&
@@ -408,6 +413,9 @@ function RoomLobby({
     room.phase === "waiting" &&
     room.members.length >= 2 &&
     room.members.every((member) => member.ready);
+  const reports = new Map(
+    memberSubjects(room).map((subject) => [subject.context.seat, subject]),
+  );
   const identity = () => ({
     request_id: crypto.randomUUID(),
     room_id: room.room_id,
@@ -420,6 +428,9 @@ function RoomLobby({
         {t(`rooms.${room.phase}`)} · {room.members.length}/
         {room.options.capacity} · {t(`rooms.${room.options.visibility}`)}
       </output>
+      {room.closing && (
+        <output class="rooms-closing">{t("rooms.closing")}</output>
+      )}
       {room.start_error && <p role="alert">{t(joinError(room.start_error))}</p>}
       {room.phase === "playing" && !room.round && (
         <output>{t("rooms.waitNext")}</output>
@@ -444,6 +455,14 @@ function RoomLobby({
               >
                 {t("rooms.kick", { name: member.nickname })}
               </Button>
+            )}
+            {reports.has(member.seat) && (
+              <ReportButton
+                // A seat taken by someone else starts a new report.
+                key={member.nickname}
+                subject={reports.get(member.seat)!}
+                name={member.nickname}
+              />
             )}
           </li>
         ))}

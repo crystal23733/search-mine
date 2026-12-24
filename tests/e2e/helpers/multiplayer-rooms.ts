@@ -81,6 +81,23 @@ export function registerMultiplayerRoomTests(
       await expect(
         host.getByText("Guest Player", { exact: true }),
       ).toBeVisible();
+      // Between rounds a member is reported by name; the host also by room name.
+      await guest
+        .getByRole("button", { name: "Report é探偵", exact: true })
+        .click();
+      const report = guest.getByRole("dialog", { name: "Report é探偵" });
+      await expect(report.getByRole("radio")).toHaveCount(2);
+      await report.getByRole("radio", { name: "Offensive room name" }).check();
+      await report.getByRole("button", { name: "Send report" }).click();
+      await expect(guest.getByText("Report received.")).toBeVisible();
+      await expect(
+        guest.getByRole("button", { name: "é探偵 reported" }),
+      ).toBeFocused();
+      expect(
+        await guest.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      ).toBe(true);
       await host.getByRole("button", { name: "Ready", exact: true }).click();
       await expect(
         guest
@@ -94,6 +111,10 @@ export function registerMultiplayerRoomTests(
         .click();
       for (const page of [host, guest])
         await expect(page.getByRole("gridcell")).toHaveCount(9);
+      // Nobody is reported while a round is played.
+      await expect(guest.getByRole("button", { name: /^Report / })).toHaveCount(
+        0,
+      );
       await advance(host, 3);
       await expect(host.getByText(/^Time remaining /)).toBeVisible();
       const takeover = await one.newPage();
@@ -118,6 +139,21 @@ export function registerMultiplayerRoomTests(
       }
       await guest.reload();
       await expect(guest.getByText("Rank 2", { exact: true })).toBeVisible();
+      // A saved round's players are reported for play from its standings.
+      await guest
+        .getByRole("button", {
+          name: "Report é探偵 from this round",
+          exact: true,
+        })
+        .click();
+      const round = guest.getByRole("dialog", {
+        name: "Report é探偵 from this round",
+      });
+      await round
+        .getByRole("radio", { name: "Play that disrupts a game" })
+        .check();
+      await round.getByRole("button", { name: "Send report" }).click();
+      await expect(guest.getByText("Report received.")).toBeVisible();
       await expect(
         guest.getByRole("heading", { name: "Private race" }),
       ).toBeVisible();

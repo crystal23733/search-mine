@@ -13,6 +13,8 @@ import { ResultArtwork } from "../ui/atoms/ResultArtwork";
 import { Card } from "../ui/atoms/Card";
 import { MatchLayout } from "../ui/templates/MatchLayout";
 import { roundMessage, roundOutcome } from "./round-outcome";
+import type { ReportSubject } from "../services/reports/subjects";
+import { ReportButton } from "../ui/organisms/ReportButton";
 
 export function RoomRound({
   room,
@@ -200,12 +202,27 @@ export function RoundStandings({
   result,
   seat,
   failed,
+  reports = [],
 }: {
   result: RoundResult;
   seat: number;
   failed: boolean;
+  /** The players of a saved round who may be reported, by their round seat. */
+  reports?: ReportSubject[];
 }) {
   const { t } = useUi();
+  const place = (entry: RoundResult["standings"][number]) =>
+    entry.forfeited
+      ? t("rooms.dnf")
+      : entry.rank === null
+        ? ""
+        : t(
+            result.standings.filter((standing) => standing.rank === entry.rank)
+              .length > 1
+              ? "rooms.tied"
+              : "rooms.rank",
+            { rank: entry.rank },
+          );
   return (
     <Card class="rooms-results">
       <ResultArtwork outcome={roundOutcome(result, seat)} />
@@ -213,31 +230,36 @@ export function RoundStandings({
       <p>{t(roundMessage(result))}</p>
       {failed && <p role="alert">{t("queue.recording.failed")}</p>}
       <ul class="rooms-list">
-        {result.standings.map((entry) => (
-          <li class="rooms-row" key={entry.seat}>
-            <span>
-              <strong>{entry.nickname ?? t("rooms.anonymous")}</strong>
-              {entry.seat === seat && ` (${t("match.you")})`}
-            </span>
-            <span>
-              {entry.forfeited
-                ? t("rooms.dnf")
-                : entry.rank === null
-                  ? ""
-                  : t(
-                      result.standings.filter(
-                        (standing) => standing.rank === entry.rank,
-                      ).length > 1
-                        ? "rooms.tied"
-                        : "rooms.rank",
-                      { rank: entry.rank },
-                    )}
-            </span>
-            <span>
-              {t("daily.progress")} {entry.opened_safe}
-            </span>
-          </li>
-        ))}
+        {result.standings.map((entry) => {
+          const report = reports.find(
+            (subject) => subject.context.seat === entry.seat,
+          );
+          return (
+            <li class="rooms-row" key={entry.seat}>
+              <span>
+                <strong>{entry.nickname ?? t("rooms.anonymous")}</strong>
+                {entry.seat === seat && ` (${t("match.you")})`}
+              </span>
+              <span>{place(entry)}</span>
+              <span>
+                {t("daily.progress")} {entry.opened_safe}
+              </span>
+              {report && (
+                <ReportButton
+                  subject={report}
+                  round
+                  // Hidden names are told apart by their place.
+                  name={
+                    entry.nickname ??
+                    [t("rooms.anonymous"), place(entry)]
+                      .filter(Boolean)
+                      .join(" · ")
+                  }
+                />
+              )}
+            </li>
+          );
+        })}
       </ul>
     </Card>
   );

@@ -5,6 +5,8 @@ import { roomCode } from "../services/online/invitation";
 import { OnlineController } from "../services/online/controller";
 import { RECONNECT_BUDGET_MS } from "../services/online/reconnect";
 import { useUi } from "../ui/context";
+import { ReportButton } from "../ui/organisms/ReportButton";
+import { opponentSubject } from "../services/reports/subjects";
 import { useSnapshot } from "../ui/useSnapshot";
 import { Button } from "../ui/atoms/Button";
 import { Card } from "../ui/atoms/Card";
@@ -116,6 +118,10 @@ function OnlineSession({
       ? `${t("match.bot")}${state.difficulty ? ` · ${t(`match.${state.difficulty}`)}` : ""}`
       : t("queue.human");
   useRefusalRefresh(state.error);
+  const reportable = opponentSubject(state);
+  const report = reportable && (
+    <ReportButton subject={reportable} name={t("queue.human")} />
+  );
   const error =
     refusalKey(state.error) ??
     (state.error === "invalid_code"
@@ -168,6 +174,7 @@ function OnlineSession({
           ownName={nickname}
           onAgain={() => void controller.start()}
           againLabel={mode === "friends" ? t("friends.again") : undefined}
+          report={report}
         />
       ) : state.view?.result ? (
         <OnlineResult
@@ -177,6 +184,7 @@ function OnlineSession({
           recording={state.recording}
           onAgain={() => void controller.start()}
           againLabel={mode === "friends" ? t("friends.again") : undefined}
+          report={report}
         />
       ) : state.view ? (
         <MatchLayout

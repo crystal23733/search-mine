@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import type { PersonalResult as StoredResult } from "@liar/protocol";
 import { useUi } from "../context";
 import { Card } from "../atoms/Card";
@@ -10,12 +11,15 @@ export function PersonalResult({
   onAgain,
   againLabel,
   historyLink = true,
+  report,
 }: {
   result: StoredResult;
   ownName: string;
   onAgain(): void;
   againLabel?: string;
   historyLink?: boolean;
+  /** Reporting the opponent of the match this result belongs to. */
+  report?: ComponentChildren;
 }) {
   const { t, locale } = useUi();
   const number = (value: number) => new Intl.NumberFormat(locale).format(value);
@@ -60,6 +64,7 @@ export function PersonalResult({
           {t("home")}
         </NavLink>
       </div>
+      {report && <div class="result-report">{report}</div>}
     </section>
   );
 }

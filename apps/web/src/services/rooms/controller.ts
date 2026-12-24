@@ -135,9 +135,15 @@ export class RoomsController {
         attempt.signal,
       );
       if (!attempt.signal.aborted) this.accept(room);
-    } catch {
-      if (!attempt.signal.aborted && !this.state.error)
-        this.update({ error: "unavailable" });
+    } catch (cause) {
+      if (attempt.signal.aborted) return;
+      // The server says this once, after an operator closed the room the account was in.
+      if (
+        cause instanceof RoomFailure &&
+        cause.code === "room_closed_by_operator"
+      )
+        this.update({ room: null, error: cause.code });
+      else if (!this.state.error) this.update({ error: "unavailable" });
     } finally {
       if (this.roomRead === attempt) this.roomRead = null;
     }

@@ -11,11 +11,15 @@ import { createLearning } from "../services/learning";
 import { matchId, view, personalResult } from "../../test/online-fixture";
 import type { AppServices } from "../services/ports";
 import type { OnlineEvent, LobbyResponse } from "@liar/protocol";
+import {
+  serviceAnswer,
+  serviceStatusStub,
+} from "../../test/service-status-stub";
 // Cold route loading is exercised by the production browser tests.
 beforeAll(async () => {
   await import("./QueuePage");
 });
-async function queueScenario() {
+async function queueScenario(extra: Partial<AppServices> = {}) {
   const transport: AuthTransport = {
     bootstrap: async () => ({
       account: { id: matchId, nickname: "探偵" },
@@ -100,6 +104,7 @@ async function queueScenario() {
       })),
       connect,
     },
+    ...extra,
   };
   window.history.replaceState(null, "", "/en/queue");
   const mounted = render(<App services={services} />);
@@ -353,5 +358,54 @@ test("recovered queue keeps opponent grace through locale and holds activity unt
     expect(close).toHaveBeenCalled();
   } finally {
     dispose();
+  }
+});
+
+test("a saved match against a person can be reported from its result, never while it is played", async () => {
+  const service = serviceStatusStub();
+  service.answer(serviceAnswer());
+  const send = vi.fn(async () => {});
+  const s = await queueScenario({ service, reports: { send } });
+  const report = () =>
+    screen.queryByRole("button", { name: "Report Opponent" });
+  const end = (server_seq: number, recording: "pending" | "saved") =>
+    s.emit({
+      v: 1,
+      match_id: matchId,
+      server_seq,
+      server_time_ms: 0,
+      payload: {
+        type: "match_end",
+        view: {
+          ...view(),
+          phase: "finished",
+          revision: server_seq,
+          result: { reason: "timeout", outcome: "win", completed: true },
+        },
+        recording,
+      },
+    });
+  try {
+    expect(report()).toBeNull();
+    end(2, "pending");
+    await screen.findByTestId("recording");
+    expect(report()).toBeNull();
+    end(3, "saved");
+    await waitFor(() => expect(report()).toBeTruthy());
+    fireEvent.click(report()!);
+    fireEvent.click(screen.getByRole("radio", { name: "Suspected cheating" }));
+    // Only play can be reported in a 1:1 match: no name is ever shown there.
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Send report" }));
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledWith(
+        { accountId: matchId, revision: s.auth.revision() },
+        { kind: "match", match_id: matchId, seat: 1 },
+        "cheating_suspected",
+        expect.any(AbortSignal),
+      ),
+    );
+  } finally {
+    s.dispose();
   }
 });

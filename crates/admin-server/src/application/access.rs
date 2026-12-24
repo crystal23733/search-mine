@@ -175,8 +175,10 @@ impl AccessService {
             .store
             .passkey_flow(browser.hash(), FlowStage::Register, at.now)
             .await?;
-        // The flow id becomes the operator id, which the authenticator stores as the user handle.
-        let challenge = self.passkeys.start_registration(flow.id, &name, &[])?;
+        // The flow id becomes a new operator's id, which the authenticator stores as the user
+        // handle; a returning operator keeps the id they had.
+        let user = flow.operator.unwrap_or(flow.id);
+        let challenge = self.passkeys.start_registration(user, &name, &[])?;
         self.store.save_flow_state(flow.id, challenge.state).await?;
         Ok(challenge.options)
     }

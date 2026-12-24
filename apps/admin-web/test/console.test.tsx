@@ -240,6 +240,21 @@ describe("operators", () => {
       screen.queryByRole("button", { name: /역할 변경|비활성화/ }),
     ).toBeNull();
     expect(screen.getByText(/비활성 · /)).toBeTruthy();
+    // The way back is a new invitation, not a button.
+    const row = screen.getByRole("row", { name: /퇴사자/ });
+    expect(
+      within(row).getByText(
+        "새 초대 코드로 같은 Google 계정을 등록하면 이 기록으로 돌아옵니다",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("tells before disabling how the operator can come back", async () => {
+    await show({}, "/operators");
+    await press("야간 담당 비활성화");
+    expect(dialog().getByText(/새 초대 코드/).textContent).toBe(
+      "되돌리려면 새 초대 코드를 보내세요. 같은 Google 계정으로 등록하면 이 기록으로 돌아오고 예전 패스키는 지워집니다. 감사 기록은 그대로 남습니다.",
+    );
   });
 
   it("asks for a passkey before a change and sends the revision that was shown", async () => {

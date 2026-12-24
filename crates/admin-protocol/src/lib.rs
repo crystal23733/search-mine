@@ -185,6 +185,7 @@ actions! {
     OperatorInvited = "operator.invited",
     OperatorRoleChanged = "operator.role_changed",
     OperatorDisabled = "operator.disabled",
+    OperatorReactivated = "operator.reactivated",
     PasskeyAdded = "passkey.added",
     PasskeyRemoved = "passkey.removed",
     SessionRevoked = "session.revoked",

@@ -24,6 +24,7 @@
 | [#264](https://github.com/crystal23733/search-mine/issues/264) | 인증·역할·감사 서버, `ops_admin` DB, 권한·DTO 계약 | 병합·[검증](../verification/264-operator-access-server.md) |
 | [#265](https://github.com/crystal23733/search-mine/issues/265) | 로그인·운영자 관리·내 계정·감사 화면 | 병합·[검증](../verification/265-operator-access-web.md) |
 | [#266](https://github.com/crystal23733/search-mine/issues/266) | 독립 배포·Tailscale·DB 역할·runbook | 병합·[검증](../verification/266-operator-deployment.md)·[절차](operator-console.md) |
+| [#319](https://github.com/crystal23733/search-mine/issues/319) | 비활성 운영자가 새 초대로 같은 계정에 돌아오기 | [검증](../verification/319-operator-rejoin.md) |
 
 **P2 진행:** 조회를 네 이슈로 나눈다. 화면(#273)은 세 API가 모두 병합된 뒤 시작한다.
 

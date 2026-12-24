@@ -1,6 +1,7 @@
 //! TS46, TS47 and TS55: operator access against real PostgreSQL with the restricted role.
 mod support;
 use axum::http::header;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use liar_admin_server::{domain::InvitationCode, ports::OperatorStore};
 use serde_json::json;
 use sqlx::Row;
@@ -567,6 +568,238 @@ async fn invitations_enroll_one_person_once_and_die_with_their_issuer() {
         )
         .await
         .error(400, "invitation_invalid");
+    harness.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL; executed in database CI"]
+async fn a_disabled_operator_returns_through_a_new_invitation_with_a_new_passkey_only() {
+    let harness = Harness::new().await;
+    let mut owner = harness.owner().await;
+    let subject = "returning-subject";
+    owner.reauthenticate().await;
+    let first = owner
+        .post("/api/operators/invitations", json!({"role": "viewer"}))
+        .await
+        .ok();
+    let mut old_device = harness.browser();
+    let id = old_device
+        .enroll(first["code"].as_str().unwrap(), subject, "예전 이름")
+        .await["operator_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let operator: Uuid = id.parse().unwrap();
+    let old_passkey: Vec<u8> = sqlx::query_scalar(
+        "SELECT credential_id FROM ops_admin.operator_passkeys WHERE operator_id=$1",
+    )
+    .bind(operator)
+    .fetch_one(&harness.root)
+    .await
+    .unwrap();
+    owner
+        .post(
+            &format!("/api/operators/{id}/disable"),
+            json!({"revision": 1}),
+        )
+        .await
+        .ok();
+    // Signing in without an invitation stays refused like a stranger.
+    assert!(
+        old_device
+            .sign_in(subject)
+            .await
+            .location()
+            .ends_with("result=denied")
+    );
+
+    // Two invitations reach the passkey step while the operator is still disabled.
+    harness.clock.advance(1);
+    owner.reauthenticate().await;
+    let back = owner
+        .post("/api/operators/invitations", json!({"role": "moderator"}))
+        .await
+        .ok();
+    let late = owner
+        .post("/api/operators/invitations", json!({"role": "owner"}))
+        .await
+        .ok();
+    let (mut new_device, mut other_device) = (harness.browser(), harness.browser());
+    for (browser, invitation) in [(&mut new_device, &back), (&mut other_device, &late)] {
+        let started = browser
+            .post(
+                "/api/auth/invitations/redeem",
+                json!({"code": invitation["code"]}),
+            )
+            .await
+            .ok();
+        assert_eq!(
+            browser.provider(&started, subject).await.location(),
+            format!("{ORIGIN}/login?result=enroll")
+        );
+    }
+    // The new authenticator files the passkey under the operator id they always had.
+    let options = new_device
+        .post(
+            "/api/auth/passkey/register/options",
+            json!({"display_name": "돌아온 사람"}),
+        )
+        .await
+        .ok();
+    assert_eq!(
+        options["options"]["publicKey"]["user"]["id"],
+        json!(URL_SAFE_NO_PAD.encode(operator.as_bytes()))
+    );
+    assert_eq!(
+        new_device.finish_enrollment("돌아온 사람").await.status,
+        204
+    );
+    // The other one finds the operator active again and changes nothing.
+    other_device
+        .finish_enrollment("두 번째")
+        .await
+        .error(400, "invitation_invalid");
+
+    let session = new_device.get("/api/session").await.ok();
+    assert_eq!(
+        session["operator_id"],
+        json!(id),
+        "the same operator record"
+    );
+    assert_eq!(session["role"], json!("moderator"));
+    assert_eq!(session["display_name"], json!("돌아온 사람"));
+    assert_eq!(harness.count("operators").await, 2);
+    let passkeys: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT credential_id FROM ops_admin.operator_passkeys WHERE operator_id=$1",
+    )
+    .bind(operator)
+    .fetch_all(&harness.root)
+    .await
+    .unwrap();
+    assert_eq!(passkeys.len(), 1);
+    assert_ne!(
+        passkeys[0], old_passkey,
+        "the lost device's passkey is gone"
+    );
+    let consumed: Vec<bool> = sqlx::query_scalar(
+        "SELECT consumed_at IS NOT NULL FROM ops_admin.operator_invitations WHERE role IN ('moderator','owner') AND created_by IS NOT NULL ORDER BY created_at, role",
+    )
+    .fetch_all(&harness.root)
+    .await
+    .unwrap();
+    assert_eq!(consumed.iter().filter(|used| **used).count(), 1);
+
+    let row = owner
+        .get("/api/operators")
+        .await
+        .ok()
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(id))
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (
+            &row["status"],
+            &row["role"],
+            &row["revision"],
+            &row["disabled_at"]
+        ),
+        (
+            &json!("active"),
+            &json!("moderator"),
+            &json!(3),
+            &json!(null)
+        )
+    );
+    let audit = harness.audit().await;
+    let returned: Vec<_> = audit
+        .iter()
+        .filter(|row| row.0 == "operator.reactivated")
+        .collect();
+    assert_eq!(returned.len(), 1);
+    assert_eq!(
+        (returned[0].1.as_str(), returned[0].3),
+        ("succeeded", Some(operator))
+    );
+    assert_eq!(
+        audit
+            .iter()
+            .filter(|row| row.0 == "operator.enrolled")
+            .count(),
+        2,
+        "the owner and the first enrollment only"
+    );
+
+    // Back and active, the same account is again refused a second record.
+    harness.clock.advance(1);
+    owner.reauthenticate().await;
+    let again = owner
+        .post("/api/operators/invitations", json!({"role": "viewer"}))
+        .await
+        .ok();
+    let mut repeat = harness.browser();
+    let started = repeat
+        .post(
+            "/api/auth/invitations/redeem",
+            json!({"code": again["code"]}),
+        )
+        .await
+        .ok();
+    assert!(
+        repeat
+            .provider(&started, subject)
+            .await
+            .location()
+            .ends_with("result=denied")
+    );
+    harness.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL; executed in database CI"]
+async fn only_passkey_steps_may_name_an_operator_and_only_sign_in_must() {
+    let harness = Harness::new().await;
+    let owner = harness.owner().await;
+    drop(owner);
+    let operator: Uuid = sqlx::query_scalar("SELECT id FROM ops_admin.operators LIMIT 1")
+        .fetch_one(&harness.root)
+        .await
+        .unwrap();
+    let invitation: Uuid =
+        sqlx::query_scalar("SELECT id FROM ops_admin.operator_invitations LIMIT 1")
+            .fetch_one(&harness.root)
+            .await
+            .unwrap();
+    let insert = |stage: &'static str, named: Option<Uuid>| {
+        let root = harness.root.clone();
+        async move {
+            let digest = (stage != "oauth" && stage != "verifying").then(|| vec![7_u8; 32]);
+            sqlx::query("INSERT INTO ops_admin.operator_auth_transactions(id,browser_hash,state_hash,stage,invitation_id,operator_id,subject_digest,digest_key_version,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,4102444800)")
+                .bind(Uuid::new_v4())
+                .bind(Uuid::new_v4().as_bytes().repeat(2))
+                .bind((stage == "oauth").then(|| Uuid::new_v4().as_bytes().repeat(2)))
+                .bind(stage)
+                .bind(invitation)
+                .bind(named)
+                .bind(digest.clone())
+                .bind(digest.map(|_| 1_i32))
+                .execute(&root)
+                .await
+                .is_ok()
+        }
+    };
+    assert!(insert("passkey_register", None).await, "a new operator");
+    assert!(
+        insert("passkey_register", Some(operator)).await,
+        "a returning one"
+    );
+    assert!(insert("passkey_assert", Some(operator)).await);
+    assert!(!insert("passkey_assert", None).await);
+    assert!(!insert("oauth", Some(operator)).await);
+    assert!(!insert("verifying", Some(operator)).await);
+    assert!(insert("oauth", None).await);
     harness.close().await;
 }
 

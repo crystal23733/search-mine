@@ -7,7 +7,7 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM liar_admin_auth;
 REVOKE ALL ON ALL TABLES IN SCHEMA ops_admin FROM liar_admin_auth;
 GRANT USAGE ON SCHEMA ops_admin TO liar_admin_auth;
 GRANT SELECT, INSERT ON ops_admin.operators, ops_admin.operator_identities TO liar_admin_auth;
-GRANT UPDATE (role, status, disabled_at, revision) ON ops_admin.operators TO liar_admin_auth;
+GRANT UPDATE (display_name, role, status, disabled_at, revision) ON ops_admin.operators TO liar_admin_auth;
 GRANT UPDATE (subject_digest, digest_key_version) ON ops_admin.operator_identities TO liar_admin_auth;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
     ops_admin.operator_passkeys, ops_admin.operator_sessions,

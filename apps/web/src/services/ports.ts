@@ -19,6 +19,7 @@ import type { ConsentPort } from "./consent";
 import type { MePort } from "./me/types";
 import type { ConsentControlPort } from "./privacy/types";
 import type { RoomPort } from "./rooms/types";
+import type { ReportPort } from "./reports/types";
 import type { ServiceStatusPort } from "./service-status";
 import type { PlayPort } from "./play";
 export interface AppServices {
@@ -31,6 +32,8 @@ export interface AppServices {
   dailyRankings: DailyApi["rankings"];
   online: OnlinePort;
   rooms?: RoomPort;
+  /** Player reports; a build without it shows the report buttons switched off. */
+  reports?: ReportPort;
   /** Notices, maintenance and switches the game server publishes. */
   service: ServiceStatusPort;
   play: PlayPort;

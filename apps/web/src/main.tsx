@@ -288,6 +288,12 @@ render(
             (url) => new WebSocket(url),
           )(...args),
       },
+      reports: {
+        send: async (...args) =>
+          (await import("./services/reports/http"))
+            .createReportsHttp(account.auth, window.fetch.bind(window))
+            .send(...args),
+      },
       authEffects: account.effects,
       pendingSubmissions,
       activity,

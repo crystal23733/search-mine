@@ -168,6 +168,19 @@ export function registerOnlineQuickTests(approve: Approve, login: Login) {
           "기록을 저장했습니다.",
         );
         await expect(two.getByTestId("recording")).toHaveText("Result saved.");
+        // The person across the board is reported for play; the server takes it in.
+        await two
+          .getByRole("button", { name: "Report Opponent", exact: true })
+          .click();
+        const report = two.getByRole("dialog", { name: "Report Opponent" });
+        await expect(report.getByRole("radio")).toHaveCount(2);
+        await expect(report.getByRole("textbox")).toHaveCount(0);
+        await report.getByRole("radio", { name: "Suspected cheating" }).check();
+        await report.getByRole("button", { name: "Send report" }).click();
+        await expect(two.getByText("Report received.")).toBeVisible();
+        await expect(
+          two.getByRole("button", { name: "Opponent reported" }),
+        ).toBeFocused();
         expect(first.lastView()?.result?.reason).toBe("timeout");
         for (const event of first.events) {
           expect(JSON.stringify(event)).not.toMatch(
@@ -248,6 +261,8 @@ export function registerOnlineQuickTests(approve: Approve, login: Login) {
         .toBeGreaterThan(4);
       await advance(page, 240);
       await expect(page.getByTestId("recording")).toHaveText("Result saved.");
+      // A bot is never offered for a report.
+      await expect(page.getByRole("button", { name: /Report/ })).toHaveCount(0);
     });
   test("actual queue cancel stays idle, locale changes preserve waiting, and revoked session removes the online view", async ({
     page,

@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import type { GameView, RecordingStatus } from "@liar/protocol";
 import { useUi } from "../context";
@@ -13,6 +14,7 @@ export function OnlineResult({
   recording,
   onAgain,
   againLabel,
+  report,
 }: {
   view: GameView;
   ownName: string;
@@ -20,6 +22,8 @@ export function OnlineResult({
   recording: RecordingStatus | null;
   onAgain(): void;
   againLabel?: string;
+  /** Reporting the opponent, once the result is saved. */
+  report?: ComponentChildren;
 }) {
   const { t, locale, services } = useUi(),
     [expanded, setExpanded] = useState(false);
@@ -75,6 +79,7 @@ export function OnlineResult({
           {t("home")}
         </NavLink>
       </div>
+      {report && <div class="result-report">{report}</div>}
       <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
         <summary>{t("board.title")}</summary>
         {expanded && (

@@ -235,9 +235,23 @@ export function registerPersonalResultTests(approve: Approve, login: Login) {
               );
               await expect(result).not.toContainText(/\d/);
             }
-            await expect(result.getByRole("button")).toHaveText(
-              messages["queue.again"],
-            );
+            await expect(
+              result.getByRole("button", {
+                name: messages["queue.again"],
+                exact: true,
+              }),
+            ).toBeVisible();
+            // A stored match against a person can still be reported, by seat only.
+            await expect(
+              result.getByRole("button", {
+                name: messages["reports.open"].replace(
+                  "{{name}}",
+                  messages["queue.human"],
+                ),
+                exact: true,
+              }),
+            ).toBeVisible();
+            await expect(result.getByRole("button")).toHaveCount(2);
             expect(
               await one.evaluate(
                 () => document.documentElement.scrollWidth <= innerWidth,
@@ -273,7 +287,8 @@ export function registerPersonalResultTests(approve: Approve, login: Login) {
           );
           expect(forbidden.status()).toBe(404);
           expect(await forbidden.json()).toEqual(await absent.json());
-          await result.getByRole("button").click();
+          // The screen is in the last language of the loop above.
+          await result.locator(".result-actions").getByRole("button").click();
           await expect(one.getByTestId("personal-result")).toHaveCount(0);
         } finally {
           await a.close();

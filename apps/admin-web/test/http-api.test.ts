@@ -48,6 +48,21 @@ describe("operator API requests", () => {
     });
   });
 
+  it("opens an enrollment without reading a reply, and names whom an invitation brings back", async () => {
+    const invitation = { code: "c", role: "viewer", expires_at: 1 };
+    const { api, sent } = connect(
+      reply(204),
+      reply(200, invitation),
+      reply(200, invitation),
+    );
+    await expect(api.redeemInvitation("c")).resolves.toBeUndefined();
+    expect(sent(0).body).toBe('{"code":"c"}');
+    await api.invite("viewer");
+    expect(sent(1).body).toBe('{"role":"viewer"}');
+    await api.invite("viewer", "o");
+    expect(sent(2).body).toBe('{"role":"viewer","returning_operator_id":"o"}');
+  });
+
   it("marks only automatic checks as background work", async () => {
     const { api, sent } = connect(reply(200, {}), reply(200, {}));
     await api.session(true);
@@ -222,7 +237,6 @@ describe("operator API requests", () => {
       (api: ReturnType<typeof createHttpApi>) => Promise<unknown>,
     ][] = [
       ["GET /api/entry", (api) => api.entry()],
-      ["POST /api/auth/login/start", (api) => api.startSignIn()],
       ["POST /api/auth/invitations/redeem", (api) => api.redeemInvitation("c")],
       [
         "POST /api/auth/passkey/assert/options",

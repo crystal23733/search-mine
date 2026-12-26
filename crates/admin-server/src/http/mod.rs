@@ -10,10 +10,9 @@ use crate::{
         AccessService, AdministrationService, CommandService, Gate, LiveService, LookupService,
         RequestKind,
     },
-    domain::{AdminError, DigestKeys},
+    domain::AdminError,
     ports::{
-        At, Clock, CommandSender, CurrentSession, LiveFeed, OidcVerifier, PasskeyVerifier,
-        ReadModel, Store,
+        At, Clock, CommandSender, CurrentSession, LiveFeed, PasskeyVerifier, ReadModel, Store,
     },
 };
 use axum::{
@@ -83,15 +82,13 @@ pub struct GamePorts {
 pub fn router(
     store: Arc<dyn Store>,
     game: GamePorts,
-    oidc: Arc<dyn OidcVerifier>,
     passkeys: Arc<dyn PasskeyVerifier>,
     clock: Arc<dyn Clock>,
-    digests: DigestKeys,
     config: AdminConfig,
 ) -> Router {
     let app = Arc::new(App {
         gate: Gate::new(store.clone(), clock),
-        access: AccessService::new(store.clone(), oidc, passkeys, digests),
+        access: AccessService::new(store.clone(), passkeys),
         administration: AdministrationService::new(store.clone()),
         lookup: LookupService::new(game.model.clone(), store.clone()),
         commands: CommandService::new(store.clone(), game.model.clone(), game.commands),
@@ -101,7 +98,6 @@ pub fn router(
     });
     let api = Router::new()
         .route("/entry", get(entry))
-        .route("/auth/login/start", post(access::start))
         .route("/auth/invitations/redeem", post(access::redeem))
         .route(
             "/auth/passkey/assert/options",
@@ -145,9 +141,6 @@ pub fn router(
         .fallback(async || Failure(AdminError::NotFound))
         .layer(middleware::from_fn_with_state(app.clone(), require_origin));
     Router::new()
-        // The provider's redirect arrives cross-site, so it is proven by the flow cookie and
-        // the single-use state instead of the operator header.
-        .route("/api/auth/google/callback", get(access::callback))
         .nest("/api", api)
         .route("/health/live", get(async || StatusCode::NO_CONTENT))
         .route("/health/ready", get(ready))

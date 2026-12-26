@@ -15,7 +15,7 @@
 | P3 | 제재·데일리 무효화·SanctionGate·이용자 8언어 안내 | P2 | TS49/50 |
 | P4 | AdmissionGate·service-status·공지 배너·기능 스위치 | P2 | TS52/53 |
 | P5 | 플레이어 신고 UI/API·신고 큐·방/매치 명령 | P3 | TS51/54 |
-| P6 | 실제 tailnet·Google callback·패스키 기기·호스트 망 검수(#24 연계) | P1~P5 | TS46/55 |
+| P6 | 실제 tailnet·패스키 기기·호스트 망 검수(#24 연계) | P1~P5 | TS46/55 |
 
 **P1 진행:** 2026-12-21 사용자가 `admin_design/`(저장소에 올리지 않는 디자인 원본)을 기준으로 구현 시작과 PR 병합 판단을 맡겼다.
 
@@ -25,6 +25,7 @@
 | [#265](https://github.com/crystal23733/search-mine/issues/265) | 로그인·운영자 관리·내 계정·감사 화면 | 병합·[검증](../verification/265-operator-access-web.md) |
 | [#266](https://github.com/crystal23733/search-mine/issues/266) | 독립 배포·Tailscale·DB 역할·runbook | 병합·[검증](../verification/266-operator-deployment.md)·[절차](operator-console.md) |
 | [#319](https://github.com/crystal23733/search-mine/issues/319) | 비활성 운영자가 새 초대로 같은 계정에 돌아오기 | [검증](../verification/319-operator-rejoin.md) |
+| [#322](https://github.com/crystal23733/search-mine/issues/322) | Google 단계를 없애고 초대 코드·패스키만으로 로그인([ADR0114](../adr/0114-operator-passkey-only-sign-in.md)) | [검증](../verification/322-operator-passkey-only.md) |
 
 **P2 진행:** 조회를 네 이슈로 나눈다. 화면(#273)은 세 API가 모두 병합된 뒤 시작한다.
 

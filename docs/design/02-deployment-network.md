@@ -35,7 +35,7 @@ Tunnel은 origin에 공개 IP를 부여하지 않고 outbound 연결을 만든�
 | db: internal | server, postgres, migration/grant, 백업 작업 | 없음 |
 | admin_db: internal | postgres, 운영자 API·운영자 DB 설정 작업 | 없음 |
 | outbound | server의 OAuth/JWKS/Apple 외부 요청 | 없음 |
-| 운영자 스택: mgmt(internal)·admin_outbound·ts_outbound | tailscale, admin-web, admin-server | 없음. Tailscale 사설 HTTPS로만 접근 |
+| 운영자 스택: mgmt(internal)·ts_outbound | tailscale, admin-web, admin-server | 없음. Tailscale 사설 HTTPS로만 접근. admin-server는 밖으로 나가는 망이 없다(ADR0114) |
 | 호스트 운영 접근 | 로컬 SSH 또는 사용자 VPN | 게임 배포에서 추가 공개하지 않음 |
 
 nginx는 정적 자산을 제공하고 `/api/`(WS는 `/api/v1/ws`)와 최소 `/health/live`, `/health/ready`만 고정 server로 프록시한다. 실제 client IP는 trusted proxy 경로에서만 해석하며 사용자가 보낸 헤더를 신뢰하지 않는다. CDN은 hash 자산만 장기 캐시, WS/API/닉네임·순위 응답은 cache bypass, HTML은 짧은 재검증을 사용한다. cloudflared egress는 공식 Tunnel 연결 요구사항을 운영 환경에서 확인한다. WAF 기능과 무료 한도는 사용 중 플랜에서 검증하며 유료 플랜을 전제로 하지 않는다.

@@ -68,11 +68,6 @@ pub struct EntryView {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct AuthorizationView {
-    pub authorization_url: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct RedeemInvitation {
     pub code: String,
@@ -135,6 +130,10 @@ pub struct OwnSessionView {
 #[serde(deny_unknown_fields)]
 pub struct CreateInvitation {
     pub role: Role,
+    /// The disabled operator this invitation brings back; none invites someone new.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub returning_operator_id: Option<Uuid>,
 }
 
 /// The code is shown once; only its hash is stored.
@@ -289,7 +288,6 @@ pub fn public_types() -> String {
         OperatorView,
         SessionView,
         EntryView,
-        AuthorizationView,
         RedeemInvitation,
         PasskeyOptions,
         PasskeyAssertion,

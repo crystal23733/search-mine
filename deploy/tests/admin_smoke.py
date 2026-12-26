@@ -3,14 +3,13 @@
 Uses two newly owned Compose projects and synthetic secrets. No operator account, Google
 client or Tailscale login is involved, and nothing is sent outside this computer.
 """
-import base64
 from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import secrets
 import shutil
 import time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 from smoke import ROOT, Smoke, require
 
@@ -24,7 +23,6 @@ class AdminSmoke(Smoke):
         super().__init__(False)
         self.admin_project = self.project + "-admin"
         password, read_password = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-        key = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
         self.admin_secrets = self.folder / "admin-secrets"
         self.admin_secrets.mkdir(mode=0o700)
         operator_values = {
@@ -32,8 +30,6 @@ class AdminSmoke(Smoke):
             "admin_database_url": f"postgres://liar_admin_auth:{password}@postgres:5432/liar",
             "admin_read_db_password": read_password,
             "admin_read_database_url": f"postgres://liar_admin_read:{read_password}@postgres:5432/liar",
-            "admin_digest_keys": json.dumps({"current": 1, "keys": [{"version": 1, "key": key}]}),
-            "admin_google_client_secret": secrets.token_urlsafe(24),
             "tailscale_authkey": "synthetic-" + secrets.token_urlsafe(12),
         }
         for name, value in operator_values.items():
@@ -45,7 +41,7 @@ class AdminSmoke(Smoke):
         env = self.folder / "admin.env"
         env.write_text("\n".join([
             f"LIAR_ADMIN_ORIGIN={ORIGIN}", "LIAR_ADMIN_ENVIRONMENT=staging",
-            "LIAR_ADMIN_GOOGLE_CLIENT_ID=synthetic-client", f"LIAR_ADMIN_SECRETS_DIR={self.admin_secrets}",
+            f"LIAR_ADMIN_SECRETS_DIR={self.admin_secrets}",
             f"LIAR_SECRETS_DIR={self.secret_dir}", f"LIAR_GAME_PROJECT={self.project}", f"LIAR_TAILSCALE_STATE_DIR={self.folder}/unused",
             f"LIAR_ADMIN_SERVER_IMAGE={self.images['admin-server']}", f"LIAR_ADMIN_WEB_IMAGE={self.images['admin-web']}",
         ]) + "\n")
@@ -98,7 +94,8 @@ class AdminSmoke(Smoke):
             require(not any("docker.sock" in volume.get("source", "") for volume in service.get("volumes", [])), "Docker control must stay on the host")
         networks = {name: set(service["networks"]) for name, service in services.items()}
         require(networks == {
-            "admin-server": {"mgmt", "admin_db", "admin_outbound", "ops"}, "admin-web": {"mgmt"}, "tailscale": {"mgmt", "ts_outbound"},
+            # The API has no way out: passkeys are checked here, with nobody else to ask.
+            "admin-server": {"mgmt", "admin_db", "ops"}, "admin-web": {"mgmt"}, "tailscale": {"mgmt", "ts_outbound"},
             "db-setup": {"admin_db"}, "bootstrap-owner": {"admin_db"},
         }, "Operator networks differ from the reviewed boundary")
         require(config["networks"]["mgmt"].get("internal"), "The management network must be internal")
@@ -158,7 +155,7 @@ class AdminSmoke(Smoke):
             (False, game + "outbound", api + page, 3100), (False, game + "db", api + page, 3100),
             # The entrance reaches neither the database nor the game, and the API not the game.
             (False, admin + "mgmt", database, 5432), (False, admin + "mgmt", server, 3000),
-            (False, game + "admin_db", server, 3000), (False, admin + "admin_outbound", database, 5432),
+            (False, game + "admin_db", server, 3000),
             # The private listener is open on the ops network and on no other address.
             (True, game + "ops", listener, 3100), (False, game + "app", server, 3100),
             (False, game + "db", server, 3100), (False, game + "outbound", server, 3100),
@@ -223,33 +220,31 @@ class AdminSmoke(Smoke):
         for name in ["cache-control", "referrer-policy", "x-content-type-options"]:
             require(len(headers[name]) == 1, "A header was sent twice")
         require(self.console("/api/entry")[0] == 403, "A request without the operator header was accepted")
-        require(self.api("/auth/login/start", "", Origin="https://sweeper.example.test")[0] == 403, "Another origin was accepted")
+        require(self.api("/auth/passkey/assert/options", "", Origin="https://sweeper.example.test")[0] == 403, "Another origin was accepted")
         require(self.api("/session")[0] == 401, "The API answered without a session")
         self.results["pages_and_headers"] = True
 
     def sign_in(self):
-        self.stage("Checking the first owner's code, the provider address and the sign-in limit")
+        self.stage("Checking the first owner's code, the passkey challenge and the sign-in limit")
         codes = [self.admin_run("run", "--rm", "-T", "bootstrap-owner").stdout.decode().strip() for _ in range(2)]
         self.values["bootstrap"] = codes[1]
         redeem = lambda code: self.api("/auth/invitations/redeem", json.dumps({"code": code}), device="100.64.0.9")
         require(redeem(codes[0])[0] == 400, "A replaced bootstrap code still works")
-        status, headers, body = redeem(codes[1])
-        require(status == 200, "The bootstrap code was refused")
-        address = urlsplit(json.loads(body)["authorization_url"])
-        query = parse_qs(address.query)
-        require(address.hostname == "accounts.google.com" and query["redirect_uri"] == [ORIGIN + "/api/auth/google/callback"], "The provider address differs")
-        require(query["scope"] == ["openid"], "More than the identity was requested")
+        status, headers, _ = redeem(codes[1])
+        require(status == 204, "The bootstrap code was refused")
         cookie = headers["set-cookie"][0]
-        require(cookie.startswith("__Host-") and "Secure" in cookie and "HttpOnly" in cookie, "The flow cookie is not protected")
-        attempt = lambda **headers: self.api("/auth/login/start", "", **headers)[0]
+        require(cookie.startswith("__Host-") and "Secure" in cookie and "HttpOnly" in cookie and "SameSite=Strict" in cookie, "The flow cookie is not protected")
+        status, _, body = self.api("/auth/passkey/assert/options", "", device="100.64.0.8")
+        challenge = json.loads(body)["options"]["publicKey"]
+        require(status == 200 and challenge["rpId"] == urlsplit(ORIGIN).hostname, "The passkey challenge names another site")
+        require(not challenge.get("allowCredentials"), "The sign-in challenge names who may answer")
+        attempt = lambda **headers: self.api("/auth/passkey/assert/options", "", **headers)[0]
         first = [attempt(device="100.64.0.1") for _ in range(11)]
         require(first == [200] * 10 + [429], "The sign-in limit does not count one device")
         require(attempt(device="100.64.0.2") == 200, "One device's limit stopped another device")
         require(attempt(device="100.64.0.1", X_Real_IP="100.64.0.3") == 429, "A client chose its own address")
-        status, headers, _ = self.console("/api/auth/google/callback?code=probe-code-value&state=probe-state-value")
-        require(status == 303 and headers["location"][0].startswith(ORIGIN + "/login?result="), "The callback did not return to the console")
         logs = self.admin_run("logs", "--no-color").stdout.decode(errors="replace")
-        leaked = [value for value in [*self.values.values(), *codes, "probe-code-value", "probe-state-value", "100.64.0.1"] if value in logs]
+        leaked = [value for value in [*self.values.values(), *codes, "100.64.0.1"] if value in logs]
         require(not leaked, "A log contains a secret, a one-time code or an address")
         self.results["sign_in_boundary"] = True
 

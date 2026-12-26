@@ -1,93 +1,39 @@
 use super::{
-    App, Failure, Input, Shared,
+    Failure, Input, Shared,
     browser::{Caller, clear_flow, clear_session, flow_cookie, session_cookie},
 };
 use crate::{
-    application::{CallbackResult, RequestKind},
+    application::RequestKind,
     domain::{AdminError, SecretToken, reauth_until},
 };
 use axum::{
     Json,
-    extract::{Path, Query, State},
-    http::{StatusCode, header},
+    extract::{Path, State},
+    http::StatusCode,
     response::{AppendHeaders, IntoResponse, Response},
 };
 use liar_admin_protocol::{
-    AddPasskey, AuthorizationView, EnrollOperator, OwnSessionView, PasskeyAssertion,
-    PasskeyOptions, PasskeyView, RedeemInvitation, SessionView,
+    AddPasskey, EnrollOperator, OwnSessionView, PasskeyAssertion, PasskeyOptions, PasskeyView,
+    RedeemInvitation, SessionView,
 };
 use liar_ops_protocol::Permission;
 use serde::Deserialize;
 use uuid::Uuid;
 
-async fn begin(app: &App, caller: &Caller, code: Option<&str>) -> Result<Response, Failure> {
-    let at = app.gate.at();
-    app.gate.admit_sign_in(&caller.source, at).await?;
-    let started = app.access.start(code, at).await?;
-    Ok((
-        AppendHeaders([flow_cookie(&started.browser)]),
-        Json(AuthorizationView {
-            authorization_url: started.authorization_url,
-        }),
-    )
-        .into_response())
-}
-
-pub(super) async fn start(State(app): Shared, caller: Caller) -> Result<Response, Failure> {
-    begin(&app, &caller, None).await
-}
-
+/// Starting a sign-in or an enrollment is limited per source; later steps need its cookie.
 pub(super) async fn redeem(
     State(app): Shared,
     caller: Caller,
     Input(body): Input<RedeemInvitation>,
 ) -> Result<Response, Failure> {
-    begin(&app, &caller, Some(&body.code)).await
-}
-
-#[derive(Deserialize)]
-pub(super) struct Callback {
-    code: Option<String>,
-    state: Option<String>,
-}
-
-pub(super) async fn callback(
-    State(app): Shared,
-    caller: Caller,
-    query: Result<Query<Callback>, axum::extract::rejection::QueryRejection>,
-) -> Response {
-    let query = query.map_or(
-        Callback {
-            code: None,
-            state: None,
-        },
-        |Query(query)| query,
-    );
-    let code = query.code.as_deref().filter(|code| code.len() <= 4096);
-    let result = app
-        .access
-        .callback(
-            caller.flow.as_ref(),
-            query.state.as_deref(),
-            code,
-            app.gate.at(),
-        )
-        .await
-        .unwrap_or(CallbackResult::Unavailable);
-    let name = match result {
-        CallbackResult::Passkey => "passkey",
-        CallbackResult::Enroll => "enroll",
-        CallbackResult::Denied => "denied",
-        CallbackResult::Cancelled => "cancelled",
-        CallbackResult::Expired => "expired",
-        CallbackResult::Unavailable => "unavailable",
-    };
-    let location = format!("{}/login?result={name}", app.config.origin);
-    let redirect = (StatusCode::SEE_OTHER, [(header::LOCATION, location)]);
-    match result {
-        CallbackResult::Passkey | CallbackResult::Enroll => redirect.into_response(),
-        _ => (AppendHeaders([clear_flow()]), redirect).into_response(),
-    }
+    let at = app.gate.at();
+    app.gate.admit_sign_in(&caller.source, at).await?;
+    let browser = app.access.redeem(&body.code, at).await?;
+    Ok((
+        StatusCode::NO_CONTENT,
+        AppendHeaders([flow_cookie(&browser)]),
+    )
+        .into_response())
 }
 
 fn flow(caller: &Caller) -> Result<&SecretToken, Failure> {
@@ -107,12 +53,17 @@ fn signed_in(token: &SecretToken) -> Response {
 pub(super) async fn assertion_options(
     State(app): Shared,
     caller: Caller,
-) -> Result<Json<PasskeyOptions>, Failure> {
-    let options = app
-        .access
-        .assertion_options(flow(&caller)?, app.gate.at())
-        .await?;
-    Ok(Json(PasskeyOptions { options }))
+) -> Result<Response, Failure> {
+    let at = app.gate.at();
+    app.gate.admit_sign_in(&caller.source, at).await?;
+    let started = app.access.assertion_options(at).await?;
+    Ok((
+        AppendHeaders([flow_cookie(&started.browser)]),
+        Json(PasskeyOptions {
+            options: started.value,
+        }),
+    )
+        .into_response())
 }
 
 pub(super) async fn sign_in(

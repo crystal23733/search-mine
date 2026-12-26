@@ -1,7 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import {
-  allowGoogle,
   person,
   reauthenticate,
   register,
@@ -26,8 +25,8 @@ let moderator: Person;
 
 test.beforeAll(async ({ browser }) => {
   await mkdir(SHOTS, { recursive: true });
-  owner = await person(browser, "google-owner");
-  moderator = await person(browser, "google-moderator");
+  owner = await person(browser);
+  moderator = await person(browser);
 });
 test.afterAll(async () => {
   // Nothing on any page may leave the private site or break its content policy.
@@ -36,8 +35,8 @@ test.afterAll(async () => {
   await moderator.close();
 });
 
-test("an account that nobody invited learns nothing", async ({ browser }) => {
-  const stranger = await person(browser, "google-stranger");
+test("a passkey that nobody registered learns nothing", async ({ browser }) => {
+  const stranger = await person(browser);
   const { page } = stranger;
   await page.goto("/audit");
   await expect(
@@ -46,22 +45,19 @@ test("an account that nobody invited learns nothing", async ({ browser }) => {
   await expect(page.getByText("STAGING")).toBeVisible();
   await shot(page, "01-login");
 
-  await page.getByRole("button", { name: "Google로 계속" }).click();
-  await allowGoogle(stranger);
+  // Nothing about anyone is asked for: the device chooses its passkey, and this one is unknown.
+  await stranger.authenticator.plant();
+  await page.getByRole("button", { name: "패스키로 로그인" }).click();
   await expect(page.getByRole("alert")).toHaveText(
-    /로그인할 수 없는 계정입니다/,
+    "이 패스키로는 로그인할 수 없습니다. 초대를 받았다면 초대 코드로 등록하세요.",
   );
-  expect(await stranger.context.cookies()).toEqual([]);
-
-  await page.getByRole("button", { name: "Google로 계속" }).click();
-  await page.getByRole("link", { name: "Cancel" }).click();
-  await expect(page.getByRole("alert")).toHaveText(
-    "Google 로그인이 취소되었습니다.",
-  );
+  expect(
+    (await stranger.context.cookies()).map((cookie) => cookie.name),
+  ).not.toContain("__Host-liar_admin");
 
   await page.getByRole("button", { name: "초대 코드로 등록" }).click();
   await page.getByLabel("초대 코드").fill("AAAAA-AAAAA-AAAAA-AAAAA");
-  await page.getByRole("button", { name: "Google로 계속" }).click();
+  await page.getByRole("button", { name: "다음" }).click();
   await expect(page.getByRole("alert")).toHaveText(/사용할 수 없는 초대 코드/);
   await stranger.close();
 });
@@ -225,11 +221,9 @@ test("a second passkey can be added and removed, and another session ended", asy
   await dialog.getByRole("button", { name: "패스키 추가" }).click();
   await expect(row(page, "예비 보안 키")).toBeVisible();
 
-  const second = await person(browser, owner.subject);
+  // Another browser without the passkey gets no session.
+  const second = await person(browser);
   await second.page.goto("/");
-  await second.page.getByRole("button", { name: "Google로 계속" }).click();
-  await allowGoogle(second);
-  // Google alone is not enough: this browser has no registered passkey.
   await second.page.getByRole("button", { name: "패스키로 로그인" }).click();
   await expect(second.page.getByRole("alert")).toHaveText(
     /패스키 확인이 취소되었거나/,
@@ -278,7 +272,7 @@ test("the audit log filters, and shows refusals without identities", async () =>
   await shot(page, "07-audit");
   await page.getByLabel("결과").selectOption("denied");
   await expect(page.locator("tbody .outcome--succeeded")).toHaveCount(0);
-  await expect(page.locator("tbody")).toContainText("등록되지 않은 계정");
+  await expect(page.locator("tbody")).toContainText("패스키 불일치");
   await page.getByLabel("동작").selectOption("operator.role_changed");
   await expect(page.getByText("조건에 맞는 기록이 없습니다.")).toBeVisible();
   await page.getByRole("button", { name: "필터 지우기" }).click();
@@ -290,7 +284,8 @@ test("the audit log filters, and shows refusals without identities", async () =>
     .selectOption({ label: "둘째 운영자" });
   await expect(page.getByText("조건에 맞는 기록이 없습니다.")).toBeVisible();
   const text = await page.locator("body").innerText();
-  expect(text).not.toMatch(/google-(owner|moderator|stranger)/);
+  // Invitation codes are shown once, never in the log.
+  expect(text).not.toMatch(/([A-Z2-9]{5}-){3}[A-Z2-9]{5}/);
 });
 
 test("English, small screens and the keyboard work", async () => {
@@ -343,7 +338,7 @@ test("English, small screens and the keyboard work", async () => {
 
 test("the owner reads the game without any secret reaching a page", async () => {
   const { page } = owner;
-  const secrets = /5ec2e75e|replay-marker|d16e57d1|google-owner/;
+  const secrets = /5ec2e75e|replay-marker|d16e57d1/;
   const clean = async () =>
     expect(await page.locator("body").innerText()).not.toMatch(secrets);
 
@@ -463,9 +458,10 @@ test("the owner reads the game without any secret reaching a page", async () => 
   ).toHaveCount(1);
 });
 
-test("a disabled operator is refused exactly like a stranger", async () => {
+test("a disabled operator is refused like a stranger and comes back only through a rejoin invitation", async () => {
   const { page } = owner;
   await open(page, "운영자");
+  const id = await row(page, "둘째 운영자").locator(".table__id").innerText();
   await row(page, "둘째 운영자")
     .getByRole("button", { name: "비활성화" })
     .click();
@@ -476,18 +472,35 @@ test("a disabled operator is refused exactly like a stranger", async () => {
     .getByRole("button", { name: "비활성화" })
     .click();
   await expect(row(page, "둘째 운영자")).toContainText("비활성 ·");
-  await expect(row(page, "둘째 운영자").getByRole("button")).toHaveCount(0);
+  await expect(row(page, "둘째 운영자").getByRole("button")).toHaveText(
+    "복귀 초대",
+  );
 
   const { page: theirs } = moderator;
   await theirs.reload();
   await expect(
     theirs.getByRole("heading", { name: "운영자 로그인" }),
   ).toBeVisible();
-  await theirs.getByRole("button", { name: "Google로 계속" }).click();
-  await allowGoogle(moderator);
+  await theirs.getByRole("button", { name: "패스키로 로그인" }).click();
   await expect(theirs.getByRole("alert")).toHaveText(
-    /로그인할 수 없는 계정입니다/,
+    "이 패스키로는 로그인할 수 없습니다. 초대를 받았다면 초대 코드로 등록하세요.",
   );
+
+  // The owner brings them back to the same record; the old device stops counting.
+  await row(page, "둘째 운영자").getByRole("button").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("돌아올 역할")).toHaveValue("viewer");
+  await dialog.getByLabel("돌아올 역할").selectOption("moderator");
+  await dialog.getByRole("button", { name: "복귀 코드 만들기" }).click();
+  const code = await dialog.locator(".invitation-code").innerText();
+  await dialog.getByRole("button", { name: "닫기" }).click();
+  await moderator.authenticator.replace();
+  await register(moderator, code, "돌아온 운영자", "새 노트북");
+  await page.reload();
+  await expect(row(page, "돌아온 운영자")).toContainText("활성");
+  await expect(row(page, "돌아온 운영자").locator(".table__id")).toHaveText(id);
+  await expect(row(page, "돌아온 운영자")).toContainText("moderator");
+  await expect(row(page, "둘째 운영자")).toHaveCount(0);
 });
 
 test("measures reach the game server, and one without an end needs the owner's fresh passkey", async () => {

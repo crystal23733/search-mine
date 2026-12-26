@@ -103,7 +103,7 @@ search-mine/
         application/                # AuthService, InvitationService, LookupService, CommandService, AuditService
         ports/                      # OperatorStore, AuditStore, ReadModel, GameOpsPort, OidcVerifier,
                                     # PasskeyVerifier, Clock, IdGenerator
-        infra/                      # pg_operator_store, pg_read_model, game_ops_http, google_oidc, webauthn
+        infra/                      # pg_operator_store, pg_read_model, game_ops_http, webauthn
         http/                       # axum router, Origin/CSRF, 세션 extractor, 역할 guard, rate limit
         bin/bootstrap_owner.rs      # 최초 owner 초대 코드 발급 CLI (호스트 전용)
       tests/
@@ -296,7 +296,7 @@ sequenceDiagram
 **비활성 운영자의 복귀 ([#319](https://github.com/crystal23733/search-mine/issues/319), [#322](https://github.com/crystal23733/search-mine/issues/322)).** 운영자는 지우지 않고 비활성화한다. 실수로 비활성화했거나 패스키를 모두 잃은 운영자는 owner가 운영자 관리의 비활성 행에서 만든 **복귀 초대**로 같은 운영자 기록에 돌아온다. "다시 켜기" 버튼은 두지 않는다. 버튼으로 되살리면 비활성화의 이유였을 수 있는 예전 패스키(잃어버린 기기)가 다시 통하기 때문이다.
 
 - **판정**: 외부 신원이 없으므로 서버는 같은 사람을 알아보지 않는다. 초대에 돌아올 운영자가 정해져 있으면 복귀, 없으면 새 운영자다. 사람은 초대한 owner가 확인한다.
-- **복귀 초대 발급**: `POST /operators/invitations`에 역할과 함께 `returning_operator_id`를 보낸다. 일반 초대와 같이 owner·5분 재인증이 필요하다. 대상이 지금 비활성이 아니면 409 `conflict`다. 감사는 `operator.invited`이고 대상은 초대, detail은 역할과 돌아올 운영자다.
+- **복귀 초대 발급**: `POST /operators/invitations`에 역할과 함께 `returning_operator_id`를 보낸다. 일반 초대와 같이 owner·5분 재인증이 필요하다. 대상이 지금 비활성이 아니면 409 `conflict`다. 감사는 `operator.invited`이고 대상은 돌아올 운영자, detail은 역할이다(일반 초대의 대상은 초대다).
 - **복귀 등록**: 한 transaction에서 대상 운영자가 아직 비활성인지 다시 확인한다. 그 사이 상태가 바뀌었으면 `invitation_invalid`로 거절하고 아무것도 바꾸지 않는다(초대도 소비하지 않는다). 그다음 같은 운영자 ID를 초대 역할의 `active`로 바꾸고(`disabled_at` 비움, revision 증가), 표시 이름을 새로 입력한 값으로 바꾸고, 예전 패스키를 모두 지우고 새 패스키 하나만 넣는다. 초대를 소비하고 세션을 발급한다. 감사는 `operator.reactivated`(대상 운영자, 초대, 역할)다. 새 패스키의 user handle은 원래 운영자 ID다.
 - **화면**: 등록 화면은 새 운영자와 같다. 운영자 관리의 비활성 행에는 owner에게 "복귀 초대" 버튼이 있고, 만든 코드는 일반 초대처럼 한 번만 보인다. 다른 역할에게는 "owner가 복귀 초대를 보내면 이 기록으로 돌아옵니다"를 보인다. 비활성화 확인창은 되돌리는 방법이 복귀 초대라고 알린다.
 - **DB 권한**: `liar_admin_auth`는 `ops_admin.operators(display_name)` UPDATE를 가진다(#319).
@@ -333,7 +333,7 @@ sequenceDiagram
 |---|---|
 | 로그인 흐름 묶음 | 등록·로그인을 시작할 때 만든 256-bit 난수를 `__Host-` 흐름 쿠키(Secure·HttpOnly·SameSite Strict, 5분)로만 준다. DB에는 hash만 저장한다. DB나 백업이 유출돼도 진행 중인 로그인을 이어받을 수 없고, 다른 브라우저의 응답은 거절된다 |
 | 사용자 이름 없는 로그인 | challenge의 허용 목록은 비어 있고 브라우저가 이 origin에 저장된 패스키를 고른다. 서버는 응답의 user handle(운영자 ID)과 credential ID가 함께 맞는 패스키 하나만 검증에 쓴다 |
-| 거절 | 모르는 패스키·다른 운영자의 credential·비활성 운영자·서명 실패는 모두 401 `passkey_rejected`와 감사 `login.denied`(`passkey_rejected`)다. 감사의 운영자 ID는 저장된 패스키가 실제로 맞은 경우에만 남긴다. 브라우저가 보낸 user handle을 그대로 옮기지 않는다 |
+| 거절 | 모르는 패스키·다른 운영자의 credential·비활성 운영자·서명 실패는 모두 403 `passkey_rejected`와 감사 `login.denied`(`passkey_rejected`)다. 감사의 운영자 ID는 저장된 패스키가 실제로 맞은 경우에만 남긴다. 브라우저가 보낸 user handle을 그대로 옮기지 않는다 |
 | 패스키 | WebAuthn, userVerification required, 운영 origin을 RP ID로 사용. 운영자당 최대 5개 |
 | 세션 | 원문 토큰 미저장(hash만), 유휴 30분·절대 12시간, 로그아웃·비활성화·역할 변경 시 즉시 철회 |
 | 유휴 판정 | 운영자가 직접 한 요청만 유휴 시간을 늘린다. 화면의 자동 새로고침은 `X-Liar-Admin-Background`를 보내고 연장하지 않는다 |

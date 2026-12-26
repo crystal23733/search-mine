@@ -70,6 +70,42 @@ function InviteDialog({
   );
 }
 
+/** A code that brings this disabled operator back to the same record, with a new passkey. */
+function RejoinDialog({
+  operator,
+  onClose,
+  onFailed,
+  onCreated,
+}: {
+  operator: OperatorView;
+  onClose(): void;
+  onFailed(): void;
+  onCreated(invitation: InvitationView): void;
+}) {
+  const { services, t } = useAdmin();
+  const [role, setRole] = useState<Role>(operator.role);
+  return (
+    <ConfirmDialog
+      title={t("operators.rejoin_title", { name: operator.display_name })}
+      caption={t("operators.invite_caption")}
+      facts={[[t("me.id"), <span class="mono">{operator.id}</span>]]}
+      warning={t("operators.rejoin_warning")}
+      confirm={t("operators.rejoin_submit")}
+      onClose={onClose}
+      onFailed={onFailed}
+      onConfirm={async () =>
+        onCreated(await services.api.invite(role, operator.id))
+      }
+    >
+      <RoleField
+        label={t("operators.rejoin_role")}
+        value={role}
+        onChange={setRole}
+      />
+    </ConfirmDialog>
+  );
+}
+
 function CodeDialog({
   invitation,
   onClose,
@@ -194,11 +230,12 @@ function DisableDialog({ operator, onClose, onFailed, onDone }: ChangeProps) {
 type Open =
   | { kind: "invite" }
   | { kind: "code"; invitation: InvitationView }
-  | { kind: "role" | "disable"; id: string };
+  | { kind: "role" | "disable" | "rejoin"; id: string };
 
 export function Operators() {
   const { services, t, locale } = useAdmin();
   const session = useSession();
+  const manages = session.permissions.includes("manage_operators");
   const [operators, reload] = useResource(services.api.operators);
   const [open, setOpen] = useState<Open>();
   const [done, setDone] = useState("");
@@ -224,7 +261,7 @@ export function Operators() {
       title={t("operators.title")}
       caption={t("operators.caption")}
       action={
-        session.permissions.includes("manage_operators") && (
+        manages && (
           <Button variant="primary" onClick={() => setOpen({ kind: "invite" })}>
             {t("operators.invite")}
           </Button>
@@ -282,7 +319,18 @@ export function Operators() {
                       {own ? (
                         <span class="caption">{t("operators.own")}</span>
                       ) : operator.status === "disabled" ? (
-                        <span class="caption">{t("operators.rejoin")}</span>
+                        manages ? (
+                          <Button
+                            aria-label={`${operator.display_name} ${t("operators.rejoin_invite")}`}
+                            onClick={() =>
+                              setOpen({ kind: "rejoin", id: operator.id })
+                            }
+                          >
+                            {t("operators.rejoin_invite")}
+                          </Button>
+                        ) : (
+                          <span class="caption">{t("operators.rejoin")}</span>
+                        )
                       ) : (
                         operator.status === "active" && (
                           <div class="table__actions">
@@ -317,6 +365,14 @@ export function Operators() {
       {open?.kind === "invite" && (
         <InviteDialog
           onClose={close}
+          onCreated={(invitation) => setOpen({ kind: "code", invitation })}
+        />
+      )}
+      {open?.kind === "rejoin" && target && (
+        <RejoinDialog
+          operator={target}
+          onClose={close}
+          onFailed={refresh}
           onCreated={(invitation) => setOpen({ kind: "code", invitation })}
         />
       )}

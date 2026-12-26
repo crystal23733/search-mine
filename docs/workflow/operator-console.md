@@ -2,7 +2,9 @@
 
 [설계23](../design/23-operator-console.md)의 운영자 콘솔을 게임과 따로 설치하고 운영하는 절차다. 콘솔은 Tailscale 사설망에서만 열리고 인터넷에는 공개하지 않는다. 게임 서비스 설치는 [컨테이너 배포](container-deployment.md)를 먼저 끝낸다.
 
-> 실제 Tailscale 계정, Google 등록, 실제 기기의 패스키는 아직 확인하지 않았다(P6). 자동 시험이 확인한 범위는 [#266 검증](../verification/266-operator-deployment.md)에 있다.
+> 실제 Tailscale 계정과 실제 기기의 패스키는 아직 확인하지 않았다(P6). 자동 시험이 확인한 범위는 [#266 검증](../verification/266-operator-deployment.md)과 [#322 검증](../verification/322-operator-passkey-only.md)에 있다.
+
+운영자 로그인에는 외부 계정이 필요 없다. 사설망에 들어온 기기에서 초대 코드로 패스키를 등록하고, 이후에는 그 패스키로만 로그인한다([ADR0114](../adr/0114-operator-passkey-only-sign-in.md)). 콘솔 서버는 인터넷으로 나가는 연결이 없다.
 
 ## 1. 사용자가 직접 준비할 것
 
@@ -14,15 +16,9 @@
 4. Device management에서 새 기기 승인과 키 만료를 켠다.
 5. Keys에서 auth key를 하나 만든다. Tags에 `tag:liar-admin`, Reusable은 끄고 만료는 짧게 둔다.
 
-### Google
+### 패스키를 쓸 기기
 
-게임 로그인과 **다른** OAuth 클라이언트를 만든다. 종류는 웹 애플리케이션, 승인된 리디렉션 URI는 아래 하나다. 권한은 `openid`만 쓴다.
-
-```text
-https://liar-admin.<tailnet>.ts.net/api/auth/google/callback
-```
-
-Google이 `ts.net` 주소를 받아 주지 않으면 여기서 멈추고 알려 준다. 로그인 방식을 다시 정해야 한다([설계23 열린 질문](../design/23-operator-console.md#열린-질문)).
+운영자 기기는 패스키를 기기에 저장할 수 있어야 한다. 최신 macOS·Windows·iOS·Android의 기본 패스키, 또는 패스키를 저장하는 보안 키(예: FIDO2 키)를 쓴다. 저장 공간이 없는 오래된 보안 키는 등록 단계에서 거절된다.
 
 ## 2. 비밀 파일
 
@@ -36,8 +32,6 @@ Google이 `ts.net` 주소를 받아 주지 않으면 여기서 멈추고 알려 
 | `admin_database_url` | `postgres://liar_admin_auth:<URL 인코딩한 위 암호>@postgres:5432/liar` | 10001 |
 | `admin_read_db_password` | 게임 데이터 조회 전용 계정의 암호. 위 암호와 다르게 새로 만든다 | 70 (postgres) |
 | `admin_read_database_url` | `postgres://liar_admin_read:<URL 인코딩한 위 암호>@postgres:5432/liar` | 10001 |
-| `admin_digest_keys` | `{"current":1,"keys":[{"version":1,"key":"<32바이트 base64url, = 없이>"}]}` | 10001 |
-| `admin_google_client_secret` | Google 클라이언트 보안 비밀번호 | 10001 |
 | `tailscale_authkey` | 위에서 만든 auth key | 10001 |
 
 `LIAR_TAILSCALE_STATE_DIR`은 이 콘솔의 Tailscale 신분이 저장되는 곳이다. 소유자 UID 10001, 권한 0700으로 만든다. 지우면 새 기기로 다시 등록해야 한다.
@@ -48,10 +42,9 @@ Google이 `ts.net` 주소를 받아 주지 않으면 여기서 멈추고 알려 
 umask 077
 python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" > admin_db_password
 python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" > admin_read_db_password
-python3 -c "import base64,json,secrets; print(json.dumps({'current':1,'keys':[{'version':1,'key':base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip('=')}]}), end='')" > admin_digest_keys
 ```
 
-**`admin_digest_keys`를 잃어버리면 모든 운영자가 로그인할 수 없다.** 데이터베이스 백업에는 들어 있지 않으므로 따로 안전하게 보관한다.
+이전 버전에서 쓰던 `admin_digest_keys`와 `admin_google_client_secret` 파일은 더는 읽지 않는다. 업데이트가 끝나면 지워도 된다. Google Cloud에 만들어 둔 운영자용 OAuth 클라이언트도 지워도 된다.
 
 `LIAR_SECRETS_DIR`(게임 비밀 폴더)에는 실시간 현황용 `ops_keys`를 하나 더 만든다. 게임 서버와 콘솔이 같은 파일을 읽어 요청에 서명하고 확인한다. 둘 다 UID 10001이다.
 
@@ -85,7 +78,7 @@ admin --profile tailnet up -d --wait
 admin run --rm bootstrap-owner
 ```
 
-4)의 코드를 `https://liar-admin.<tailnet>.ts.net`의 "초대 코드로 등록"에 입력하고 Google 로그인과 패스키 등록을 마친다. **패스키는 바로 하나 더 등록한다.** 하나뿐인 패스키를 잃으면 로그인할 수 없다.
+4)의 코드를 `https://liar-admin.<tailnet>.ts.net`의 "초대 코드로 등록"에 입력하고 표시 이름과 패스키 등록을 마친다. **패스키는 바로 하나 더 등록한다.** 하나뿐인 패스키를 잃으면 로그인할 수 없다. 다음부터는 "패스키로 로그인" 한 번이면 된다. 아이디나 비밀번호는 없다.
 
 ### 설치 뒤 확인
 
@@ -99,9 +92,9 @@ admin run --rm bootstrap-owner
 
 - 추가: Tailscale의 `group:liar-operators`에 넣고, 콘솔의 "운영자 초대"에서 역할을 정해 코드를 직접 전달한다. 코드는 24시간 동안 한 번만 쓸 수 있다.
 - 제거: 콘솔에서 비활성화하면 세션이 즉시 끝난다. **Tailscale 그룹에서도 함께 뺀다.** 두 곳 중 하나만 하면 다른 하나가 남는다.
-- 비활성화한 사람을 되돌리려면 새 초대 코드를 보낸다. 같은 Google 계정으로 등록하면 같은 운영자 기록이 초대한 역할로 돌아오고, 예전 패스키는 모두 지워져 새로 등록한 패스키만 쓴다. Tailscale 그룹에도 다시 넣는다.
+- 되돌리기: 운영자 목록의 비활성 행에서 **"복귀 초대"**를 눌러 돌아올 역할을 고르고 코드를 직접 전달한다. 그 코드로 새 패스키를 등록하면 같은 운영자 기록(같은 ID와 감사 기록)이 고른 역할로 돌아오고, 예전 패스키는 모두 지워진다. Tailscale 그룹에도 다시 넣는다. 일반 "운영자 초대" 코드는 항상 새 운영자를 만든다. 서버는 외부 신원을 모르므로, 코드를 받는 사람이 맞는지는 초대하는 owner가 확인한다.
 
-관리자가 패스키를 모두 잃으면 다른 관리자가 그 계정을 비활성화한 뒤 새 초대 코드를 보낸다. 같은 Google 계정으로 등록하면 잃은 패스키는 지워지고 새 패스키로 돌아온다. 관리자가 한 명뿐이면 `bootstrap-owner`도 거절하므로 관리자는 두 명 이상을 권한다.
+관리자가 패스키를 모두 잃으면 다른 관리자가 그 계정을 비활성화한 뒤 복귀 초대를 보낸다. 잃은 패스키는 지워지고 새 패스키로 돌아온다. 관리자가 한 명뿐이면 `bootstrap-owner`도 거절하므로 관리자는 두 명 이상을 권한다.
 
 ## 5. 업데이트와 되돌리기
 
@@ -109,16 +102,14 @@ admin run --rm bootstrap-owner
 admin build --pull && admin --profile tailnet up -d --wait
 ```
 
-콘솔만 다시 시작하며 게임 연결은 끊기지 않는다. DB 변경이 있는 버전은 0)의 게임 스택을 먼저 올리고 **`admin run --rm db-setup`을 다시 실행한다.** 새로 생긴 조회 view의 권한은 이 단계에서만 주어지므로, 건너뛰면 해당 화면이 오류를 낸다. 되돌릴 때는 이전 이미지를 `LIAR_ADMIN_SERVER_IMAGE`/`LIAR_ADMIN_WEB_IMAGE`에 지정한다. 운영자 콘솔을 잠시 닫으려면 `admin --profile tailnet stop`만 하면 된다.
+콘솔만 다시 시작하며 게임 연결은 끊기지 않는다. 패스키 전용 로그인으로 바뀐 버전(#322)으로 올릴 때는 진행 중이던 로그인만 사라지고, 운영자와 패스키는 그대로 남아 같은 패스키로 바로 로그인한다. 이 버전부터는 `.env`에 `LIAR_ADMIN_GOOGLE_CLIENT_ID`가 없어도 된다. DB 변경이 있는 버전은 0)의 게임 스택을 먼저 올리고 **`admin run --rm db-setup`을 다시 실행한다.** 새로 생긴 조회 view의 권한은 이 단계에서만 주어지므로, 건너뛰면 해당 화면이 오류를 낸다. 되돌릴 때는 이전 이미지를 `LIAR_ADMIN_SERVER_IMAGE`/`LIAR_ADMIN_WEB_IMAGE`에 지정한다. 운영자 콘솔을 잠시 닫으려면 `admin --profile tailnet stop`만 하면 된다.
 
 ## 6. 비밀값 교체
 
 | 대상 | 방법 |
 |---|---|
 | DB 암호 | 계정마다 암호와 URL 두 파일을 함께 바꾸고 `run --rm db-setup` → `up -d --force-recreate admin-server` |
-| Google 비밀 | Google에서 새 값을 추가하고 파일을 바꿔 `admin-server`를 다시 만든 뒤 옛 값을 지운다 |
 | ops 키 | 새 version을 `ops_keys`에 **추가** → 게임 server와 admin-server 재생성 → `current`를 새 version으로 → 다시 재생성 → 옛 키 삭제 → 재생성. 순서를 지키면 실시간 현황이 끊기지 않는다 |
-| digest 키 | 새 version을 `keys`에 **추가**하고 `current`를 바꾼다. 각 운영자가 다음 로그인 때 새 키로 옮겨진다. 모두 옮기기 전에 옛 키를 지우면 그 사람은 로그인할 수 없다 |
 | Tailscale | 관리 화면에서 기기를 지우고 상태 디렉터리를 비운 뒤 새 auth key로 시작한다 |
 
 ## 7. 백업과 복구

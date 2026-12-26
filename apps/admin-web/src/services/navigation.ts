@@ -1,8 +1,6 @@
 export interface Navigation {
   current(): URL;
   go(path: string): void;
-  /** Leaves this app, for the identity provider. */
-  leave(url: string): void;
   subscribe(listener: () => void): () => void;
 }
 
@@ -17,11 +15,6 @@ export function createNavigation(browser: Window): Navigation {
     go: (path) => {
       browser.history.pushState(null, "", path);
       publish();
-    },
-    leave: (url) => {
-      if (new URL(url).protocol !== "https:")
-        throw new Error("Unexpected provider address");
-      browser.location.assign(url);
     },
     subscribe: (listener) => {
       listeners.add(listener);

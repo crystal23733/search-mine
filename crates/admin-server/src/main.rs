@@ -4,8 +4,8 @@ use liar_admin_server::{
     config::{ProcessSettings, ServerConfig},
     http,
     infra::{
-        GoogleEndpoints, GoogleOidc, HttpCommands, HttpLiveFeed, PgReadModel, PgStore, SystemClock,
-        WebauthnPasskeys, connect, connect_reads,
+        HttpCommands, HttpLiveFeed, PgReadModel, PgStore, SystemClock, WebauthnPasskeys, connect,
+        connect_reads,
     },
     ports::{Clock, CommandSender, LiveFeed, NoCommands, NoLiveFeed},
 };
@@ -22,14 +22,6 @@ async fn main() -> Result<(), Failure> {
     let reads = Arc::new(PgReadModel::new(
         connect_reads(&config.read_database_url).map_err(|_| "Read database URL is invalid")?,
     ));
-    let endpoints = GoogleEndpoints::production().map_err(|_| "Google endpoints are invalid")?;
-    let oidc = GoogleOidc::new(
-        config.google_client_id.clone(),
-        config.google_client_secret.clone(),
-        config.callback().map_err(|_| "Callback URL is invalid")?,
-        endpoints,
-    )
-    .map_err(|_| "Google client is unavailable")?;
     let passkeys =
         WebauthnPasskeys::new(&config.origin).map_err(|_| "Passkey origin is invalid")?;
     let shutdown = shutdown_signal()?;
@@ -66,10 +58,8 @@ async fn main() -> Result<(), Failure> {
             live,
             commands,
         },
-        Arc::new(oidc),
         Arc::new(passkeys),
         Arc::new(SystemClock),
-        config.digests,
         config.http,
     );
     axum::serve(listener, app)

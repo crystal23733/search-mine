@@ -31,7 +31,9 @@ pub(super) async fn invite(
         .admit(&caller, Permission::ManageOperators, RequestKind::Command)
         .await?;
     Ok(Json(
-        app.administration.invite(&session, body.role, at).await?,
+        app.administration
+            .invite(&session, body.role, body.returning_operator_id, at)
+            .await?,
     ))
 }
 

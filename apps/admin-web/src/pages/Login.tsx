@@ -13,29 +13,12 @@ import { SignInLayout } from "../ui/templates/SignInLayout";
 import { useResource } from "../ui/useResource";
 import { useTask } from "../ui/useTask";
 
-type Stage = "start" | "invite" | "passkey" | "enroll";
+type Stage = "start" | "invite" | "enroll";
 const TITLES: Record<Stage, [title: MessageKey, intro: MessageKey]> = {
   start: ["login.title", "login.intro"],
-  passkey: ["login.title", "login.intro"],
   invite: ["invite.title", "invite.intro"],
   enroll: ["enroll.title", "enroll.intro"],
 };
-const REFUSALS: Record<string, MessageKey> = {
-  denied: "login.denied",
-  cancelled: "login.cancelled",
-  expired: "login.expired",
-  unavailable: "login.unavailable",
-};
-
-/** The provider sends the browser back here with the next step in the address. */
-function arrival(url: URL): { stage: Stage; problem?: MessageKey } {
-  const result =
-    url.pathname === "/login" ? url.searchParams.get("result") : null;
-  if (result === "passkey" || result === "enroll") return { stage: result };
-  const problem =
-    result && Object.hasOwn(REFUSALS, result) ? REFUSALS[result] : undefined;
-  return { stage: "start", problem };
-}
 
 function steps(
   stage: Stage,
@@ -43,78 +26,87 @@ function steps(
   t: (key: MessageKey) => string,
 ): Step[] {
   const local = entry?.environment === "development";
-  const identified = stage === "passkey" || stage === "enroll";
+  const network: Step = {
+    title: t(local ? "login.network_local" : "login.network"),
+    hint: t(local ? "login.network_local_hint" : "login.network_hint"),
+    state: "done",
+  };
+  const passkey = (state: Step["state"]): Step => ({
+    title: t("login.passkey"),
+    hint: t("login.passkey_hint"),
+    state,
+  });
+  if (stage === "start") return [network, passkey("current")];
   return [
+    network,
     {
-      title: t(local ? "login.network_local" : "login.network"),
-      hint: t(local ? "login.network_local_hint" : "login.network_hint"),
-      state: "done",
+      title: t("invite.step"),
+      hint: t("invite.step_hint"),
+      state: stage === "enroll" ? "done" : "current",
     },
-    {
-      title: t("login.google"),
-      hint: t("login.google_hint"),
-      state: identified ? "done" : "current",
-    },
-    {
-      title: t("login.passkey"),
-      hint: t("login.passkey_hint"),
-      state: identified ? "current" : "waiting",
-    },
+    passkey(stage === "enroll" ? "current" : "waiting"),
   ];
+}
+
+/** Rejected means a passkey this console does not know, or one of a disabled operator. */
+function refusal(error: unknown): MessageKey | undefined {
+  return error instanceof AdminFailure && error.code === "passkey_rejected"
+    ? "login.denied"
+    : undefined;
 }
 
 export function Login({ ended }: { ended: boolean }) {
   const { services, t } = useAdmin();
   const { api, navigation, passkeys, session } = services;
   const [entry] = useResource(api.entry);
-  const [arrived] = useState(() => arrival(navigation.current()));
-  const [stage, setStage] = useState(arrived.stage);
+  const [stage, setStage] = useState<Stage>("start");
   const { busy, problem, setProblem, run } = useTask();
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [device, setDevice] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   const [title, intro] = TITLES[stage];
-  const opening = arrived.problem ?? (ended ? "login.ended" : undefined);
 
   useEffect(() => {
     document.title = `${t(title)} · Liar Minesweeper`;
     heading.current?.focus();
   }, [stage]);
 
-  function restart() {
-    navigation.go("/login");
-    setStage("start");
-  }
-  async function identify(start: () => Promise<{ authorization_url: string }>) {
-    navigation.leave((await start()).authorization_url);
-  }
-  /** Without its sign-in in progress the server refuses even the question. */
-  async function options(ask: () => Promise<unknown>) {
-    try {
-      return await ask();
-    } catch (error) {
-      if (error instanceof AdminFailure && error.code === "passkey_rejected") {
-        restart();
-        setProblem(t("login.expired"));
-        return undefined;
-      }
-      throw error;
-    }
+  function open(next: Stage) {
+    setProblem("");
+    setStage(next);
   }
   async function finish() {
     await session.refresh();
     navigation.go(HOME);
   }
   async function signIn() {
-    const question = await options(api.assertionOptions);
-    if (!question) return;
-    await api.signIn(await passkeys.get(question));
+    const question = await api.assertionOptions();
+    try {
+      await api.signIn(await passkeys.get(question));
+    } catch (error) {
+      const message = refusal(error);
+      if (!message) throw error;
+      setProblem(t(message));
+      return;
+    }
     await finish();
   }
+  async function redeem() {
+    await api.redeemInvitation(code);
+    open("enroll");
+  }
   async function enroll() {
-    const question = await options(() => api.enrollmentOptions(name));
-    if (!question) return;
+    let question: unknown;
+    try {
+      question = await api.enrollmentOptions(name);
+    } catch (error) {
+      // The enrollment outlived its five minutes; the invitation itself may still be good.
+      if (!refusal(error)) throw error;
+      setStage("invite");
+      setProblem(t("enroll.expired"));
+      return;
+    }
     await api.enroll({
       display_name: name,
       passkey_label: device,
@@ -134,12 +126,8 @@ export function Login({ ended }: { ended: boolean }) {
       {problem ? (
         <Notice tone="danger">{problem}</Notice>
       ) : (
-        opening &&
-        stage === "start" && (
-          <Notice tone={arrived.problem ? "danger" : "warning"}>
-            {t(opening)}
-          </Notice>
-        )
+        ended &&
+        stage === "start" && <Notice tone="warning">{t("login.ended")}</Notice>
       )}
       <StepList steps={steps(stage, entry.value, t)} />
       {stage === "start" && (
@@ -148,12 +136,13 @@ export function Login({ ended }: { ended: boolean }) {
             variant="primary"
             class="button--large"
             disabled={busy}
-            onClick={() => void run(() => identify(api.startSignIn))}
+            onClick={() => void run(signIn)}
           >
-            {t("login.continue_google")}
+            <Icon name="key" />
+            {t("login.continue_passkey")}
           </Button>
           <div class="sign-in__alternatives">
-            <Button variant="text" onClick={() => setStage("invite")}>
+            <Button variant="text" onClick={() => open("invite")}>
               {t("login.invited")}
             </Button>
             <span class="caption">{t("login.no_account")}</span>
@@ -165,7 +154,7 @@ export function Login({ ended }: { ended: boolean }) {
           class="sign-in__form"
           onSubmit={(event) => {
             event.preventDefault();
-            void run(() => identify(() => api.redeemInvitation(code)));
+            void run(redeem);
           }}
         >
           <Field label={t("invite.code")} hint={t("invite.code_hint")}>
@@ -189,28 +178,12 @@ export function Login({ ended }: { ended: boolean }) {
             class="button--large"
             disabled={busy}
           >
-            {t("login.continue_google")}
+            {t("invite.continue")}
           </Button>
-          <Button variant="text" onClick={() => setStage("start")}>
+          <Button variant="text" onClick={() => open("start")}>
             {t("login.back")}
           </Button>
         </form>
-      )}
-      {stage === "passkey" && (
-        <>
-          <Button
-            variant="primary"
-            class="button--large"
-            disabled={busy}
-            onClick={() => void run(signIn)}
-          >
-            <Icon name="key" />
-            {t("login.continue_passkey")}
-          </Button>
-          <Button variant="text" onClick={restart}>
-            {t("login.restart")}
-          </Button>
-        </>
       )}
       {stage === "enroll" && (
         <form
@@ -254,7 +227,7 @@ export function Login({ ended }: { ended: boolean }) {
             <Icon name="key" />
             {t("enroll.submit")}
           </Button>
-          <Button variant="text" onClick={restart}>
+          <Button variant="text" onClick={() => open("start")}>
             {t("login.restart")}
           </Button>
         </form>

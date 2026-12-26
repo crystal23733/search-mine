@@ -23,6 +23,7 @@ import type {
   OwnSessionView,
   PasskeyView,
   ReportQueue,
+  ReportSummary,
   Role,
   SearchResults,
   ServiceView,
@@ -90,6 +91,8 @@ export interface ReadsApi {
   jobs(): Promise<JobsView>;
   search(query: string, after?: string): Promise<SearchResults>;
   reports(query: ReportsQuery): Promise<ReportQueue>;
+  /** The queue's counts alone, for the menu badge. */
+  reportSummary(background?: boolean): Promise<ReportSummary>;
   account(id: string): Promise<AccountDetail>;
   matchDetail(id: string): Promise<MatchDetail>;
   dailies(): Promise<DailyDay[]>;

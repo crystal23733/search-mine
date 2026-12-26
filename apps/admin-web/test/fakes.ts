@@ -9,6 +9,7 @@ import type {
   MatchDetail,
   OperatorView,
   ReportQueue,
+  ReportSummary,
   ReportView,
   SanctionView,
   SessionView,
@@ -179,6 +180,30 @@ export function dashboardView(
       observed_at: NOW - 2,
       snapshot: liveSnapshot(),
     },
+    service: {
+      active_window: null,
+      next_window: null,
+      showing_notices: 0,
+      scheduled_notices: 0,
+      disabled_switches: [],
+    },
+    reports: reportSummary(),
+    ...change,
+  };
+}
+export function reportSummary(
+  change: Partial<ReportSummary> = {},
+): ReportSummary {
+  return {
+    open: 3,
+    received_day: 1,
+    overdue: 1,
+    by_reason: [
+      { reason: "offensive_nickname", open: 1 },
+      { reason: "offensive_room_name", open: 1 },
+      { reason: "abusive_play", open: 1 },
+      { reason: "cheating_suspected", open: 0 },
+    ],
     ...change,
   };
 }
@@ -295,17 +320,7 @@ export function reportView(change: Partial<ReportView> = {}): ReportView {
 export function reportQueue(change: Partial<ReportQueue> = {}): ReportQueue {
   return {
     now: NOW,
-    summary: {
-      open: 3,
-      received_day: 1,
-      overdue: 1,
-      by_reason: [
-        { reason: "offensive_nickname", open: 1 },
-        { reason: "offensive_room_name", open: 1 },
-        { reason: "abusive_play", open: 1 },
-        { reason: "cheating_suspected", open: 0 },
-      ],
-    },
+    summary: reportSummary(),
     reports: [
       reportView(),
       reportView({
@@ -511,6 +526,10 @@ export function fakeApi(change: Partial<AdminApi> = {}): AdminApi {
       result_ref: SANCTION,
     })),
     reports: vi.fn(async () => reportQueue()),
+    // A quiet queue unless a test says otherwise, so the menu reads as it always did.
+    reportSummary: vi.fn(async () =>
+      reportSummary({ open: 0, overdue: 0, received_day: 0 }),
+    ),
     liveRooms: vi.fn(async () => liveRooms()),
     liveMatches: vi.fn(async () => liveMatches()),
     service: vi.fn(async () => ({

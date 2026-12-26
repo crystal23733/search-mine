@@ -329,6 +329,8 @@ pub fn public_types() -> String {
         LiveSnapshot,
         LiveState,
         LiveStatus,
+        WindowSpan,
+        ServiceSummary,
         DashboardView,
         LiveRoomPhase,
         LiveRoom,

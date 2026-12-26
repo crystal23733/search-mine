@@ -312,6 +312,33 @@ pub struct DashboardView {
     pub weekly: Vec<WeeklyMetric>,
     pub returning: Option<ReturnMetric>,
     pub live: LiveStatus,
+    /// About the service rather than anyone, so it is there during a recovery too.
+    pub service: ServiceSummary,
+    /// The queue's own summary; None during a recovery, which is not the same as none open.
+    pub reports: Option<ReportSummary>,
+}
+
+/// A maintenance window as the dashboard names it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct WindowSpan {
+    pub id: Uuid,
+    #[ts(type = "number")]
+    pub starts_at: i64,
+    #[ts(type = "number")]
+    pub ends_at: i64,
+}
+
+/// The service pages summed up from the same rows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ServiceSummary {
+    /// Of the windows pausing admission now, the one that ends last.
+    pub active_window: Option<WindowSpan>,
+    /// Of the windows still to come, the one that starts first.
+    pub next_window: Option<WindowSpan>,
+    pub showing_notices: i32,
+    pub scheduled_notices: i32,
+    /// In the order the game names its switches.
+    pub disabled_switches: Vec<crate::SwitchKey>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -1100,6 +1100,35 @@ async fn the_service_page_shows_notices_windows_and_switches_with_their_state_an
     // The console's own clock, which moved while the operators signed in.
     assert!(page["now"].as_i64().unwrap() >= START);
     assert_eq!(page["live"]["state"], "unavailable");
+
+    // The dashboard sums the same rows up: the window in force, the next one, and what is off.
+    let later = insert("maintenance", 3 * DAY, 3 * DAY + 600, None).await;
+    let soon = insert("maintenance", DAY, DAY + 600, None).await;
+    for notice in [later, soon] {
+        sqlx::query("INSERT INTO maintenance_windows(id,notice_id,starts_at,ends_at,reason_code,created_by_operator,command_key)
+            SELECT $1,id,starts_at,ends_at,'planned_maintenance',$2,gen_random_uuid() FROM service_notices WHERE id=$1")
+            .bind(notice)
+            .bind(operator)
+            .execute(&harness.root)
+            .await
+            .unwrap();
+    }
+    let service = viewer.get("/api/service").await.ok();
+    let span = |id: Uuid| {
+        let window = service["windows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|window| window["id"] == json!(id))
+            .unwrap();
+        json!({"id": id, "starts_at": window["starts_at"], "ends_at": window["ends_at"]})
+    };
+    let dashboard = viewer.get("/api/dashboard").await.ok();
+    assert_eq!(
+        dashboard["service"],
+        json!({"active_window": span(paused), "next_window": span(soon),
+               "showing_notices": 2, "scheduled_notices": 3, "disabled_switches": ["ads"]})
+    );
     harness
         .browser()
         .get("/api/service")

@@ -147,6 +147,20 @@ export type LiveStatus = { state: LiveState,
  * When the shown snapshot was taken, or, while unavailable, when the last one was.
  */
 observed_at: number | null, snapshot: LiveSnapshot | null, };
+export type WindowSpan = { id: string, starts_at: number, ends_at: number, };
+export type ServiceSummary = {
+/**
+ * Of the windows pausing admission now, the one that ends last.
+ */
+active_window: WindowSpan | null,
+/**
+ * Of the windows still to come, the one that starts first.
+ */
+next_window: WindowSpan | null, showing_notices: number, scheduled_notices: number,
+/**
+ * In the order the game names its switches.
+ */
+disabled_switches: Array<SwitchKey>, };
 export type DashboardView = { now: number, recovery: RecoveryState,
 /**
  * None while player data is closed, which is not the same as zero.
@@ -155,7 +169,15 @@ activity: RecentActivity | null,
 /**
  * Newest first, at most 8. Empty when nothing was computed yet.
  */
-weekly: Array<WeeklyMetric>, returning: ReturnMetric | null, live: LiveStatus, };
+weekly: Array<WeeklyMetric>, returning: ReturnMetric | null, live: LiveStatus,
+/**
+ * About the service rather than anyone, so it is there during a recovery too.
+ */
+service: ServiceSummary,
+/**
+ * The queue's own summary; None during a recovery, which is not the same as none open.
+ */
+reports: ReportSummary | null, };
 export type LiveRoomPhase = "waiting" | "preparing" | "countdown" | "playing" | "results";
 export type LiveRoom = { room_id: string, public: boolean, title: string, capacity: number, members: number, phase: LiveRoomPhase, host_nickname: string,
 /**

@@ -9,7 +9,7 @@ import {
 } from "@testing-library/preact";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
-import type { AdminApi } from "../src/services/api";
+import { AdminFailure, type AdminApi } from "../src/services/api";
 import { measuresFor, resolution, tailMatches } from "../src/services/reports";
 import {
   fakeServices,
@@ -20,6 +20,7 @@ import {
   OTHER,
   REPORT,
   reportQueue,
+  reportSummary,
   reportView,
   ROOM,
   SANCTION,
@@ -157,6 +158,55 @@ describe("report rules", () => {
     expect(tailMatches(" 4B7D93 ", MATCH)).toBe(true);
     expect(tailMatches("4b7d9", MATCH)).toBe(false);
     expect(tailMatches("e4b7d93", MATCH)).toBe(false);
+  });
+});
+
+describe("report badge", () => {
+  const reports = () =>
+    within(screen.getByRole("navigation")).getByRole("link", {
+      name: /^신고 큐/,
+    });
+
+  it("counts open reports next to the menu and reads again every minute in the background", async () => {
+    const summary = vi.fn(async () => reportSummary({ open: 3, overdue: 0 }));
+    const services = await show({ reportSummary: summary }, "/dashboard");
+    expect(summary).toHaveBeenCalledWith(true);
+    expect(reports().textContent).toBe("신고 큐3 미처리 신고 3건");
+    expect(reports().querySelector(".menu-badge--danger")).toBeNull();
+
+    summary.mockResolvedValue(reportSummary({ open: 4, overdue: 1 }));
+    await settled(() => services.clock.advance(59_000));
+    expect(summary).toHaveBeenCalledTimes(1);
+    await settled(() => services.clock.advance(1_000));
+    expect(summary).toHaveBeenCalledTimes(2);
+    expect(summary).toHaveBeenLastCalledWith(true);
+    expect(reports().textContent).toBe(
+      "신고 큐4 미처리 신고 4건, 40시간 넘은 신고 1건",
+    );
+    expect(reports().querySelector(".menu-badge--danger")).not.toBeNull();
+  });
+
+  it("shows no badge for an empty queue, a failed read or a recovery", async () => {
+    const summary = vi.fn(async () => reportSummary({ open: 0, overdue: 0 }));
+    const services = await show({ reportSummary: summary }, "/dashboard");
+    expect(reports().textContent).toBe("신고 큐");
+
+    summary.mockResolvedValue(reportSummary({ open: 2, overdue: 0 }));
+    await settled(() => services.clock.advance(60_000));
+    expect(reports().textContent).toBe("신고 큐2 미처리 신고 2건");
+    summary.mockRejectedValue(new AdminFailure("quarantined"));
+    await settled(() => services.clock.advance(60_000));
+    expect(reports().textContent).toBe("신고 큐");
+  });
+
+  it("never asks without the right to read players", async () => {
+    const summary = vi.fn(async () => reportSummary());
+    await show(
+      { reportSummary: summary },
+      "/dashboard",
+      VIEWER.filter((permission) => permission !== "read_players"),
+    );
+    expect(summary).not.toHaveBeenCalled();
   });
 });
 

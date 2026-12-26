@@ -1214,3 +1214,126 @@ mod commands {
         );
     }
 }
+
+mod service_summary {
+    use super::*;
+    use liar_admin_protocol::{
+        NoticeState, ServiceNoticeKind, ServiceReason, SwitchKey, WindowSpan, WindowState,
+    };
+
+    fn window(state: WindowState, starts_at: i64, ends_at: i64) -> WindowRow {
+        WindowRow {
+            id: Uuid::new_v4(),
+            state,
+            starts_at,
+            ends_at,
+            ended_early: false,
+            reason: ServiceReason::PlannedMaintenance,
+            close_reason: None,
+            created_by: None,
+            closed_by: None,
+        }
+    }
+
+    fn notice(state: NoticeState) -> NoticeRow {
+        NoticeRow {
+            id: Uuid::new_v4(),
+            kind: ServiceNoticeKind::Info,
+            state,
+            starts_at: 0,
+            ends_at: 1,
+            withdrawn_at: None,
+            reason: ServiceReason::ServiceAnnouncement,
+            created_by: None,
+            withdrawn_by: None,
+            texts: Vec::new(),
+        }
+    }
+
+    fn switch(key: SwitchKey, enabled: bool) -> SwitchRow {
+        SwitchRow {
+            key,
+            enabled,
+            revision: 0,
+            reason: None,
+            updated_at: None,
+            updated_by: None,
+        }
+    }
+
+    fn span(row: &WindowRow) -> WindowSpan {
+        WindowSpan {
+            id: row.id,
+            starts_at: row.starts_at,
+            ends_at: row.ends_at,
+        }
+    }
+
+    #[test]
+    fn the_window_that_holds_admission_longest_and_the_next_to_start_are_named() {
+        let short = window(WindowState::Active, 100, 200);
+        let long = window(WindowState::Active, 150, 900);
+        let next = window(WindowState::Scheduled, 1_000, 1_100);
+        let after = window(WindowState::Scheduled, 5_000, 5_100);
+        let rows = ServiceRows {
+            // Newest start first, as the view gives them.
+            windows: vec![
+                after.clone(),
+                next.clone(),
+                long.clone(),
+                short,
+                window(WindowState::Cancelled, 2_000, 2_100),
+                window(WindowState::Ended, 0, 50),
+            ],
+            notices: vec![
+                notice(NoticeState::Showing),
+                notice(NoticeState::Scheduled),
+                notice(NoticeState::Showing),
+                notice(NoticeState::Withdrawn),
+                notice(NoticeState::Ended),
+            ],
+            // Out of order on purpose: the summary follows the game's order.
+            switches: vec![
+                switch(SwitchKey::Ads, false),
+                switch(SwitchKey::QuickMatch, true),
+                switch(SwitchKey::PlayerReports, false),
+                switch(SwitchKey::FriendRooms, false),
+            ],
+        };
+        let summary = rows.summary();
+        assert_eq!(summary.active_window, Some(span(&long)));
+        assert_eq!(summary.next_window, Some(span(&next)));
+        assert_eq!((summary.showing_notices, summary.scheduled_notices), (2, 1));
+        assert_eq!(
+            summary.disabled_switches,
+            [
+                SwitchKey::FriendRooms,
+                SwitchKey::PlayerReports,
+                SwitchKey::Ads
+            ]
+        );
+    }
+
+    #[test]
+    fn a_quiet_service_has_no_window_and_nothing_off() {
+        let rows = ServiceRows {
+            windows: vec![
+                window(WindowState::Ended, 0, 50),
+                window(WindowState::Cancelled, 60, 70),
+            ],
+            notices: Vec::new(),
+            switches: SwitchKey::ALL.map(|key| switch(key, true)).to_vec(),
+        };
+        let summary = rows.summary();
+        assert_eq!(
+            (
+                summary.active_window,
+                summary.next_window,
+                summary.showing_notices,
+                summary.scheduled_notices,
+                summary.disabled_switches.len()
+            ),
+            (None, None, 0, 0, 0)
+        );
+    }
+}

@@ -109,6 +109,8 @@ pub struct ReportCounts {
     pub overdue: i32,
     /// Open reports by reason; a reason with none is absent.
     pub open_by_reason: Vec<ReportReasonCount>,
+    pub resolved_month: i32,
+    pub resolution_p90: Option<i64>,
 }
 impl ReportCounts {
     /// Every reason in its fixed order, so the filters keep their places.
@@ -129,6 +131,8 @@ impl ReportCounts {
             received_day: self.received_day,
             overdue: self.overdue,
             by_reason,
+            resolved_month: self.resolved_month,
+            resolution_p90: self.resolution_p90,
         }
     }
 }

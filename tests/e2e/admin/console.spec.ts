@@ -742,9 +742,11 @@ test("reports are decided without naming the reporter, and rooms and matches are
     "aria-selected",
     "true",
   );
-  await expect(page.getByRole("region", { name: "신고 요약" })).toContainText(
-    "40시간 넘은 미처리1",
-  );
+  const summary = page.getByRole("region", { name: "신고 요약" });
+  await expect(summary).toContainText("40시간 넘은 미처리1");
+  await expect(
+    summary.getByRole("group", { name: "처리 시간 p90 · 30일" }),
+  ).toHaveText("처리 시간 p90 · 30일—30일 안에 처리한 신고 없음");
   const rows = page.locator("tbody tr");
   await expect(rows).toHaveText([
     /42시간.*부적절한 닉네임.*초보는나가라.*“초보는나가라”.*매치/,
@@ -789,6 +791,10 @@ test("reports are decided without naming the reporter, and rooms and matches are
   await dialog.getByRole("button", { name: "기각", exact: true }).click();
   await expect(status).toHaveText("신고를 처리했습니다.");
   await expect(page.getByText("해당하는 신고가 없습니다.")).toBeVisible();
+  // The three decisions now give a figure; the oldest waited about 43 hours.
+  await expect(
+    summary.getByRole("group", { name: "처리 시간 p90 · 30일" }),
+  ).toContainText(/^처리 시간 p90 · 30일4\d시간 \d+분처리 3건 · 미처리 제외$/);
   await page.getByRole("tab", { name: "전체" }).click();
   await expect(rows).toHaveText([
     /4시간.*기각 · 근거 부족.*첫 관리자/,

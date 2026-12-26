@@ -196,6 +196,12 @@ pub struct ReportSummary {
     pub overdue: i32,
     /// Open reports for each reason, in the order of the reasons.
     pub by_reason: Vec<ReportReasonCount>,
+    /// Reports decided in the last 30 days, whenever they came in.
+    pub resolved_month: i32,
+    /// Seconds from receipt to decision within which 90% of those were decided (nearest rank).
+    /// None when nothing was decided; open reports are not part of it.
+    #[ts(type = "number | null")]
+    pub resolution_p90: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

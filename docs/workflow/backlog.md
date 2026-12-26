@@ -27,6 +27,7 @@
 | [#319](https://github.com/crystal23733/search-mine/issues/319) | 비활성 운영자가 새 초대로 같은 계정에 돌아오기 | [검증](../verification/319-operator-rejoin.md) |
 | [#322](https://github.com/crystal23733/search-mine/issues/322) | Google 단계를 없애고 초대 코드·패스키만으로 로그인([ADR0114](../adr/0114-operator-passkey-only-sign-in.md)) | [검증](../verification/322-operator-passkey-only.md) |
 | [#325](https://github.com/crystal23733/search-mine/issues/325) | 대시보드 운영 상태(점검·공지·스위치·미처리 신고)와 신고 메뉴 배지 | [검증](../verification/325-dashboard-operations-summary.md) |
+| [#328](https://github.com/crystal23733/search-mine/issues/328) | 신고 처리 시간 p90(최근 30일, KR3)을 신고 큐 요약에 표시 | [검증](../verification/328-report-resolution-p90.md) |
 
 **P2 진행:** 조회를 네 이슈로 나눈다. 화면(#273)은 세 API가 모두 병합된 뒤 시작한다.
 

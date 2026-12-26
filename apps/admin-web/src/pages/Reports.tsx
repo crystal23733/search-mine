@@ -48,7 +48,37 @@ function Summary({ queue }: { queue: ReportQueue }) {
         value={count(summary.overdue, locale)}
         tone={summary.overdue > 0 ? "danger" : undefined}
       />
+      <DecisionTime summary={summary} />
     </section>
+  );
+}
+
+/** KR3 asks for 48 hours at p90; open reports are not in it, so the overdue count sits beside it. */
+const DECISION_TARGET = 48 * 3600;
+
+function DecisionTime({ summary }: { summary: ReportQueue["summary"] }) {
+  const { t, locale } = useAdmin();
+  const p90 = summary.resolution_p90;
+  if (p90 === null)
+    return (
+      <Tile
+        label={t("report.p90")}
+        value={NO_VALUE}
+        detail={t("report.p90_none")}
+      />
+    );
+  return (
+    <Tile
+      label={t("report.p90")}
+      value={t("report.p90_value", {
+        hours: count(Math.floor(p90 / 3600), locale),
+        minutes: Math.floor((p90 % 3600) / 60),
+      })}
+      detail={t("report.p90_detail", {
+        count: count(summary.resolved_month, locale),
+      })}
+      tone={p90 > DECISION_TARGET ? "danger" : undefined}
+    />
   );
 }
 

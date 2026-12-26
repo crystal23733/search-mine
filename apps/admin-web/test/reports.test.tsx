@@ -211,6 +211,43 @@ describe("report badge", () => {
 });
 
 describe("report queue", () => {
+  it("shows how long the last thirty days of decisions took, open reports left out", async () => {
+    const decided = () =>
+      screen.getByRole("group", { name: "처리 시간 p90 · 30일" });
+    await show({}, "/reports");
+    expect(decided().textContent).toBe(
+      "처리 시간 p90 · 30일13시간 15분처리 12건 · 미처리 제외",
+    );
+    expect(decided().className).not.toContain("tile--danger");
+    cleanup();
+
+    await show(
+      {
+        reports: async () =>
+          reportQueue({
+            summary: reportSummary({ resolution_p90: 48 * 3600 + 60 }),
+          }),
+      },
+      "/reports",
+    );
+    expect(decided().textContent).toContain("48시간 1분");
+    expect(decided().className).toContain("tile--danger");
+    cleanup();
+
+    await show(
+      {
+        reports: async () =>
+          reportQueue({
+            summary: reportSummary({ resolved_month: 0, resolution_p90: null }),
+          }),
+      },
+      "/reports",
+    );
+    expect(decided().textContent).toBe(
+      "처리 시간 p90 · 30일—30일 안에 처리한 신고 없음",
+    );
+  });
+
   it("lists open reports oldest first with what was shown and how often the target was reported", async () => {
     const services = await show({}, "/reports");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(

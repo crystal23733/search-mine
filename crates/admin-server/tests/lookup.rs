@@ -775,7 +775,7 @@ async fn the_dashboard_keeps_missing_incomplete_and_zero_apart() {
             {"reason": "offensive_room_name", "open": 0},
             {"reason": "abusive_play", "open": 0},
             {"reason": "cheating_suspected", "open": 0},
-        ]})
+        ], "resolved_month": 0, "resolution_p90": null})
     );
     // Without a listener configured the live part is never a row of zeros.
     assert_eq!(

@@ -135,14 +135,15 @@ async fn the_queue_puts_the_oldest_open_report_first_and_never_names_the_reporte
         .fetch_one(root)
         .await
         .unwrap();
-    sqlx::query("UPDATE player_reports SET status='actioned',resolved_at=now()-interval '10 hours',resolved_by_operator=$2,sanction_id=$3,resolution_reason='cheating_suspected' WHERE id=$1")
+    // Decided 40 and 28 hours after they came in: 10 and 2 hours ago.
+    sqlx::query("UPDATE player_reports SET status='actioned',resolved_at=created_at+interval '40 hours',resolved_by_operator=$2,sanction_id=$3,resolution_reason='cheating_suspected' WHERE id=$1")
         .bind(actioned)
         .bind(owner_id)
         .bind(sanction)
         .execute(root)
         .await
         .unwrap();
-    sqlx::query("UPDATE player_reports SET status='dismissed',resolved_at=now()-interval '2 hours',resolved_by_operator=$2,resolution_reason='insufficient_evidence' WHERE id=$1")
+    sqlx::query("UPDATE player_reports SET status='dismissed',resolved_at=created_at+interval '28 hours',resolved_by_operator=$2,resolution_reason='insufficient_evidence' WHERE id=$1")
         .bind(dismissed)
         .bind(Uuid::new_v4())
         .execute(root)
@@ -160,7 +161,7 @@ async fn the_queue_puts_the_oldest_open_report_first_and_never_names_the_reporte
             {"reason": "offensive_room_name", "open": 1},
             {"reason": "abusive_play", "open": 1},
             {"reason": "cheating_suspected", "open": 0},
-        ]})
+        ], "resolved_month": 2, "resolution_p90": 40 * 3600})
     );
     // The menu badge and the dashboard count the same queue without listing it.
     let summary = viewer.refresh("/api/reports/summary").await.ok();
@@ -278,5 +279,77 @@ async fn the_queue_puts_the_oldest_open_report_first_and_never_names_the_reporte
     read(&harness, &mut viewer, "/api/reports/summary")
         .await
         .error(423, "quarantined");
+    harness.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL; executed in database CI"]
+async fn the_time_to_decide_is_the_ninetieth_percentile_of_the_last_thirty_days() {
+    let harness = Harness::new().await;
+    let root = &harness.root;
+    activate(root).await;
+    let mut viewer = harness.owner().await;
+    let (reporter, target) = (
+        account(root, Some("고발자")).await,
+        account(root, Some("대상")).await,
+    );
+    let summary = |body: Value| {
+        (
+            body["resolved_month"].clone(),
+            body["resolution_p90"].clone(),
+        )
+    };
+    // Nothing decided yet is no figure, not a figure of zero.
+    report(
+        root,
+        Report {
+            reporter,
+            target,
+            room: false,
+            reason: "abusive_play",
+            text: None,
+            age: 60,
+        },
+    )
+    .await;
+    assert_eq!(
+        summary(
+            read(&harness, &mut viewer, "/api/reports/summary")
+                .await
+                .ok()
+        ),
+        (json!(0), Value::Null)
+    );
+    // (hours from receipt to decision, days since the decision)
+    let decided = (1..=9).map(|hours| (hours, 0)).chain([(10, 29), (100, 31)]);
+    for (hours, days_ago) in decided {
+        let (id, _) = report(
+            root,
+            Report {
+                reporter,
+                target,
+                room: false,
+                reason: "abusive_play",
+                text: None,
+                age: days_ago * 24 + hours + 1,
+            },
+        )
+        .await;
+        sqlx::query("UPDATE player_reports SET status='dismissed',resolved_at=created_at+$2*interval '1 hour',resolved_by_operator=gen_random_uuid(),resolution_reason='no_violation' WHERE id=$1")
+            .bind(id)
+            .bind(hours as f64)
+            .execute(root)
+            .await
+            .unwrap();
+    }
+    // Ten decisions in the 30 days, nearest rank: the ninth is 9 hours. The open report and the
+    // decision of 31 days ago are left out; with it, the figure would be 10 hours.
+    let body = read(&harness, &mut viewer, "/api/reports/summary")
+        .await
+        .ok();
+    assert_eq!(summary(body.clone()), (json!(10), json!(9 * 3600)));
+    assert_eq!((&body["open"], &body["overdue"]), (&json!(1), &json!(1)));
+    let queue = read(&harness, &mut viewer, "/api/reports").await.ok();
+    assert_eq!(queue["summary"], body);
     harness.close().await;
 }

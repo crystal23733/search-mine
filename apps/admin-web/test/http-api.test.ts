@@ -73,11 +73,18 @@ describe("operator API requests", () => {
 
   it("sends only the filters that were chosen", async () => {
     const page = { events: [], next_before: null };
-    const { api, sent } = connect(reply(200, page), reply(200, page));
+    const { api, sent } = connect(
+      reply(200, page),
+      reply(200, page),
+      reply(200, {}),
+    );
     await api.audit({ operator: undefined, action: "login.denied", from: 0 });
     await api.audit({});
+    await api.reconciliation();
     expect(sent(0).url).toBe("/api/audit?action=login.denied&from=0");
     expect(sent(1).url).toBe("/api/audit");
+    expect(sent(2).url).toBe("/api/audit/reconciliation");
+    expect(sent(2).method).toBe("GET");
   });
 
   it("asks for open reports unless another status, a reason or a page is chosen", async () => {

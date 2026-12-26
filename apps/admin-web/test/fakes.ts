@@ -500,6 +500,14 @@ export function fakeApi(change: Partial<AdminApi> = {}): AdminApi {
     changeRole: done(),
     disable: done(),
     audit: vi.fn(async () => ({ events: [auditEvent()], next_before: null })),
+    reconciliation: vi.fn(async () => ({
+      now: NOW,
+      from: NOW - 7 * 86_400 + 60,
+      until: NOW - 60,
+      receipts: 4,
+      audited: 4,
+      missing: [],
+    })),
     dashboard: vi.fn(async () => dashboardView()),
     jobs: vi.fn(async () => jobsView()),
     search: vi.fn(async () => ({

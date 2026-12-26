@@ -158,6 +158,7 @@ export function createHttpApi(options: HttpApiOptions): AdminApi {
     disable: (operator, revision) =>
       command("POST", `/operators/${id(operator)}/disable`, { revision }),
 
+    reconciliation: () => read("/audit/reconciliation"),
     audit: (filter) => {
       const query = new URLSearchParams();
       for (const [name, value] of Object.entries(filter))

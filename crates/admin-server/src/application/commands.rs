@@ -1,14 +1,17 @@
 use super::Gate;
 use crate::{
     domain::{
-        AdminError, AuditDetail, AuditRecord, Audited, Prerequisite, Retype, command_permission,
-        entry_permission, memo, prerequisite,
+        AdminError, AuditDetail, AuditRecord, Audited, Prerequisite, RECONCILE_DAYS,
+        RECONCILE_SETTLING, Retype, command_permission, entry_permission, memo, prerequisite,
     },
     ports::{At, AuditStore, CommandSender, CurrentSession, Delivery, ReadModel, Store},
 };
-use liar_admin_protocol::{AuditOutcome, CommandOutcome, CommandSubmission, RecoveryState};
+use liar_admin_protocol::{
+    AuditOutcome, AuditReconciliation, CommandOutcome, CommandSubmission, RecoveryState,
+};
 use liar_ops_protocol::commands::{CommandFamily, CommandReceipt, CommandRequest, OpsActor};
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
+use uuid::Uuid;
 
 /// A command younger than this may still be on its way, so its silence means nothing yet.
 pub const SETTLE_AFTER: i64 = 60;
@@ -173,6 +176,27 @@ fn settle(
             ),
             Err(AdminError::Unavailable),
         ),
+    }
+}
+
+impl CommandService {
+    /// KR2's weekly check. The receipts come from the game's view and the audits from the
+    /// console's own rows, two connections, so the keys are matched here.
+    pub async fn reconciliation(&self, now: i64) -> Result<AuditReconciliation, AdminError> {
+        let window = self
+            .reads
+            .command_receipts(RECONCILE_DAYS, RECONCILE_SETTLING)
+            .await?;
+        let audited: HashSet<Uuid> = if window.receipts.is_empty() {
+            HashSet::new()
+        } else {
+            self.store
+                .succeeded(window.keys())
+                .await?
+                .into_iter()
+                .collect()
+        };
+        Ok(window.reconcile(&audited, now))
     }
 }
 

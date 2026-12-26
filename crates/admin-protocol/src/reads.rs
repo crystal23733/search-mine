@@ -324,6 +324,33 @@ pub struct DashboardView {
     pub reports: Option<ReportSummary>,
 }
 
+/// A command the game server applied whose succeeded audit is not there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct MissingAudit {
+    pub command_key: Uuid,
+    /// The game's name for the command, such as `sanction_issue`.
+    pub command_kind: String,
+    #[ts(type = "number")]
+    pub accepted_at: i64,
+}
+
+/// Receipts of the week the game server keeps them, matched with succeeded audits (KR2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AuditReconciliation {
+    #[ts(type = "number")]
+    pub now: i64,
+    /// Receipts accepted after `from` and up to `until`, by the database clock.
+    #[ts(type = "number")]
+    pub from: i64,
+    #[ts(type = "number")]
+    pub until: i64,
+    pub receipts: i32,
+    /// Of those, the ones with a succeeded audit of the same key.
+    pub audited: i32,
+    /// Oldest first, at most 50.
+    pub missing: Vec<MissingAudit>,
+}
+
 /// A maintenance window as the dashboard names it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct WindowSpan {

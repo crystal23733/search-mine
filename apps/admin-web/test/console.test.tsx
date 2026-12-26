@@ -1,3 +1,4 @@
+import type { AuditReconciliation } from "@liar/admin-protocol";
 import {
   act,
   fireEvent,
@@ -528,6 +529,104 @@ describe("my account", () => {
       "대상을 찾을 수 없습니다",
     );
     expect(screen.queryByText("세션을 종료했습니다.")).toBeNull();
+  });
+});
+
+describe("audit reconciliation", () => {
+  const card = () =>
+    within(screen.getByRole("region", { name: "감사 대조 · 최근 7일" }));
+  const matched = () => card().getByRole("group", { name: "일치" });
+  const week = (change: Partial<AuditReconciliation>) =>
+    vi.fn<AdminApi["reconciliation"]>(async () => ({
+      now: NOW,
+      from: NOW - 7 * 86_400 + 60,
+      until: NOW - 60,
+      receipts: 4,
+      audited: 4,
+      missing: [],
+      ...change,
+    }));
+
+  it("lists the week's applied commands that have no succeeded audit, oldest first", async () => {
+    const reconciliation = week({
+      receipts: 5,
+      audited: 2,
+      missing: [
+        {
+          command_key: "c0000000-0000-4000-8000-000000000001",
+          command_kind: "match_void",
+          accepted_at: NOW - 5 * 86_400,
+        },
+        {
+          command_key: "c0000000-0000-4000-8000-000000000002",
+          command_kind: "report_resolve",
+          accepted_at: NOW - 4 * 3_600,
+        },
+      ],
+    });
+    await show({ reconciliation }, "/audit");
+    expect(reconciliation).toHaveBeenCalledTimes(1);
+    expect(matched().textContent).toBe("일치40%receipt 5건 · 성공 감사 2건");
+    expect(matched().className).toContain("tile--danger");
+    const table = within(
+      card().getByRole("group", { name: "성공 감사가 없는 명령" }),
+    );
+    const rows = table.getAllByRole("row").slice(1);
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringMatching(/^match_void\d{4}-\d\d-\d\d .*c0000000…$/),
+      expect.stringMatching(/^report_resolve\d{4}-\d\d-\d\d .*c0000000…$/),
+    ]);
+    // Two are listed of three missing: the rest is said, not hidden.
+    expect(card().getByText("그 밖에 1건 더")).toBeTruthy();
+    expect(card().getByText(/콘솔 서버를 다시 시작하면/)).toBeTruthy();
+
+    reconciliation.mockResolvedValue({
+      now: NOW,
+      from: NOW - 7 * 86_400 + 60,
+      until: NOW - 60,
+      receipts: 5,
+      audited: 5,
+      missing: [],
+    });
+    await press("다시 대조");
+    expect(reconciliation).toHaveBeenCalledTimes(2);
+    expect(matched().textContent).toBe("일치100%receipt 5건 · 성공 감사 5건");
+    expect(matched().className).toContain("tile--good");
+    expect(card().queryByRole("table")).toBeNull();
+  });
+
+  it("does not call a week without commands a full match", async () => {
+    await show({ reconciliation: week({ receipts: 0, audited: 0 }) }, "/audit");
+    expect(matched().textContent).toBe("일치대조할 명령 없음");
+    expect(matched().className).not.toContain("tile--good");
+  });
+
+  it("is only for those who read everyone's audit", async () => {
+    const reconciliation = week({});
+    await show(
+      {
+        reconciliation,
+        session: async () =>
+          sessionView({
+            role: "moderator",
+            permissions: [
+              "read_own_access",
+              "manage_own_sessions",
+              "manage_own_passkeys",
+              "read_operations",
+              "read_players",
+              "read_own_audit",
+              "issue_sanctions",
+            ],
+          }),
+      },
+      "/audit",
+    );
+    expect(title()).toBe("감사 로그");
+    expect(reconciliation).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("region", { name: "감사 대조 · 최근 7일" }),
+    ).toBeNull();
   });
 });
 

@@ -270,6 +270,11 @@ test("the audit log filters, and shows refusals without identities", async () =>
   await expect(
     page.getByRole("cell", { name: /로그인 거절/ }).first(),
   ).toBeVisible();
+  // No command has reached the game server yet, which is not a full match.
+  const matched = page
+    .getByRole("region", { name: "감사 대조 · 최근 7일" })
+    .getByRole("group", { name: "일치" });
+  await expect(matched).toHaveText("일치대조할 명령 없음");
   await shot(page, "07-audit");
   await page.getByLabel("결과").selectOption("denied");
   await expect(page.locator("tbody .outcome--succeeded")).toHaveCount(0);
@@ -722,6 +727,14 @@ test("notices, maintenance and switches reach the game and are written in the au
   ])
     await expect(log).toContainText(action);
   await expect(log).toContainText("장애 대응");
+  // Each command the stand-in game server kept a receipt for has its succeeded audit. Those of
+  // the last minute are not compared yet, so the count depends on how fast this run went.
+  const matched = page
+    .getByRole("region", { name: "감사 대조 · 최근 7일" })
+    .getByRole("group", { name: "일치" });
+  await expect(matched).toHaveText(
+    /^일치(대조할 명령 없음|100%receipt \d+건 · 성공 감사 \d+건)$/,
+  );
 });
 
 test("reports are decided without naming the reporter, and rooms and matches are acted on live", async () => {

@@ -126,6 +126,7 @@ pub fn router(
         .route("/operators/{id}/role", post(administration::change_role))
         .route("/operators/{id}/disable", post(administration::disable))
         .route("/audit", get(administration::audit))
+        .route("/audit/reconciliation", get(commands::reconciliation))
         .route("/dashboard", get(lookup::dashboard))
         .route("/jobs", get(lookup::jobs))
         .route("/service", get(lookup::service))

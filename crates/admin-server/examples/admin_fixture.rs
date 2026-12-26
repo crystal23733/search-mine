@@ -391,15 +391,22 @@ impl FixtureCommands {
                 (result, (result != CommandResult::NotFound).then_some(match_id))
             }
         };
+        // Kept where the game server keeps it, so the console's weekly check has it to read.
+        let accepted_at: i64 = sqlx::query_scalar("INSERT INTO ops_command_receipts(command_key,command_kind,request_digest,operator_id,result_code,result_ref) VALUES($1,$2,decode(repeat('00',32),'hex'),$3,$4,$5) RETURNING floor(EXTRACT(EPOCH FROM accepted_at))::bigint")
+            .bind(key)
+            .bind(request.command.kind())
+            .bind(actor)
+            .bind(result.as_str())
+            .bind(result_ref)
+            .fetch_one(&self.root)
+            .await
+            .map_err(fail)?;
         let receipt = CommandReceipt {
             command_key: key,
             kind: request.command.kind().into(),
             result,
             result_ref,
-            accepted_at: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_secs() as i64,
+            accepted_at,
         };
         self.receipts.lock().unwrap().insert(key, receipt.clone());
         Ok(Delivery::Done(receipt))

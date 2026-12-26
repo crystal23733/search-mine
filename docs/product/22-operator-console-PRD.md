@@ -11,7 +11,7 @@ Liar Minesweeper를 운영하는 사람이 서버에 직접 들어가지 않고�
 
 | 이름 | 역할 | 메모 |
 |---|---|---|
-| 사용자 (crystal23733) | 제품 책임자·owner 운영자 | 범위·정책·외부 계정(Tailscale·Google) 설정, 법률 고지 확정 |
+| 사용자 (crystal23733) | 제품 책임자·owner 운영자 | 범위·정책·외부 계정(Tailscale) 설정, 법률 고지 확정 |
 | 에이전트 | 설계·구현·검증 | 단계별 이슈·PR, 코드 리뷰·병합 위임 범위 |
 | 향후 moderator | 신고 처리·제재 | 아직 없음. 초대 구조로 대비 |
 
@@ -56,13 +56,13 @@ KR3은 실제 신고량이 있어야 측정된다. 측정 전에는 달성으로
 
 ### 7.1 UX
 
-화면 구성(IA)과 위험 명령 확인 방식은 [설계23 화면 구성](../design/23-operator-console.md#화면-구성)을 따른다. 운영자 흐름: 사설망 접속 → Google 확인 → 패스키 → 대시보드 → 이용자 상세 또는 신고 큐 → 사유 선택 → 확인/재인증 → 결과와 감사 기록.
+화면 구성(IA)과 위험 명령 확인 방식은 [설계23 화면 구성](../design/23-operator-console.md#화면-구성)을 따른다. 운영자 흐름: 사설망 접속 → 패스키 → 대시보드 → 이용자 상세 또는 신고 큐 → 사유 선택 → 확인/재인증 → 결과와 감사 기록.
 
 ### 7.2 기능 요구사항
 
 | ID | 기능 | 핵심 조건 |
 |---|---|---|
-| FR19 | 운영자 접근·계정·감사 | Tailscale 사설 HTTPS만, Google `openid` 허용 목록 + 패스키, CLI 최초 owner·owner 초대(비활성 운영자는 새 초대로 같은 기록에 복귀), viewer/moderator/owner, 5분 재인증, 세션 철회, 마지막 owner 보호, append-only 감사·조회 |
+| FR19 | 운영자 접근·계정·감사 | Tailscale 사설 HTTPS만, 초대 코드로 등록한 패스키(사용자 이름 없는 로그인, 외부 신원 제공자 없음), CLI 최초 owner·owner 초대(비활성 운영자는 owner의 복귀 초대로 같은 기록에 복귀), viewer/moderator/owner, 5분 재인증, 세션 철회, 마지막 owner 보호, append-only 감사·조회 |
 | FR20 | 운영 조회 | 실시간 대시보드(관측 시각·unavailable 구분), 익명 NSM/D7, 이용자 검색·상세(최소 필드), 매치·데일리 조회, 작업·격리 현황. seed·credential·identity 미노출, 격리 중 이용자 조회 거절 |
 | FR21 | 제재·기록 관리 | 닉네임 초기화, 정지 1/3/7/30일·영구(owner), 순위 제외, 데일리 기록 무효화/복원, 해제. 게임 서버 SanctionGate가 모든 입장 경로에서 집행, 진행 판 유지, 8언어 안내, 권리 보존 |
 | FR22 | 신고 | 같은 매치(24시간)·같은 방 상대만, 사유 코드 4종, 공개 문자열 스냅샷, 중복 합침·하루 10건, 자동 제재 없음, 신고 큐 처리 |
@@ -76,7 +76,7 @@ Rust axum `crates/admin-server`, Preact+Vite `apps/admin-web`, 공유 계약 `cr
 ### 7.4 가정
 
 - 운영 초기 신고량은 하루 수 건 이하라 수동 처리가 가능하다. (실측 전 가정)
-- Google이 ts.net 운영 callback을 허용한다. 허용하지 않으면 패스키 전용 로그인으로 바꾼다. (P1 전 확인)
+- (해소 2026-12-27) 운영자 로그인은 Google 없이 패스키만 쓴다([ADR0114](../adr/0114-operator-passkey-only-sign-in.md)). 운영자 기기의 authenticator가 패스키를 저장할 수 있어야 한다.
 - 운영자 기기는 플랫폼 패스키(Touch ID·Windows Hello·휴대폰)를 쓸 수 있다.
 - 단일 미니 PC에서 운영 스택 추가 자원(메모리 수백 MB 수준)이 게임 성능 목표를 해치지 않는다. (#26 실측 전 가정)
 
@@ -89,7 +89,7 @@ Rust axum `crates/admin-server`, Preact+Vite `apps/admin-web`, 공유 계약 `cr
 | P3 제재 | 제재·기록 무효화·이용자 안내 | TS49/50, 정책 고지 반영 전 운영 비활성 |
 | P4 공지·점검·스위치 | service-status·배너·AdmissionGate·스위치 | TS52/53 |
 | P5 신고·방/매치 | 신고 UI/API·큐·방/매치 명령 | TS51/54, 정책 고지 반영 전 운영 비활성 |
-| P6 실제 검수 | 실제 tailnet·Google·기기·호스트 망 | TS46/55 실환경 |
+| P6 실제 검수 | 실제 tailnet·기기·호스트 망 | TS46/55 실환경 |
 
 MoSCoW: Must=P1·P2·P4의 점검/공지, Should=P3·P5, Could=스위치 중 광고 kill switch 외 세부 키, Won't(이번)=제외 목록 전체·이의 제기 버튼·일괄 명령. 고정 일정은 약속하지 않고 단계마다 이슈 하나 이상으로 나눈다.
 
@@ -101,7 +101,6 @@ MoSCoW: Must=P1·P2·P4의 점검/공지, Should=P3·P5, Could=스위치 중 광
 
 ## 열린 질문
 
-- ts.net callback을 Google에 등록할 수 없을 때 패스키 전용 로그인으로 바꿀지.
 - 제재 회피 방지를 위해 제재 기간 동안 subject digest를 보관할지(현재: 보관 안 함).
 - 연락처 없이 이의 제기를 받을 방법(후보: 제재당 1회 사유 코드 이의 제기).
 - 감사 1년·제재 종료 후 1년 보존의 법률 검토.

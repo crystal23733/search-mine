@@ -616,16 +616,16 @@ TS15/16/18/19/20/21/26/28/31/35/36: 허용context source/locked빌드·secret제
 
 ## TS46: 운영자 접근 계층 (US19)
 
-- 목적/전제: 가짜 OIDC 제공자·가상 WebAuthn authenticator·실제 PostgreSQL·HTTPS. 운영자 owner 1명, 미등록 Google subject 1명, 일반 게임 계정·세션 1개. 우선도 Critical.
-- 행동/결과: ① 공개 게임 origin과 Edge nginx로 `/api` 운영 경로 요청 → 404, 운영 응답 없음. ② 미등록 subject 로그인 → 등록 운영자 거절과 같은 형태의 응답, 감사에 digest 없음. ③ 등록 subject지만 패스키 assertion 실패/다른 credential → 세션 없음. ④ 정상 로그인 → `__Host-` Secure·HttpOnly·SameSite Strict 쿠키. ⑤ 유휴 30분·절대 12시간·로그아웃·비활성화 뒤 → 401.
-- 예외/경계: 게임 세션 쿠키로 운영 API → 401. state/nonce 재사용·5분 지난 거래·다른 Origin·CSRF 헤더 누락 → 거절. 로그인 시작 10분 10회 초과 → 429. 실제 tailnet ACL 거부·Google callback 등록은 P6 실환경에서 따로 확인한다.
-- 테스트 경계: AuthService/OidcVerifier/PasskeyVerifier/OperatorStore · 실PG·HTTPS·Playwright.
+- 목적/전제: credential을 저장하는 가상 WebAuthn authenticator·실제 PostgreSQL·HTTPS. 운영자 owner 1명, 등록하지 않은 패스키 1개, 비활성 운영자 1명, 일반 게임 계정·세션 1개. 우선도 Critical.
+- 행동/결과: ① 공개 게임 origin과 Edge nginx로 `/api` 운영 경로 요청 → 404, 운영 응답 없음. ② 등록하지 않은 패스키·비활성 운영자의 패스키로 사용자 이름 없는 로그인 → 같은 401 `passkey_rejected`, 세션 없음. ③ 다른 운영자의 user handle에 자기 credential을 붙인 응답·서명 실패 → 세션 없음, 감사 운영자 ID는 검증된 경우만. ④ 정상 로그인 → `__Host-` Secure·HttpOnly·SameSite Strict 쿠키. ⑤ 유휴 30분·절대 12시간·로그아웃·비활성화 뒤 → 401.
+- 예외/경계: 게임 세션 쿠키로 운영 API → 401. 흐름 쿠키 없는 응답·challenge 재사용·5분 지난 거래·다른 Origin·CSRF 헤더 누락 → 거절. 로그인·초대 확인 시작 10분 10회 초과 → 429. 운영자 서버에 Google 설정과 인터넷 출구 망이 없다. 실제 tailnet ACL 거부와 실제 기기 패스키는 P6 실환경에서 따로 확인한다.
+- 테스트 경계: AccessService/PasskeyVerifier/OperatorStore · 실PG·HTTPS·Playwright.
 
 ## TS47: 초대·역할·재인증 (US20)
 
 - 목적/전제: 활성 owner 없음/있음, viewer·moderator·owner 각 1명. 우선도 Critical.
-- 행동/결과: ① 활성 owner가 없을 때만 bootstrap CLI가 30분 owner 초대를 만들고 코드를 1회 출력. ② owner 초대 → 새 운영자가 Google+패스키로 한 transaction에 등록, 초대 소비. ③ 역할 매트릭스의 모든 API를 세 역할로 호출 → 허용/403이 표와 정확히 일치, 403도 감사. ④ 재인증 필요 동작을 6분 전 인증 세션으로 호출 → 재인증 요구, 새 assertion 뒤 성공.
-- 예외/경계: 사용/만료 초대 재사용 거절, 같은 Google subject의 두 번째 운영자 등록 거절(활성 운영자). 비활성 운영자는 새 초대로 같은 운영자 ID에 초대 역할로 돌아오고 예전 패스키는 지워진다(#319). 등록 중 상태가 바뀌면 거절. 마지막 owner 강등·자기 역할 변경 거절. 역할 변경 즉시 대상 세션 철회. 동시 역할 변경 revision 충돌 거절. 화면 버튼을 숨겨도 서버가 판정한다.
+- 행동/결과: ① 활성 owner가 없을 때만 bootstrap CLI가 30분 owner 초대를 만들고 코드를 1회 출력. ② owner 초대 → 새 운영자가 초대 코드와 패스키(`residentKey: required`)로 한 transaction에 등록, 초대 소비. ③ 역할 매트릭스의 모든 API를 세 역할로 호출 → 허용/403이 표와 정확히 일치, 403도 감사. ④ 재인증 필요 동작을 6분 전 인증 세션으로 호출 → 재인증 요구, 새 assertion 뒤 성공.
+- 예외/경계: 사용/만료 초대 재사용 거절. 비활성 운영자는 owner가 그 행에서 만든 복귀 초대로 같은 운영자 ID에 초대 역할로 돌아오고 예전 패스키는 지워진다(#319·#322). 활성 운영자에게 복귀 초대를 만들면 409. 등록 중 상태가 바뀌면 거절하고 초대는 남는다. 마지막 owner 강등·자기 역할 변경 거절. 역할 변경 즉시 대상 세션 철회. 동시 역할 변경 revision 충돌 거절. 화면 버튼을 숨겨도 서버가 판정한다.
 - 테스트 경계: InvitationService/Permission/AuditService · 실PG·HTTP·CLI.
 
 ## TS48: 운영 조회와 최소 정보 (US21/US22)

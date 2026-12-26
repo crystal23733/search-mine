@@ -46,7 +46,7 @@ flowchart LR
 
 | 위협 | 예 | 대응 |
 |---|---|---|
-| Spoofing | 탈취한 Google 계정, 위조된 운영 명령 | tailnet ACL + Google subject digest 허용 목록 + 패스키(UV), ops envelope HMAC 서명·±30초 |
+| Spoofing | 탈취한 tailnet 기기, 위조된 운영 명령 | tailnet ACL + 패스키(UV, 기기 소유와 생체 인증·PIN, [ADR0114](../adr/0114-operator-passkey-only-sign-in.md)), ops envelope HMAC 서명·±30초 |
 | Tampering | 감사 기록 수정, 결과 직접 변경 | 감사 INSERT/SELECT 전용 역할, 결과 수정 명령 없음(무효 종료만), `command_key` 멱등 |
 | Repudiation | "그런 제재를 한 적 없다" | requested/succeeded 감사와 게임 receipt 대조·시작 시 보정 |
 | Information disclosure | seed·보드·identity·IP 유출, 공개 origin 노출 | view·DTO에서 컬럼 제외, 공개 빌드 문자열 검사, 격리 중 이용자 조회 거절, `openid`만 |

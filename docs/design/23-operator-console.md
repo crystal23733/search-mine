@@ -1,7 +1,7 @@
 # 23. 운영자 콘솔 기능·데이터·흐름
 
 > 2026-12-21 사용자 요청 · #260 · FR19~24, NFR01/02/05/06/07/08 · US19~30 · TS46~55 · [ADR0112](../adr/0112-operator-console-scope-and-enforcement.md) · [운영자 콘솔 PRD](../product/22-operator-console-PRD.md)
-> [설계22](22-operator-service.md)·[ADR0111](../adr/0111-operator-network-and-service.md)의 망 분리와 독립 운영자 서비스 방향을 구체화한다. 구현은 [단계](#구현-단계와-검증)별 이슈로 진행하며, 끝난 부분은 [#264 인증 서버 검증](../verification/264-operator-access-server.md)처럼 검증 기록에서 확인한다. 실제 Tailscale/Google 등록은 P6에 남는다.
+> [설계22](22-operator-service.md)·[ADR0111](../adr/0111-operator-network-and-service.md)의 망 분리와 독립 운영자 서비스 방향을 구체화한다. 구현은 [단계](#구현-단계와-검증)별 이슈로 진행하며, 끝난 부분은 [#264 인증 서버 검증](../verification/264-operator-access-server.md)처럼 검증 기록에서 확인한다. 실제 Tailscale 연결과 기기 패스키 확인은 P6에 남는다. 2026-12-27 [ADR0114](../adr/0114-operator-passkey-only-sign-in.md)로 Google 로그인을 없애고 초대 코드·패스키 전용으로 바꿨다(#321 설계, #322 구현).
 
 사용자는 채팅에서 다음을 선택했다. ① 기능은 조회 4종·이용자 제재·공지/점검 모드·방/매치 관리와 일반적인 게임 운영 기능 전부 ② 운영자 접근은 Tailscale과 패스키 ③ 역할은 viewer/moderator/owner 3단계. 제품 불변 조건(결제 없음·최소 수집·서버 전용 seed/정답·게임 중 광고0·8언어)과 충돌하는 일반 운영 기능은 아래 [제외 범위](#범위와-제외)에 이유를 남긴다.
 
@@ -13,7 +13,7 @@
 
 | 모듈 | 요구 | 내용 | 최소 역할 |
 |---|---|---|---|
-| 접근·계정 | FR19 | Tailscale 사설 접근, Google OAuth 허용 목록과 패스키, 초대·역할·비활성화, 세션 철회, 감사 조회 | 로그인 viewer · 관리 owner |
+| 접근·계정 | FR19 | Tailscale 사설 접근, 초대 코드로 등록한 패스키(사용자 이름 없는 로그인), 초대·복귀 초대·역할·비활성화, 세션 철회, 감사 조회 | 로그인 viewer · 관리 owner |
 | 운영 조회 | FR20 | 대시보드(실시간 상태), 제품 통계(NSM/D7), 이용자 검색·상세, 매치 결과 조회, 데일리 현황, 백업·복구·작업 현황 | viewer |
 | 제재·기록 | FR21 | 닉네임 초기화, 이용 정지(기간/영구), 순위 제외, 데일리 기록 무효화·복원, 해제. 게임 서버가 집행 | moderator (영구는 owner) |
 | 신고 | FR22 | 플레이어의 닉네임·방 이름·비매너 신고(사유 코드만), 운영자 신고 큐·처리 | 제출 player · 처리 moderator |
@@ -63,7 +63,6 @@ flowchart LR
     Server -->|"liar_app"| PG
     AdminApi -->|"liar_admin_auth · ops_admin"| PG
     AdminApi -->|"liar_admin_read · ops_read view"| PG
-    AdminApi -->|"OIDC 교환 JWKS"| Google["Google OAuth"]
 ```
 
 - 게임 데이터의 **변경은 모두 게임 서버가 수행**한다. admin-server는 게임 테이블에 쓰기 권한이 없고, 운영 명령을 내부 ops listener로 보낸다. 같은 판정 규칙이 두 곳에 생기지 않고 메모리 상태(대기열·방·진행 판)와 DB가 함께 바뀐다.
@@ -124,7 +123,7 @@ search-mine/
       tailscale-serve.json
       tailscale-acl.example.hujson
     tests/                          # 망·DB 역할 거부 검사 추가
-  tests/e2e/admin/                  # 운영자 Playwright (가짜 OIDC·가상 authenticator)
+  tests/e2e/admin/                  # 운영자 Playwright (가상 authenticator·게임 서버 대역)
   docs/workflow/operator-console.md # 구현 시 작성: tailnet·owner bootstrap·키 회전 runbook
 ```
 
@@ -154,7 +153,7 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    Login["로그인 · Google 후 패스키"] --> Dash["대시보드"]
+    Login["로그인 · 패스키"] --> Dash["대시보드"]
     Dash --> Users["이용자 검색"]
     Users --> UserDetail["이용자 상세 · 제재 이력 · 최근 전적 · 신고"]
     UserDetail --> SanctionDlg["제재 대화상자 · 사유 · 기간 · 재인증"]
@@ -199,7 +198,7 @@ UI 원칙: 모든 화면 상단에 환경 배지(production/staging)와 운영 �
 - 재인증이 필요한 변경은 한 대화상자 안에서 대상 요약 → 패스키 재인증 → 실행 순서로 한다. 화면이 유효하다고 보더라도 서버가 428을 주면 다시 재인증을 요구한다. 변경이 거절되면 목록을 새로 읽어 최신 revision으로 다시 시도하게 한다.
 - 초당 조회 상한(429)에 걸린 조회와 패스키 단계만 1.1초 뒤 한 번 다시 보낸다. 상한은 요청을 처리하기 전에 판정하므로 안전하다. 변경 명령은 다시 보내지 않는다.
 - 초대 코드는 만든 직후 한 번만 보여 주고 브라우저 저장소·주소에 남기지 않는다. 브라우저 저장소에는 언어 선택만 둔다.
-- `yarn test:e2e:admin`은 빌드한 화면을 HTTPS와 엄격 CSP로 제공하고 실제 운영자 API·PostgreSQL·가상 패스키로 확인한다. Google만 로컬 대역을 쓴다. `scripts/check-operator-separation.mjs`가 공개 게임과 운영자 산출물에 서로의 코드가 없는지 검사한다.
+- `yarn test:e2e:admin`은 빌드한 화면을 HTTPS와 엄격 CSP로 제공하고 실제 운영자 API·PostgreSQL·가상 패스키로 확인한다. 게임 서버만 로컬 대역을 쓴다. `scripts/check-operator-separation.mjs`가 공개 게임과 운영자 산출물에 서로의 코드가 없는지 검사한다.
 
 ## 역할과 권한
 
@@ -257,6 +256,8 @@ flowchart TD
 
 ## 운영자 인증
 
+[ADR0114](../adr/0114-operator-passkey-only-sign-in.md)에 따라 운영자 콘솔은 외부 신원 제공자 없이 Tailscale 사설망과 패스키만 쓴다(2026-12-27 사용자 지시, #321 설계·#322 구현). 운영자 계정은 `ops_admin.operators`에 있고, 서버가 운영자에 대해 저장하는 것은 표시 이름·역할·상태와 패스키 공개키뿐이다.
+
 ### 최초 owner와 운영자 초대
 
 웹에는 최초 owner를 만드는 경로가 없다. 호스트 관리자가 CLI로 1회용 owner 초대 코드를 만든다. 이후 운영자는 owner가 콘솔에서 초대한다.
@@ -269,7 +270,6 @@ sequenceDiagram
     actor Op as 새 운영자
     participant Web as admin-web
     participant Api as admin-server
-    participant G as Google OIDC
     participant DB as ops_admin
     Host->>CLI: docker compose run bootstrap-owner
     CLI->>DB: 활성 owner가 없을 때만 owner 초대 생성 · 30분 · code hash 저장
@@ -277,35 +277,29 @@ sequenceDiagram
     Note over Host,Op: 이후 운영자는 owner가 콘솔에서 역할을 지정해 초대 · 24시간
     Op->>Web: 초대 코드 입력
     Web->>Api: POST /auth/invitations/redeem
-    Api->>DB: code hash 조회 · 미사용 미만료 확인 · 인증 거래 생성
-    Api-->>Web: Google 인증 URL · state nonce PKCE
-    Web->>G: openid scope만 요청
-    G-->>Api: callback code
-    Api->>G: code 교환 · id_token 서명 iss aud nonce exp 검증
-    Api->>DB: subject digest 계산 · 다른 운영자와 중복 확인
-    Api-->>Web: 패스키 등록 challenge · userVerification required
+    Api->>DB: code hash 조회 · 미사용 미만료 확인 · 등록 거래 생성 · 5분
+    Api-->>Web: 204 · 흐름 쿠키
+    Op->>Web: 표시 이름 · 기기 이름
+    Web->>Api: POST /auth/passkey/register/options
+    Api-->>Web: 등록 challenge · residentKey required · userVerification required
     Web->>Op: 기기 생체인증 또는 PIN
     Web->>Api: 등록 응답
-    Api->>DB: 한 transaction으로 operator · identity · passkey 생성 · 초대 소비
+    Api->>DB: 한 transaction으로 operator · passkey 생성 · 초대 소비 · 세션
     Api->>DB: 감사 operator.enrolled
     Api-->>Web: 세션 쿠키 발급
 ```
 
-**비활성 운영자의 복귀 ([#319](https://github.com/crystal23733/search-mine/issues/319)).** 운영자는 지우지 않고 비활성화하므로, 실수로 비활성화했거나 패스키를 모두 잃은 운영자는 owner의 새 초대로 같은 운영자 기록에 돌아온다. 별도 "다시 켜기" 버튼은 두지 않는다. 버튼으로 되살리면 비활성화의 이유였을 수 있는 예전 패스키(잃어버린 기기)가 다시 통하기 때문이다.
+- **초대 코드 확인**: 쓸 수 없는 코드는 400 `invitation_invalid`다. 확인 요청도 로그인 상한에 든다. 코드가 맞으면 등록 거래만 만들고 운영자는 아직 만들지 않는다. 패스키 등록을 마칠 때 초대를 다시 확인하고 소비한다.
+- **패스키 저장 요구**: 사용자 이름 없이 로그인하려면 authenticator가 credential을 저장해야 하므로 등록 옵션은 `residentKey: required`다. 휴대폰·PC의 플랫폼 패스키는 저장한다. 저장하지 못하는 보안 키는 등록이 실패하고 화면이 다른 기기를 쓰라고 안내한다.
+- **user handle**: 새 운영자의 ID는 등록 거래의 ID이고, authenticator는 이 ID를 user handle로 저장한다. 로그인할 때 이 값으로 운영자를 찾는다.
 
-- **판정**: Google 확인 뒤 subject digest가 가리키는 운영자와 초대 유무로 정한다.
+**비활성 운영자의 복귀 ([#319](https://github.com/crystal23733/search-mine/issues/319), [#322](https://github.com/crystal23733/search-mine/issues/322)).** 운영자는 지우지 않고 비활성화한다. 실수로 비활성화했거나 패스키를 모두 잃은 운영자는 owner가 운영자 관리의 비활성 행에서 만든 **복귀 초대**로 같은 운영자 기록에 돌아온다. "다시 켜기" 버튼은 두지 않는다. 버튼으로 되살리면 비활성화의 이유였을 수 있는 예전 패스키(잃어버린 기기)가 다시 통하기 때문이다.
 
-| 초대 | digest가 가리키는 운영자 | 결과 |
-|---|---|---|
-| 없음 | 활성 | 패스키 확인(로그인) |
-| 없음 | 없음·비활성 | 거절 `not_allowed`(지금과 같다. 모르는 사람과 구분하지 않는다) |
-| 있음 | 없음 | 패스키 등록(새 운영자) |
-| 있음 | 비활성 | 패스키 등록(복귀) |
-| 있음 | 활성 | 거절 `already_registered` |
-
-- **복귀 등록**: 한 transaction에서 등록 거래가 가리키는 운영자가 아직 비활성인지 다시 확인한다. 그 사이 상태가 바뀌었으면 `invitation_invalid`로 거절한다. 그다음 같은 운영자 ID를 초대 역할의 `active`로 바꾸고(`disabled_at` 비움, revision 증가), 표시 이름을 새로 입력한 값으로 바꾸고, 예전 패스키를 모두 지우고 새 패스키 하나만 넣는다. 초대를 소비하고 세션을 발급한다. 감사는 `operator.enrolled` 대신 `operator.reactivated`(대상 운영자, 초대, 역할)다. Google 계정 연결(identity)은 그대로 두고, digest 키가 바뀌었으면 로그인과 같이 현재 키로 갱신한다.
-- **화면**: 등록 화면은 새 운영자와 같다. 운영자 관리의 비활성 행에 "새 초대 코드로 같은 Google 계정을 쓰면 이 기록으로 돌아옵니다."를 보인다. 감사 화면은 새 동작 이름을 보인다.
-- **DB 권한**: `liar_admin_auth`에 `ops_admin.operators(display_name)` UPDATE를 더한다(`deploy/admin/admin-grants.sql`). 운영 반영 뒤 `admin run --rm db-setup`이 필요하다.
+- **판정**: 외부 신원이 없으므로 서버는 같은 사람을 알아보지 않는다. 초대에 돌아올 운영자가 정해져 있으면 복귀, 없으면 새 운영자다. 사람은 초대한 owner가 확인한다.
+- **복귀 초대 발급**: `POST /operators/invitations`에 역할과 함께 `returning_operator_id`를 보낸다. 일반 초대와 같이 owner·5분 재인증이 필요하다. 대상이 지금 비활성이 아니면 409 `conflict`다. 감사는 `operator.invited`이고 대상은 초대, detail은 역할과 돌아올 운영자다.
+- **복귀 등록**: 한 transaction에서 대상 운영자가 아직 비활성인지 다시 확인한다. 그 사이 상태가 바뀌었으면 `invitation_invalid`로 거절하고 아무것도 바꾸지 않는다(초대도 소비하지 않는다). 그다음 같은 운영자 ID를 초대 역할의 `active`로 바꾸고(`disabled_at` 비움, revision 증가), 표시 이름을 새로 입력한 값으로 바꾸고, 예전 패스키를 모두 지우고 새 패스키 하나만 넣는다. 초대를 소비하고 세션을 발급한다. 감사는 `operator.reactivated`(대상 운영자, 초대, 역할)다. 새 패스키의 user handle은 원래 운영자 ID다.
+- **화면**: 등록 화면은 새 운영자와 같다. 운영자 관리의 비활성 행에는 owner에게 "복귀 초대" 버튼이 있고, 만든 코드는 일반 초대처럼 한 번만 보인다. 다른 역할에게는 "owner가 복귀 초대를 보내면 이 기록으로 돌아옵니다"를 보인다. 비활성화 확인창은 되돌리는 방법이 복귀 초대라고 알린다.
+- **DB 권한**: `liar_admin_auth`는 `ops_admin.operators(display_name)` UPDATE를 가진다(#319).
 
 ### 로그인과 세션
 
@@ -315,44 +309,38 @@ sequenceDiagram
     actor Op as 운영자
     participant Web as admin-web
     participant Api as admin-server
-    participant G as Google OIDC
     participant DB as ops_admin
     Op->>Web: 운영 URL 접속 · tailnet 경유
     Web->>Api: GET /session
     Api-->>Web: 401
-    Web->>Api: POST /auth/login/start
-    Api->>DB: 인증 거래 저장 · 5분 · state와 흐름 쿠키의 hash만
-    Api-->>Web: Google 인증 URL · 흐름 쿠키
-    Web->>G: 인증
-    G-->>Api: callback
-    Api->>G: code 교환과 id_token 검증
-    Api->>DB: provider와 subject digest로 활성 운영자 조회
-    alt 운영자 아님 또는 비활성
-        Api->>DB: 감사 login.denied · digest 미기록
-        Api-->>Web: 같은 형태의 거절
-    else 활성 운영자
-        Api-->>Web: 패스키 assertion challenge
-        Web->>Op: 생체인증 또는 PIN
-        Web->>Api: assertion
-        Api->>DB: 서명 검증 · sign count 갱신 · 세션 생성 · 감사 login.succeeded
+    Op->>Web: 패스키로 로그인
+    Web->>Api: POST /auth/passkey/assert/options
+    Api->>DB: 로그인 거래 저장 · 5분 · 흐름 쿠키의 hash와 challenge 상태
+    Api-->>Web: 허용 목록이 빈 challenge · 흐름 쿠키
+    Web->>Op: 이 기기에 저장된 패스키 선택 · 생체인증 또는 PIN
+    Web->>Api: assertion · user handle 포함
+    Api->>DB: challenge 상태를 한 번만 꺼냄 · user handle과 credential ID로 패스키 조회
+    alt 패스키 없음 · 서명 실패 · 운영자 비활성
+        Api->>DB: 감사 login.denied
+        Api-->>Web: 같은 형태의 거절 passkey_rejected
+    else 활성 운영자의 패스키
+        Api->>DB: 서명 · sign count 검증 · 세션 생성 · 감사 login.succeeded
         Api-->>Web: __Host- 쿠키 · Secure HttpOnly SameSite Strict
     end
 ```
 
 | 항목 | 값 |
 |---|---|
-| 로그인 흐름 묶음 | 시작할 때 만든 256-bit 난수를 `__Host-` 흐름 쿠키(Secure·HttpOnly·SameSite Lax, 5분)로만 준다. DB에는 hash만 저장하고 nonce와 PKCE verifier는 이 난수에서 용도를 나눠 유도한다. DB나 백업이 유출돼도 진행 중인 로그인을 이어받을 수 없고, 다른 브라우저의 callback은 거절된다 |
-| Google 요청 범위 | `openid`만. 이메일·프로필 미요청. 허용 판정은 subject digest |
-| subject digest | 운영 전용 HMAC 키(게임 계정 digest 키와 분리), 키 버전 저장 |
+| 로그인 흐름 묶음 | 등록·로그인을 시작할 때 만든 256-bit 난수를 `__Host-` 흐름 쿠키(Secure·HttpOnly·SameSite Strict, 5분)로만 준다. DB에는 hash만 저장한다. DB나 백업이 유출돼도 진행 중인 로그인을 이어받을 수 없고, 다른 브라우저의 응답은 거절된다 |
+| 사용자 이름 없는 로그인 | challenge의 허용 목록은 비어 있고 브라우저가 이 origin에 저장된 패스키를 고른다. 서버는 응답의 user handle(운영자 ID)과 credential ID가 함께 맞는 패스키 하나만 검증에 쓴다 |
+| 거절 | 모르는 패스키·다른 운영자의 credential·비활성 운영자·서명 실패는 모두 401 `passkey_rejected`와 감사 `login.denied`(`passkey_rejected`)다. 감사의 운영자 ID는 저장된 패스키가 실제로 맞은 경우에만 남긴다. 브라우저가 보낸 user handle을 그대로 옮기지 않는다 |
 | 패스키 | WebAuthn, userVerification required, 운영 origin을 RP ID로 사용. 운영자당 최대 5개 |
 | 세션 | 원문 토큰 미저장(hash만), 유휴 30분·절대 12시간, 로그아웃·비활성화·역할 변경 시 즉시 철회 |
 | 유휴 판정 | 운영자가 직접 한 요청만 유휴 시간을 늘린다. 화면의 자동 새로고침은 `X-Liar-Admin-Background`를 보내고 연장하지 않는다 |
 | 재인증 | 민감 동작 전 5분 이내 패스키 assertion. 로그인 때의 패스키 확인은 재인증으로 치지 않는다 |
-| 초대 유효 조건 | 미사용·미만료이고, 발급한 owner가 아직 활성 owner일 것. bootstrap 초대는 활성 owner가 없을 때만 소비할 수 있고 새로 발급하면 이전 것은 무효 |
-| CSRF | Origin 정확 일치 + 사용자 정의 헤더 + SameSite Strict |
-| 실패 상한 | 출발 주소별 10분 10회 로그인 시작 제한(메모리, 주소 미저장) |
-
-Google callback origin(운영 ts.net 도메인)이 Google에 등록되지 않는 경우의 대안은 [열린 질문](#열린-질문)에 둔다. 대안은 초대 코드로 등록한 패스키만으로 로그인하는 방식이다.
+| 초대 유효 조건 | 미사용·미만료이고, 발급한 owner가 아직 활성 owner일 것. bootstrap 초대는 활성 owner가 없을 때만 소비할 수 있고 새로 발급하면 이전 것은 무효. 복귀 초대는 대상 운영자가 비활성일 때만 소비된다 |
+| CSRF | Origin 정확 일치 + 사용자 정의 헤더 + SameSite Strict. 다른 사이트에서 돌아오는 요청이 없으므로 모든 인증 경로가 이 검사를 받는다 |
+| 실패 상한 | 출발 주소별 10분 10회의 로그인·초대 확인 시작 제한(메모리, 주소 미저장) |
 
 ## 운영 명령과 내부 ops API
 
@@ -893,13 +881,13 @@ stateDiagram-v2
 
 ```mermaid
 erDiagram
-    operators ||--|| operator_identities : "Google 신원"
     operators ||--o{ operator_passkeys : "패스키"
     operators ||--o{ operator_sessions : "세션"
     operators o|..o{ operator_invitations : "발급"
     operator_invitations o|..o| operators : "소비해 생성"
+    operator_invitations o|..o| operators : "복귀 대상"
     operator_invitations o|..o{ operator_auth_transactions : "초대 등록 거래"
-    operators o|..o{ operator_auth_transactions : "로그인 거래"
+    operators o|..o{ operator_auth_transactions : "복귀 등록 거래"
     operators ||..o{ operator_audit_events : "수행"
 
     operators {
@@ -911,14 +899,6 @@ erDiagram
         bigint created_at
         bigint disabled_at
         bigint revision
-    }
-    operator_identities {
-        uuid id PK
-        uuid operator_id FK,UK
-        text provider "google"
-        bytea subject_digest
-        int digest_key_version
-        bigint linked_at
     }
     operator_passkeys {
         uuid id PK
@@ -951,16 +931,14 @@ erDiagram
         bigint expires_at
         bigint consumed_at
         uuid consumed_operator_id FK
+        uuid returning_operator_id FK "복귀 초대의 대상"
     }
     operator_auth_transactions {
         uuid id PK
         bytea browser_hash UK "흐름 쿠키의 hash"
-        bytea state_hash UK "한 번 쓰면 비움"
-        text stage "oauth verifying passkey_register passkey_assert"
-        uuid invitation_id FK
-        uuid operator_id FK
-        bytea subject_digest
-        int digest_key_version
+        text stage "passkey_register passkey_assert"
+        uuid invitation_id FK "등록에만"
+        uuid operator_id FK "복귀 등록에만"
         jsonb webauthn_state
         bigint expires_at
     }
@@ -981,9 +959,9 @@ erDiagram
 
 - `ops_admin`의 시각은 기존 게임 인증 테이블과 같은 UTC epoch 초(`bigint`)다.
 - 패스키 확인 상태는 서버만 읽는다. 상태는 한 번 꺼내면 비워지므로 같은 challenge를 두 번 쓸 수 없다.
-- 운영자는 물리 삭제하지 않고 `disabled`로 바꾼다. 감사의 `operator_id`가 계속 의미를 가진다. 새 초대로 복귀하면 같은 행이 다시 `active`가 된다(#319). 그래서 인증 거래의 `operator_id`는 패스키 로그인 단계에서는 꼭 있어야 하고, 패스키 등록 단계에서는 돌아오는 운영자일 때만 있으며, Google 단계에서는 없어야 한다(`202612240007_operator_rejoin.sql`).
+- 운영자는 물리 삭제하지 않고 `disabled`로 바꾼다. 감사의 `operator_id`가 계속 의미를 가진다. 복귀 초대로 돌아오면 같은 행이 다시 `active`가 된다(#319·#322). 인증 거래의 `operator_id`는 복귀 등록에만 있다. 로그인 거래에는 운영자가 없고, 운영자는 패스키 응답으로 정해진다. 등록 거래에는 초대가 꼭 있고 로그인 거래에는 없다.
 - `operator_audit_events`는 append-only다. 쓰기 역할은 INSERT/SELECT만 가지고 UPDATE/DELETE 권한이 없다. 보존 기간이 지난 행은 owner 권한 정리 작업만 지운다.
-- 거절된 로그인은 subject digest를 감사에 남기지 않는다. 허용 목록 밖 사람의 식별자를 쌓지 않기 위해서다.
+- 운영자 DB에는 외부 신원 식별자가 없다. #322 migration이 Google 단계의 열과 `operator_identities`를 지운다. 거절된 로그인 감사에는 저장된 패스키가 맞은 경우의 운영자 ID만 남긴다.
 
 ### 게임 운영 테이블 (게임 서버 소유)
 
@@ -1153,7 +1131,7 @@ P2-1(#270)과 P2-2(#271)에서 만든 view다. 제재·신고·공지·스위치
 
 | 데이터 | 보존 (제안) |
 |---|---|
-| 운영자·identity·패스키 | 운영자 비활성화 후 1년, 이후 identity·패스키 삭제 |
+| 운영자·패스키 | 운영자 비활성화 후 1년, 이후 패스키 삭제 |
 | 운영자 세션·인증 거래 | 세션은 만료 후 7일, 거래 5분 |
 | 운영 감사 | 1년 (법률 검토 전 제안) |
 | 제재 | 활성 기간 + 종료/해제 후 1년, 계정 삭제 시 즉시 cascade |
@@ -1166,7 +1144,7 @@ P2-1(#270)과 P2-2(#271)에서 만든 view다. 제재·신고·공지·스위치
 ## 보안·개인정보·공정성 불변 조건
 
 - **공정성**: 운영자 DTO·화면·로그·감사에 seed, 지뢰 위치, 상대 숨은 셀, lie 원본/대상, 게이지, 초대 코드가 없다. 진행 매치는 진행률과 연결 상태만 보인다. 결과 직접 수정 명령은 없다.
-- **최소 수집**: 운영자도 Google `openid`만 쓴다. 신고·제재는 사유 코드와 이미 공개된 표시 문자열만 저장한다. IP·User-Agent를 DB에 저장하지 않는다.
+- **최소 수집**: 운영자는 외부 신원 제공자를 쓰지 않고 표시 이름과 패스키 공개키만 저장한다. 신고·제재는 사유 코드와 이미 공개된 표시 문자열만 저장한다. IP·User-Agent를 DB에 저장하지 않는다.
 - **권리 보존**: 제재 중에도 내 정보·동의 변경·로그아웃·계정 삭제를 막지 않는다. 계정 삭제는 제재·신고 행도 함께 지운다.
 - **광고·8언어**: 운영 콘솔에는 광고·외부 분석·service worker가 없다. 이용자에게 보이는 제재 안내·공지·스위치 안내·신고 UI는 8언어로 제공한다. 운영 UI 자체는 ko/en이다.
 - **독립성**: 운영 컨테이너의 장애·재시작·조회 폭주가 게임 판정·연결·저장을 멈추지 않는다. ops listener는 동시 처리·크기·시간 상한을 가진다.
@@ -1181,37 +1159,37 @@ STRIDE 요약은 [보안 설계](12-security.md#운영자-서비스-위협-경�
 | `server` | edge 비접속, app, db, outbound, **ops**(P2) | ops listener는 ops 망 주소에만 bind |
 | `tailscale` | mgmt, ts_outbound | `tailscale serve`로 HTTPS 종료 후 admin-web 프록시. **Funnel 비활성**. ACL `group:liar-operators` → `tag:liar-admin:443`, 기기 승인·키 만료 사용 |
 | `admin-web` | mgmt | 정적 SPA, `/api`만 admin-server로 프록시, 엄격 CSP |
-| `admin-server` | mgmt, **admin_db**, ops(P2), admin_outbound | 게임의 `db` 망에는 넣지 않는다. 외부 연결은 Google OIDC/JWKS만 필요 |
+| `admin-server` | mgmt, **admin_db**, ops(P2) | 게임의 `db` 망에는 넣지 않는다. 인터넷으로 나가는 연결이 없다(#322에서 `admin_outbound` 제거) |
 | `postgres` | db, **admin_db** | 기존과 같이 host 공개 포트 0. 두 망 모두 internal |
 | `db-setup`, `bootstrap-owner` | admin_db | 호스트 관리자가 직접 실행하는 1회성 작업. 기본으로 시작하지 않는다 |
 
 - **DB 망을 나눈다**: `db` 망에는 게임 서버도 있다. 운영자 API를 같은 망에 넣으면 두 서버가 서로 접속할 수 있게 되므로, PostgreSQL만 두 망에 걸치고 게임 서버와 운영자 API는 만나지 않게 한다. P2의 ops listener도 별도 `ops` 망으로만 연결한다.
 - **운영자 DB 계정은 자동으로 만들지 않는다**: PostgreSQL 관리자 암호가 필요한 작업이라 `db-setup`을 호스트가 직접 실행한다. 연결 수를 8개로 제한해 게임의 연결을 뺏지 못하게 한다.
 - **접속자 구분**: `tailscale serve`가 `X-Forwarded-For`를 접속 기기의 주소로 항상 덮어쓴다. nginx는 이 값을 `X-Real-IP`로 넘기고 클라이언트가 보낸 값은 버린다. 로그인 상한은 이 주소로 센다. 주소는 저장하거나 로그에 남기지 않는다.
-- **로그**: callback 주소에 1회용 코드가 있으므로 운영자 nginx는 요청 로그를 남기지 않는다.
+- **로그**: 운영자 nginx는 요청 로그를 남기지 않는다. 접속 주소와 운영자가 본 경로(이용자·매치 ID)를 쌓지 않기 위해서다.
 - **Tailscale 컨테이너**: 관리자 권한·커널 장치 없이 userspace 모드로 실행하고 Tailscale로 보내는 진단 로그를 끈다. 상태 디렉터리에는 기기 신분 키가 있으므로 호스트의 제한 디렉터리에 둔다.
 - **백업**: 운영자 계정·패스키·감사는 백업하고, 세션·진행 중 로그인·초대는 백업하지 않는다. 복구만으로 예전 세션이나 초대가 살아나지 않는다. 다만 백업 이후의 비활성화는 되돌아가므로 [운영 절차](../workflow/operator-console.md#7-백업과-복구)로 다시 확인한다.
 
-새 호스트 공개 포트는 없다. Tailscale은 바깥으로 나가는 연결만 쓰므로 공유기 포트포워딩 금지 원칙(NFR07)을 유지한다. 운영 스택은 별도 compose 파일로 게임 스택과 독립적으로 올리고 내린다. 비밀값(ops HMAC 키, 운영 digest 키, 세션 키, Google client secret, Tailscale auth key)은 파일 secret으로 두고 저장소·이슈에 넣지 않는다.
+새 호스트 공개 포트는 없다. Tailscale은 바깥으로 나가는 연결만 쓰므로 공유기 포트포워딩 금지 원칙(NFR07)을 유지한다. 운영 스택은 별도 compose 파일로 게임 스택과 독립적으로 올리고 내린다. 비밀값(ops HMAC 키, DB 접속 주소, Tailscale auth key)은 파일 secret으로 두고 저장소·이슈에 넣지 않는다.
 
 ## 구현 단계와 검증
 
 | 단계 | 내용 | 시나리오 |
 |---|---|---|
-| P1 기반 | ops-protocol, `ops_admin` migration·역할, admin-server 인증(bootstrap·초대·Google·패스키·세션)·감사, admin-web 껍데기, 운영 compose·Tailscale runbook | TS46, TS47, TS55 |
+| P1 기반 | ops-protocol, `ops_admin` migration·역할, admin-server 인증(bootstrap·초대·패스키·세션. 처음의 Google 단계는 #322에서 제거)·감사, admin-web 껍데기, 운영 compose·Tailscale runbook | TS46, TS47, TS55 |
 | P2 조회 | `ops_read` view, ops listener 조회, 대시보드·이용자·매치·작업 화면 | TS48, TS55 |
 | P3 제재 | 게임 운영 테이블(제재·무효화)·SanctionGate·명령·이용자 8언어 안내 | TS49, TS50 |
 | P4 공지·점검·스위치 | AdmissionGate, service-status API, 공지 배너, 스위치 | TS52, TS53 |
 | P5 신고·방/매치 | 플레이어 신고 UI/API, 신고 큐, RoomClose/RoomResetName/MatchVoid | TS51, TS54 |
-| P6 실제 검수 | 실제 tailnet·Google callback 등록·패스키 기기·호스트 망 거부 확인(#24 연계) | TS46, TS55 |
+| P6 실제 검수 | 실제 tailnet·패스키 기기·호스트 망 거부 확인(#24 연계) | TS46, TS55 |
 
 각 단계는 별도 이슈와 PR로 진행한다. 시나리오→Red→Green→Refactor, 코어/도메인 95%·전체 80% 커버리지, 실DB·HTTPS·WS 검증을 적용한다. 설계 기록 병합만으로 기능이나 망 분리가 완료됐다고 보고하지 않는다.
 
 ## 열린 질문
 
-1. 운영 ts.net callback을 Google OAuth에 등록할 수 없으면 초대로 등록한 패스키만으로 로그인할지(P1 구현 전 확인).
+1. (해소 2026-12-27) 운영 ts.net callback을 Google에 등록할 수 있는지 → Google을 쓰지 않고 패스키만으로 로그인한다([ADR0114](../adr/0114-operator-passkey-only-sign-in.md)).
 2. 제재 회피(계정 삭제 후 재가입) 대응으로 제재 기간 동안 provider subject digest를 보관할지. 현재는 최소 수집을 우선해 보관하지 않는다.
 3. 연락처 없이 이의 제기를 받는 방법. 후보는 제재당 1회 사유 코드 기반 이의 제기 버튼이다.
 4. 감사 1년·제재 종료 후 1년 보존의 법률 검토.
 
-근거: [Tailscale serve](https://tailscale.com/kb/1312/serve), [Tailscale ACL](https://tailscale.com/kb/1018/acls), [WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/), [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html), [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [PostgreSQL security_barrier view](https://www.postgresql.org/docs/current/rules-privileges.html).
+근거: [Tailscale serve](https://tailscale.com/kb/1312/serve), [Tailscale ACL](https://tailscale.com/kb/1018/acls), [WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/), [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [PostgreSQL security_barrier view](https://www.postgresql.org/docs/current/rules-privileges.html).

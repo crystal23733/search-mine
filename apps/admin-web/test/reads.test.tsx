@@ -16,6 +16,7 @@ import {
   liveMatches,
   liveSnapshot,
   MATCH,
+  reportSummary,
   NOW,
   PLAYER,
   sessionView,
@@ -77,6 +78,99 @@ describe("dashboard", () => {
     expect(tile("방")).toContain("대기 11 · 진행 9");
     expect(tile("보드 풀")).toContain("92%준비 184 / 200");
     expect(tile("24시간 완료 매치")).toContain("1,284중단 17 · 신규 계정 0");
+  });
+
+  it("sums up maintenance, notices, switches and open reports, each with its page", async () => {
+    const window = "9a000000-0000-4000-8000-000000000001";
+    await show(
+      {
+        dashboard: async () =>
+          dashboardView({
+            service: {
+              active_window: {
+                id: window,
+                starts_at: NOW - 120,
+                ends_at: NOW + 600,
+              },
+              next_window: null,
+              showing_notices: 2,
+              scheduled_notices: 1,
+              disabled_switches: ["player_reports", "ads"],
+            },
+            reports: reportSummary({ open: 5, overdue: 2 }),
+          }),
+      },
+      "/",
+    );
+    const card = within(screen.getByRole("region", { name: "운영 상태" }));
+    const part = (name: string) =>
+      card.getByRole("group", { name }).textContent ?? "";
+    expect(part("점검")).toMatch(
+      /^점검진행 중\d{4}-\d\d-\d\d \d\d:\d\d:\d\d에 끝남/,
+    );
+    expect(card.getByRole("group", { name: "점검" }).className).toContain(
+      "tile--warning",
+    );
+    expect(part("공지")).toContain("표시 중 2 · 예정 1");
+    expect(part("기능 스위치")).toContain("2개 꺼짐신고 · 광고");
+    expect(part("미처리 신고")).toContain("540시간 넘은 미처리 2");
+    expect(
+      card.getByRole("group", { name: "미처리 신고" }).className,
+    ).toContain("tile--danger");
+    expect(
+      card.getAllByRole("link").map((link) => link.getAttribute("href")),
+    ).toEqual(["/maintenance", "/notices", "/switches", "/reports"]);
+  });
+
+  it("says a quiet service is quiet, and a recovery hides the queue rather than emptying it", async () => {
+    await show(
+      {
+        dashboard: async () =>
+          dashboardView({
+            recovery: "quarantined",
+            service: {
+              active_window: null,
+              next_window: {
+                id: "9a000000-0000-4000-8000-000000000002",
+                starts_at: NOW + 3_600,
+                ends_at: NOW + 7_200,
+              },
+              showing_notices: 0,
+              scheduled_notices: 0,
+              disabled_switches: [],
+            },
+            reports: null,
+          }),
+      },
+      "/",
+    );
+    const card = within(screen.getByRole("region", { name: "운영 상태" }));
+    const part = (name: string) =>
+      card.getByRole("group", { name }).textContent ?? "";
+    expect(part("점검")).toMatch(
+      /^점검예정\d{4}-\d\d-\d\d \d\d:\d\d:\d\d에 시작/,
+    );
+    expect(part("공지")).toContain("표시 중 0 · 예정 0");
+    expect(part("기능 스위치")).toBe("기능 스위치모두 켜짐");
+    expect(part("미처리 신고")).toBe(
+      "미처리 신고—복구 확인 중이라 표시하지 않음",
+    );
+
+    cleanup();
+    await show(
+      {
+        dashboard: async () =>
+          dashboardView({ reports: reportSummary({ open: 0, overdue: 0 }) }),
+      },
+      "/",
+    );
+    const quiet = within(screen.getByRole("region", { name: "운영 상태" }));
+    expect(quiet.getByRole("group", { name: "점검" }).textContent).toBe(
+      "점검예정 없음",
+    );
+    expect(
+      quiet.getByRole("group", { name: "미처리 신고" }).className,
+    ).not.toContain("tile--danger");
   });
 
   it("tells a maintenance window ahead from one under way", async () => {

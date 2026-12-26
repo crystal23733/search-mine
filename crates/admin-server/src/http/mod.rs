@@ -131,6 +131,7 @@ pub fn router(
         .route("/service", get(lookup::service))
         .route("/search", get(lookup::search))
         .route("/reports", get(lookup::reports))
+        .route("/reports/summary", get(lookup::report_summary))
         .route("/accounts/{id}", get(lookup::account))
         .route("/matches/{id}", get(lookup::match_detail))
         .route("/dailies", get(lookup::dailies))

@@ -9,7 +9,7 @@ use axum::{
 };
 use liar_admin_protocol::{
     AccountDetail, ActionReason, DailyDay, DailyRecord, DashboardView, JobsView, LiveMatchesView,
-    LiveRooms, MatchDetail, ReportQueue, SearchResults, ServiceView,
+    LiveRooms, MatchDetail, ReportQueue, ReportSummary, SearchResults, ServiceView,
 };
 use liar_ops_protocol::Permission;
 use serde::Deserialize;
@@ -88,6 +88,16 @@ pub(super) async fn reports(
             .reports(query.status, query.reason, query.after.as_deref(), at.now)
             .await?,
     ))
+}
+
+/// For the menu badge, which reads it in the background: a count, not a listing, so unaudited.
+pub(super) async fn report_summary(
+    State(app): Shared,
+    caller: Caller,
+) -> Result<Json<ReportSummary>, Failure> {
+    app.admit(&caller, Permission::ReadPlayers, RequestKind::Query)
+        .await?;
+    Ok(Json(app.lookup.report_summary().await?))
 }
 
 pub(super) async fn account(

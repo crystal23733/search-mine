@@ -162,6 +162,11 @@ async fn the_queue_puts_the_oldest_open_report_first_and_never_names_the_reporte
             {"reason": "cheating_suspected", "open": 0},
         ]})
     );
+    // The menu badge and the dashboard count the same queue without listing it.
+    let summary = viewer.refresh("/api/reports/summary").await.ok();
+    assert_eq!(summary, body["summary"]);
+    let dashboard = viewer.get("/api/dashboard").await.ok();
+    assert_eq!(dashboard["reports"], body["summary"]);
     assert_eq!(
         ids(&body),
         [old, room, recent].map(|id| id.to_string()).to_vec()
@@ -268,6 +273,9 @@ async fn the_queue_puts_the_oldest_open_report_first_and_never_names_the_reporte
         .await
         .unwrap();
     read(&harness, &mut viewer, "/api/reports")
+        .await
+        .error(423, "quarantined");
+    read(&harness, &mut viewer, "/api/reports/summary")
         .await
         .error(423, "quarantined");
     harness.close().await;

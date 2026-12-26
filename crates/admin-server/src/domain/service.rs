@@ -1,7 +1,7 @@
 //! Notices, maintenance windows and switches as the console lists them.
 use liar_admin_protocol::{
-    LiveStatus, NoticeState, NoticeText, NoticeView, ServiceNoticeKind, ServiceReason, ServiceView,
-    SwitchKey, SwitchView, WindowState, WindowView,
+    LiveStatus, NoticeState, NoticeText, NoticeView, ServiceNoticeKind, ServiceReason,
+    ServiceSummary, ServiceView, SwitchKey, SwitchView, WindowSpan, WindowState, WindowView,
 };
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -52,7 +52,45 @@ pub struct ServiceRows {
     pub windows: Vec<WindowRow>,
     pub switches: Vec<SwitchRow>,
 }
+impl WindowRow {
+    fn span(&self) -> WindowSpan {
+        WindowSpan {
+            id: self.id,
+            starts_at: self.starts_at,
+            ends_at: self.ends_at,
+        }
+    }
+}
+
 impl ServiceRows {
+    /// What the dashboard shows of these rows: states come from the view, read by the database
+    /// clock, so the summary never disagrees with the service pages.
+    pub fn summary(&self) -> ServiceSummary {
+        let windows =
+            |state: WindowState| self.windows.iter().filter(move |row| row.state == state);
+        let notices = |state: NoticeState| {
+            self.notices.iter().filter(|row| row.state == state).count() as i32
+        };
+        ServiceSummary {
+            active_window: windows(WindowState::Active)
+                .max_by_key(|row| row.ends_at)
+                .map(WindowRow::span),
+            next_window: windows(WindowState::Scheduled)
+                .min_by_key(|row| row.starts_at)
+                .map(WindowRow::span),
+            showing_notices: notices(NoticeState::Showing),
+            scheduled_notices: notices(NoticeState::Scheduled),
+            disabled_switches: SwitchKey::ALL
+                .into_iter()
+                .filter(|key| {
+                    self.switches
+                        .iter()
+                        .any(|row| row.key == *key && !row.enabled)
+                })
+                .collect(),
+        }
+    }
+
     /// Switches come in the order the game names them; an unknown operator becomes null.
     pub fn view(self, now: i64, live: LiveStatus, names: &HashMap<Uuid, String>) -> ServiceView {
         let name = |id: Option<Uuid>| id.and_then(|id| names.get(&id).cloned());

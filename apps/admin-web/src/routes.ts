@@ -5,6 +5,8 @@ export interface Route {
   path: string;
   label: MessageKey;
   permission: Permission;
+  /** A count read in the background and shown next to the menu entry. */
+  badge?: "open_reports";
 }
 /** Only screens that exist are listed; later stages add theirs here. */
 export const MENU: { label: MessageKey; routes: Route[] }[] = [
@@ -34,7 +36,12 @@ export const MENU: { label: MessageKey; routes: Route[] }[] = [
     label: "nav.players_group",
     routes: [
       { path: "/players", label: "nav.players", permission: "read_players" },
-      { path: "/reports", label: "nav.reports", permission: "read_players" },
+      {
+        path: "/reports",
+        label: "nav.reports",
+        permission: "read_players",
+        badge: "open_reports",
+      },
       { path: "/dailies", label: "nav.dailies", permission: "read_players" },
     ],
   },

@@ -2,9 +2,12 @@ import type {
   DashboardView,
   JobStatus,
   LiveSnapshot,
+  ReportSummary,
   ReturnMetric,
+  ServiceSummary,
   WeeklyMetric,
 } from "@liar/admin-protocol";
+import type { ComponentChildren } from "preact";
 import { count, NO_VALUE, percent } from "../services/format";
 import { dateTime } from "../services/time";
 import { AppLink } from "../ui/atoms/AppLink";
@@ -135,6 +138,125 @@ function Activity({ view }: { view: DashboardView }) {
           : t("dashboard.activity_closed")
       }
     />
+  );
+}
+
+/** The whole figure opens its page; the figure keeps its own name inside the link. */
+function LinkedTile({
+  href,
+  children,
+}: {
+  href: string;
+  children: ComponentChildren;
+}) {
+  return (
+    <AppLink href={href} class="tile-link">
+      {children}
+    </AppLink>
+  );
+}
+
+function Maintenance({ service }: { service: ServiceSummary }) {
+  const { t, locale } = useAdmin();
+  const label = t("dashboard.maintenance");
+  const { active_window: active, next_window: next } = service;
+  if (active)
+    return (
+      <Tile
+        label={label}
+        value={t("dashboard.maintenance_active")}
+        detail={t("dashboard.maintenance_ends", {
+          time: dateTime(active.ends_at, locale),
+        })}
+        tone="warning"
+      />
+    );
+  if (next)
+    return (
+      <Tile
+        label={label}
+        value={t("dashboard.maintenance_next")}
+        detail={t("dashboard.maintenance_starts", {
+          time: dateTime(next.starts_at, locale),
+        })}
+      />
+    );
+  return <Tile label={label} value={t("dashboard.maintenance_none")} />;
+}
+
+function Switches({ service }: { service: ServiceSummary }) {
+  const { t, label, locale } = useAdmin();
+  const off = service.disabled_switches;
+  if (off.length === 0)
+    return (
+      <Tile
+        label={t("dashboard.switches")}
+        value={t("dashboard.switches_on")}
+      />
+    );
+  return (
+    <Tile
+      label={t("dashboard.switches")}
+      value={t("dashboard.switches_off", { count: count(off.length, locale) })}
+      detail={off.map((key) => label("switch_key", key)).join(" · ")}
+      tone="warning"
+    />
+  );
+}
+
+/** Null during a recovery: the queue is player data, and an empty one would read as none open. */
+function OpenReports({ reports }: { reports: ReportSummary | null }) {
+  const { t, locale } = useAdmin();
+  if (!reports)
+    return (
+      <Tile
+        label={t("dashboard.reports")}
+        value={NO_VALUE}
+        detail={t("dashboard.activity_closed")}
+      />
+    );
+  return (
+    <Tile
+      label={t("dashboard.reports")}
+      value={count(reports.open, locale)}
+      detail={t("dashboard.reports_overdue", {
+        count: count(reports.overdue, locale),
+      })}
+      tone={reports.overdue > 0 ? "danger" : undefined}
+    />
+  );
+}
+
+function Operations({ view }: { view: DashboardView }) {
+  const { t, locale } = useAdmin();
+  const { service } = view;
+  return (
+    <section class="card" aria-labelledby="dashboard-operations">
+      <header class="card__head">
+        <h2 id="dashboard-operations">{t("dashboard.operations")}</h2>
+        <span class="caption">{t("dashboard.operations_caption")}</span>
+      </header>
+      <div class="tiles tiles--status">
+        <LinkedTile href="/maintenance">
+          <Maintenance service={service} />
+        </LinkedTile>
+        <LinkedTile href="/notices">
+          <Tile
+            label={t("dashboard.notices")}
+            value={t("dashboard.notices_value", {
+              showing: count(service.showing_notices, locale),
+              scheduled: count(service.scheduled_notices, locale),
+            })}
+          />
+        </LinkedTile>
+        <LinkedTile href="/switches">
+          <Switches service={service} />
+        </LinkedTile>
+        <LinkedTile href="/reports">
+          <OpenReports reports={view.reports} />
+        </LinkedTile>
+      </div>
+    </section>
   );
 }
 
@@ -305,6 +427,7 @@ export function Dashboard() {
               <LiveTiles snapshot={value.live.snapshot} />
               <Activity view={value} />
             </section>
+            <Operations view={value} />
             <div class="columns">
               <Metrics view={value} />
               <JobsSummary />

@@ -183,6 +183,7 @@ export function createHttpApi(options: HttpApiOptions): AdminApi {
     matchDetail: (match) => read(`/matches/${id(match)}`),
     dailies: () => read("/dailies"),
     dailyRecords: (daily) => read(`/dailies/${id(daily)}/records`),
+    reportSummary: (background) => read("/reports/summary", background),
     liveRooms: (cursor, background) =>
       read(`/live/rooms${page(cursor)}`, background),
     liveMatches: (cursor, background) =>

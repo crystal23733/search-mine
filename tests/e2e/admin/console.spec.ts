@@ -130,7 +130,8 @@ test("the owner invites a moderator, who sees only their own part", async () => 
     "점검",
     "기능 스위치",
     "이용자 검색",
-    "신고 큐",
+    // The badge counts the fixture's open reports; the spoken part says what the number is.
+    "신고 큐3 미처리 신고 3건, 40시간 넘은 신고 1건",
     "데일리",
     "작업 현황",
     "감사 로그",
@@ -186,7 +187,7 @@ test("changing a role ends that operator's session at once", async () => {
     "점검",
     "기능 스위치",
     "이용자 검색",
-    "신고 큐",
+    /^신고 큐3 /,
     "데일리",
     "작업 현황",
     "내 계정",
@@ -355,6 +356,17 @@ test("the owner reads the game without any secret reaching a page", async () => 
   await expect(page.getByRole("group", { name: "복구 격리" })).toContainText(
     "해제 · 조회 가능",
   );
+  // Nothing is scheduled or switched off yet; the fixture's three reports are open.
+  const operations = page.getByRole("region", { name: "운영 상태" });
+  await expect(operations.getByRole("group", { name: "점검" })).toHaveText(
+    "점검예정 없음",
+  );
+  await expect(
+    operations.getByRole("group", { name: "기능 스위치" }),
+  ).toHaveText("기능 스위치모두 켜짐");
+  await expect(
+    operations.getByRole("group", { name: "미처리 신고" }),
+  ).toHaveText("미처리 신고340시간 넘은 미처리 1");
   await expect(page.getByRole("row", { name: /2026-12-14/ })).toContainText(
     "412",
   );
@@ -721,6 +733,10 @@ test("reports are decided without naming the reporter, and rooms and matches are
   await skip(page, 3_601);
   await signIn(owner);
   await expect(page.getByRole("navigation")).toBeVisible();
+  // The badge is read in the background, so the owner's idle time is not extended by it.
+  await expect(
+    page.getByRole("navigation").getByRole("link", { name: /^신고 큐/ }),
+  ).toHaveAccessibleName("신고 큐 미처리 신고 3건, 40시간 넘은 신고 1건");
   await open(page, "신고 큐");
   await expect(page.getByRole("tab", { name: "미처리 3" })).toHaveAttribute(
     "aria-selected",

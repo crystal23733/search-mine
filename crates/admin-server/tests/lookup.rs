@@ -667,6 +667,7 @@ async fn a_recovery_closes_player_data_but_not_the_dashboard() {
         format!("/api/matches/{game}"),
         "/api/dailies".into(),
         format!("/api/dailies/{today}/records"),
+        "/api/reports/summary".into(),
     ];
     // A missing row is how a restored backup starts.
     for (state, change) in [
@@ -688,10 +689,16 @@ async fn a_recovery_closes_player_data_but_not_the_dashboard() {
                 .error(423, "quarantined");
         }
         let dashboard = read(&harness, &mut viewer, "/api/dashboard").await.ok();
+        // The service summary is about the service, so it stays; reports are about players.
         assert_eq!(
-            (&dashboard["recovery"], &dashboard["activity"]),
-            (&json!(state), &json!(null))
+            (
+                &dashboard["recovery"],
+                &dashboard["activity"],
+                &dashboard["reports"]
+            ),
+            (&json!(state), &json!(null), &json!(null))
         );
+        assert_eq!(dashboard["service"]["disabled_switches"], json!([]));
         // The views refuse as well, whatever the service does.
         let mut tx = harness.root.begin().await.unwrap();
         sqlx::query("SET LOCAL ROLE liar_admin_read")
@@ -711,6 +718,7 @@ async fn a_recovery_closes_player_data_but_not_the_dashboard() {
     }
     let dashboard = read(&harness, &mut viewer, "/api/dashboard").await.ok();
     assert_eq!(dashboard["recovery"], json!("active"));
+    assert_eq!(dashboard["reports"]["open"], json!(0));
     assert_eq!(
         dashboard["activity"],
         json!({"completed_matches": 2, "stopped_matches": 2, "new_accounts": 0})
@@ -743,7 +751,31 @@ async fn the_dashboard_keeps_missing_incomplete_and_zero_apart() {
     let empty = read(&harness, &mut viewer, "/api/dashboard").await.ok();
     assert_eq!(
         keys(&empty),
-        ["activity", "live", "now", "recovery", "returning", "weekly"]
+        [
+            "activity",
+            "live",
+            "now",
+            "recovery",
+            "reports",
+            "returning",
+            "service",
+            "weekly"
+        ]
+    );
+    // Nothing scheduled and every switch on is a summary of its own, not a missing one.
+    assert_eq!(
+        empty["service"],
+        json!({"active_window": null, "next_window": null, "showing_notices": 0,
+               "scheduled_notices": 0, "disabled_switches": []})
+    );
+    assert_eq!(
+        empty["reports"],
+        json!({"open": 0, "received_day": 0, "overdue": 0, "by_reason": [
+            {"reason": "offensive_nickname", "open": 0},
+            {"reason": "offensive_room_name", "open": 0},
+            {"reason": "abusive_play", "open": 0},
+            {"reason": "cheating_suspected", "open": 0},
+        ]})
     );
     // Without a listener configured the live part is never a row of zeros.
     assert_eq!(

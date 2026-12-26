@@ -95,7 +95,7 @@ describe("operator API requests", () => {
   });
 
   it("reads the game with encoded values, and refreshes only live views in the background", async () => {
-    const replies = Array.from({ length: 11 }, () => reply(200, {}));
+    const replies = Array.from({ length: 12 }, () => reply(200, {}));
     const { api, sent } = connect(...replies);
     await api.dashboard(true);
     await api.dashboard();
@@ -108,7 +108,8 @@ describe("operator API requests", () => {
     await api.dailyRecords("2026-12-22:v1:b");
     await api.liveRooms(undefined, true);
     await api.liveMatches("c&d");
-    expect(Array.from({ length: 11 }, (_, index) => sent(index).url)).toEqual([
+    await api.reportSummary(true);
+    expect(Array.from({ length: 12 }, (_, index) => sent(index).url)).toEqual([
       "/api/dashboard",
       "/api/dashboard",
       "/api/jobs",
@@ -120,16 +121,18 @@ describe("operator API requests", () => {
       "/api/dailies/2026-12-22%3Av1%3Ab/records",
       "/api/live/rooms",
       "/api/live/matches?cursor=c%26d",
+      "/api/reports/summary",
     ]);
     const background = (index: number) =>
       (sent(index).headers as Record<string, string>)[
         "x-liar-admin-background"
       ];
-    expect([0, 1, 9, 10].map(background)).toEqual([
+    expect([0, 1, 9, 10, 11].map(background)).toEqual([
       "1",
       undefined,
       "1",
       undefined,
+      "1",
     ]);
     expect(sent(0).method).toBe("GET");
   });

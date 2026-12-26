@@ -7,7 +7,8 @@ use crate::{
 };
 use liar_admin_protocol::{
     AccountDetail, ActionReason, DailyDay, DailyRecord, DashboardView, JobsView, LiveStatus,
-    MatchDetail, RecoveryState, ReportQueue, SanctionView, SearchResults, ServiceView,
+    MatchDetail, RecoveryState, ReportQueue, ReportSummary, SanctionView, SearchResults,
+    ServiceView,
 };
 use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
@@ -224,6 +225,12 @@ impl LookupService {
         Ok(rows?.view(now, live, &names))
     }
 
+    /// The queue's summary alone, for the menu. Player data, so it closes during a recovery.
+    pub async fn report_summary(&self) -> Result<ReportSummary, AdminError> {
+        self.require_active().await?;
+        Ok(self.reads.report_counts().await?.summary())
+    }
+
     /// Works during a recovery too: it is where operators learn about it. The game server is
     /// asked while the views are read, so a slow answer from it adds no time of its own.
     pub async fn dashboard(
@@ -231,20 +238,27 @@ impl LookupService {
         now: i64,
         live: impl Future<Output = LiveStatus>,
     ) -> Result<DashboardView, AdminError> {
-        let (live, recovery, activity, weekly, returning) = tokio::join!(
+        let (live, recovery, activity, weekly, returning, service, reports) = tokio::join!(
             live,
             self.reads.recovery(),
             self.reads.recent_activity(),
             self.reads.weekly(),
             self.reads.returning(),
+            self.reads.service(),
+            self.reads.report_counts(),
         );
+        let recovery = recovery?;
+        // The report view is empty during a recovery; an empty queue would read as none open.
+        let reports = reports?.summary();
         Ok(DashboardView {
             now,
-            recovery: recovery?,
+            recovery,
             activity: activity?,
             weekly: weekly?,
             returning: returning?,
             live,
+            service: service?.summary(),
+            reports: (recovery == RecoveryState::Active).then_some(reports),
         })
     }
 }

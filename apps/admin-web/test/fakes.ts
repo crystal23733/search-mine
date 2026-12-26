@@ -204,6 +204,8 @@ export function reportSummary(
       { reason: "abusive_play", open: 1 },
       { reason: "cheating_suspected", open: 0 },
     ],
+    resolved_month: 12,
+    resolution_p90: 13 * 3600 + 15 * 60,
     ...change,
   };
 }

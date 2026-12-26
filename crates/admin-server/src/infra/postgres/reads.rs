@@ -376,6 +376,9 @@ impl ReadModel for PgReadModel {
                    'open', count(*) FILTER (WHERE status='open'),
                    'received_day', count(*) FILTER (WHERE created_at > EXTRACT(EPOCH FROM now()) - 86400),
                    'overdue', count(*) FILTER (WHERE status='open' AND created_at <= EXTRACT(EPOCH FROM now()) - 144000),
+                   'resolved_month', count(*) FILTER (WHERE resolved_at > EXTRACT(EPOCH FROM now()) - 2592000),
+                   'resolution_p90', percentile_disc(0.9) WITHIN GROUP (ORDER BY resolved_at - created_at)
+                     FILTER (WHERE resolved_at > EXTRACT(EPOCH FROM now()) - 2592000),
                    'open_by_reason', coalesce((
                      SELECT jsonb_agg(jsonb_build_object('reason', reason_code, 'open', open))
                      FROM (SELECT reason_code, count(*) AS open FROM ops_read.player_reports

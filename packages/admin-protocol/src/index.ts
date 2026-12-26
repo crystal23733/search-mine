@@ -75,7 +75,16 @@ overdue: number,
 /**
  * Open reports for each reason, in the order of the reasons.
  */
-by_reason: Array<ReportReasonCount>, };
+by_reason: Array<ReportReasonCount>,
+/**
+ * Reports decided in the last 30 days, whenever they came in.
+ */
+resolved_month: number,
+/**
+ * Seconds from receipt to decision within which 90% of those were decided (nearest rank).
+ * None when nothing was decided; open reports are not part of it.
+ */
+resolution_p90: number | null, };
 export type ReportQueue = { now: number, summary: ReportSummary, reports: Array<ReportView>,
 /**
  * Sent back unchanged to read the next page.

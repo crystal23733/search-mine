@@ -1189,6 +1189,8 @@ mod commands {
                 reason: ActionReason::AbusivePlay,
                 open: 3,
             }],
+            resolved_month: 7,
+            resolution_p90: Some(36_000),
         };
         let summary = counts.summary();
         assert_eq!(
@@ -1211,6 +1213,10 @@ mod commands {
         assert_eq!(
             (summary.open, summary.received_day, summary.overdue),
             (3, 1, 1)
+        );
+        assert_eq!(
+            (summary.resolved_month, summary.resolution_p90),
+            (7, Some(36_000))
         );
     }
 }

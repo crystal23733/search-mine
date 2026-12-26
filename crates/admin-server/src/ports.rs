@@ -1,7 +1,7 @@
 //! Boundaries the operator use cases depend on. Adapters live in `infra`.
 use crate::domain::{
-    AdminError, AuditRecord, ReportCounts, ReportCursor, ReportFilter, ReportRow, SanctionRow,
-    SearchCursor, ServiceRows, SessionTimes,
+    AdminError, AuditRecord, ReceiptWindow, ReportCounts, ReportCursor, ReportFilter, ReportRow,
+    SanctionRow, SearchCursor, ServiceRows, SessionTimes,
 };
 use liar_admin_protocol::{
     AccountMatch, AccountSummary, ActionReason, AuditEventView, AuditOutcome, DailyDay,
@@ -227,6 +227,8 @@ pub trait AuditStore: Send + Sync {
     /// `requested` command rows written in `[from, until)` that no result row followed yet,
     /// oldest first. Each comes back as the row it was, ready to be settled.
     fn unsettled(&self, from: i64, until: i64, limit: i64) -> PortFuture<'_, Vec<AuditRecord>>;
+    /// Those of `keys` that have a succeeded row.
+    fn succeeded(&self, keys: Vec<Uuid>) -> PortFuture<'_, Vec<Uuid>>;
 }
 
 /// Game data as operators may see it. It has its own connection, which cannot write.
@@ -271,6 +273,8 @@ pub trait ReadModel: Send + Sync {
         limit: i64,
     ) -> PortFuture<'_, Vec<ReportRow>>;
     fn report_counts(&self) -> PortFuture<'_, ReportCounts>;
+    /// Receipts of the last `days`, less the last `settling` seconds, by the database clock.
+    fn command_receipts(&self, days: i64, settling: i64) -> PortFuture<'_, ReceiptWindow>;
 }
 
 /// The game server's private operations listener. Any failure is `LiveUnavailable`.

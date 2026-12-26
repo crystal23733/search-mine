@@ -3,8 +3,8 @@
 use super::db;
 use crate::{
     domain::{
-        AdminError, ReportCounts, ReportCursor, ReportFilter, ReportRow, SanctionRow, SearchCursor,
-        ServiceRows,
+        AdminError, ReceiptWindow, ReportCounts, ReportCursor, ReportFilter, ReportRow,
+        SanctionRow, SearchCursor, ServiceRows,
     },
     ports::{PortFuture, ReadModel},
 };
@@ -366,6 +366,26 @@ impl ReadModel for PgReadModel {
                     .bind(limit),
             )
             .await
+        })
+    }
+
+    fn command_receipts(&self, days: i64, settling: i64) -> PortFuture<'_, ReceiptWindow> {
+        Box::pin(async move {
+            self.one(
+                sqlx::query_scalar(
+                    "WITH w AS (SELECT floor(EXTRACT(EPOCH FROM now()))::bigint - $2 AS until,
+                                       floor(EXTRACT(EPOCH FROM now()))::bigint - $1 * 86400 AS since)
+                     SELECT jsonb_build_object('from', w.since, 'until', w.until, 'receipts', coalesce((
+                       SELECT jsonb_agg(to_jsonb(r) ORDER BY r.accepted_at, r.command_key)
+                       FROM (SELECT command_key, command_kind, accepted_at FROM ops_read.command_receipts
+                             WHERE accepted_at > w.since AND accepted_at <= w.until) r), '[]'::jsonb))
+                     FROM w",
+                )
+                .bind(days)
+                .bind(settling),
+            )
+            .await?
+            .ok_or(AdminError::Unavailable)
         })
     }
 

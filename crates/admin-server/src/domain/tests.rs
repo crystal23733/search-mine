@@ -1343,3 +1343,73 @@ mod service_summary {
         );
     }
 }
+
+mod reconciliation {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn row(accepted_at: i64) -> ReceiptRow {
+        ReceiptRow {
+            command_key: Uuid::new_v4(),
+            command_kind: "sanction_issue".into(),
+            accepted_at,
+        }
+    }
+
+    #[test]
+    fn every_receipt_counts_once_and_the_missing_are_listed_oldest_first_up_to_fifty() {
+        let rows: Vec<_> = (0..60).map(row).collect();
+        // Every third receipt has its audit.
+        let audited: HashSet<_> = rows.iter().step_by(3).map(|row| row.command_key).collect();
+        let window = ReceiptWindow {
+            from: -10,
+            until: 100,
+            receipts: rows.clone(),
+        };
+        let view = window.reconcile(&audited, 500);
+        assert_eq!(
+            (view.now, view.from, view.until, view.receipts, view.audited),
+            (500, -10, 100, 60, 20)
+        );
+        let missing: Vec<_> = rows
+            .iter()
+            .filter(|row| !audited.contains(&row.command_key))
+            .take(MISSING_SHOWN)
+            .map(|row| (row.command_key, row.accepted_at))
+            .collect();
+        assert_eq!(
+            view.missing
+                .iter()
+                .map(|row| (row.command_key, row.accepted_at))
+                .collect::<Vec<_>>(),
+            missing
+        );
+        assert_eq!(view.missing.len(), 40);
+    }
+
+    #[test]
+    fn a_week_without_commands_has_nothing_to_compare() {
+        let window = ReceiptWindow {
+            from: 0,
+            until: 1,
+            receipts: Vec::new(),
+        };
+        let view = window.reconcile(&HashSet::new(), 2);
+        assert_eq!((view.receipts, view.audited, view.missing.len()), (0, 0, 0));
+    }
+
+    #[test]
+    fn at_most_fifty_are_listed_however_many_are_missing() {
+        let window = ReceiptWindow {
+            from: 0,
+            until: 1,
+            receipts: (0..80).map(row).collect(),
+        };
+        let view = window.reconcile(&HashSet::new(), 2);
+        assert_eq!(
+            (view.receipts, view.audited, view.missing.len()),
+            (80, 0, 50)
+        );
+        assert_eq!(view.missing[49].accepted_at, 49);
+    }
+}

@@ -6,6 +6,7 @@ import type {
   AuditAction,
   AuditOutcome,
   AuditPage,
+  AuditReconciliation,
   ChangeRole,
   CommandOutcome,
   CommandSubmission,
@@ -84,6 +85,8 @@ export interface OperatorsApi {
 }
 export interface AuditApi {
   audit(filter: AuditFilter): Promise<AuditPage>;
+  /** The week's applied commands matched with their succeeded audits (owner). */
+  reconciliation(): Promise<AuditReconciliation>;
 }
 /** Reads of the game: `background` marks the automatic refresh, which never extends the idle limit. */
 export interface ReadsApi {

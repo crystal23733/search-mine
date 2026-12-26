@@ -329,6 +329,8 @@ pub fn public_types() -> String {
         LiveSnapshot,
         LiveState,
         LiveStatus,
+        MissingAudit,
+        AuditReconciliation,
         WindowSpan,
         ServiceSummary,
         DashboardView,

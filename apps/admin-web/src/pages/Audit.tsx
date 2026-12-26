@@ -3,9 +3,11 @@ import {
   type AuditAction,
   type AuditEventView,
   type AuditOutcome,
+  type AuditReconciliation,
 } from "@liar/admin-protocol";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { AuditFilter } from "../services/api";
+import { count, percent, short } from "../services/format";
 import { dateTime, dayStart, zoneName } from "../services/time";
 import { OutcomeText } from "../ui/atoms/Badge";
 import { Button } from "../ui/atoms/Button";
@@ -14,6 +16,8 @@ import { useAdmin, useSession } from "../ui/context";
 import { ResourceState } from "../ui/molecules/ResourceState";
 import { TableScroll } from "../ui/molecules/TableScroll";
 import { PageLayout } from "../ui/templates/PageLayout";
+import { Loaded } from "../ui/molecules/Loaded";
+import { Tile } from "../ui/molecules/Tile";
 import { useResource } from "../ui/useResource";
 import { useTask } from "../ui/useTask";
 import { Notice } from "../ui/atoms/Notice";
@@ -118,6 +122,96 @@ function OperatorFilter({
   );
 }
 
+function Matched({ week }: { week: AuditReconciliation }) {
+  const { t, locale } = useAdmin();
+  const label = t("audit.reconcile_match");
+  // A week without commands has nothing to compare; it is not a full match.
+  if (week.receipts === 0)
+    return <Tile label={label} value={t("audit.reconcile_none")} />;
+  return (
+    <Tile
+      label={label}
+      value={percent(week.audited, week.receipts)}
+      detail={t("audit.reconcile_detail", {
+        receipts: count(week.receipts, locale),
+        audited: count(week.audited, locale),
+      })}
+      tone={week.audited === week.receipts ? "good" : "danger"}
+    />
+  );
+}
+
+function Missing({ week }: { week: AuditReconciliation }) {
+  const { t, locale } = useAdmin();
+  if (week.missing.length === 0) return null;
+  const rest = week.receipts - week.audited - week.missing.length;
+  return (
+    <>
+      <TableScroll label={t("audit.reconcile_missing")}>
+        <thead>
+          <tr>
+            <th scope="col">{t("audit.reconcile_kind")}</th>
+            <th scope="col">{t("audit.reconcile_accepted")}</th>
+            <th scope="col">{t("audit.reconcile_key")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {week.missing.map((row) => (
+            <tr key={row.command_key}>
+              <td class="mono">{row.command_kind}</td>
+              <td class="mono">{dateTime(row.accepted_at, locale)}</td>
+              <td class="mono" title={row.command_key}>
+                {short(row.command_key)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </TableScroll>
+      {rest > 0 && (
+        <p class="caption">
+          {t("audit.reconcile_more", { count: count(rest, locale) })}
+        </p>
+      )}
+      <p class="caption">{t("audit.reconcile_help")}</p>
+    </>
+  );
+}
+
+/** KR2: opened weekly by an owner. Reading it is not audited, like the log beneath it. */
+function Reconciliation() {
+  const { services, t, locale } = useAdmin();
+  const [week, reload] = useResource(() => services.api.reconciliation());
+  return (
+    <section class="card" aria-labelledby="audit-reconciliation">
+      <header class="card__head">
+        <h2 id="audit-reconciliation">{t("audit.reconcile_title")}</h2>
+        <Button
+          disabled={week.kind === "loading"}
+          onClick={() => void reload()}
+        >
+          {t("audit.reconcile_again")}
+        </Button>
+      </header>
+      <Loaded resource={week} reload={() => void reload()}>
+        {(value) => (
+          <>
+            <p class="caption">
+              {t("audit.reconcile_caption", {
+                from: dateTime(value.from, locale),
+                until: dateTime(value.until, locale),
+              })}
+            </p>
+            <div class="tiles tiles--status">
+              <Matched week={value} />
+            </div>
+            <Missing week={value} />
+          </>
+        )}
+      </Loaded>
+    </section>
+  );
+}
+
 export function Audit() {
   const { services, t, label, locale } = useAdmin();
   const { permissions } = useSession();
@@ -165,6 +259,7 @@ export function Audit() {
         zone: zoneName(),
       })}
     >
+      {everyone && <Reconciliation />}
       <form
         class="filters"
         aria-label={t("audit.filters")}

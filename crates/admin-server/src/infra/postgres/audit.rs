@@ -97,6 +97,19 @@ impl AuditStore for PgStore {
             Ok(rows.iter().filter_map(requested).collect())
         })
     }
+
+    fn succeeded(&self, keys: Vec<Uuid>) -> PortFuture<'_, Vec<Uuid>> {
+        Box::pin(async move {
+            sqlx::query_scalar(
+                "SELECT DISTINCT command_key FROM ops_admin.operator_audit_events
+                 WHERE command_key = ANY($1) AND outcome='succeeded'",
+            )
+            .bind(keys)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db)
+        })
+    }
 }
 
 /// A stored command row as it was written; one this version cannot read is left alone.

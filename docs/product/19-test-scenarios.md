@@ -680,7 +680,7 @@ TS15/16/18/19/20/21/26/28/31/35/36: 허용context source/locked빌드·secret제
 ## TS55: 감사·독립성·배포 경계 (US19~30)
 
 - 목적/전제: 운영 compose와 게임 compose, 실제 PostgreSQL 역할. 우선도 Critical.
-- 행동/결과: ① 모든 명령·민감 조회·로그인·거절이 감사에 남음, 성공 receipt와 succeeded 감사 100% 대조. ② succeeded 감사 쓰기 실패 주입 → 재시작 시 receipt로 보정. ③ 운영 스택 중지·재시작·조회 폭주 중 실제 WS 대전·결과 저장 정상. ④ 공개 웹 빌드 산출물·라우트·SW 캐시에 운영 라우트·DTO 문자열 0.
+- 행동/결과: ① 모든 명령·민감 조회·로그인·거절이 감사에 남음, 성공 receipt와 succeeded 감사 100% 대조(감사 로그의 감사 대조 카드, #330: 7일·1분 경계, 같은 키 재전송은 한 건, requested·failed만 있는 receipt는 빠짐, receipt 0건은 "대조할 명령 없음", owner 외 403). ② succeeded 감사 쓰기 실패 주입 → 재시작 시 receipt로 보정. ③ 운영 스택 중지·재시작·조회 폭주 중 실제 WS 대전·결과 저장 정상. ④ 공개 웹 빌드 산출물·라우트·SW 캐시에 운영 라우트·DTO 문자열 0.
 - 예외/경계: 게임 서버→admin-server 연결, Edge→ops listener, 운영 웹→DB 직접 연결 → 실패. `liar_app`의 `ops_admin` 접근, `liar_admin_auth`의 게임 테이블 쓰기, 감사 UPDATE/DELETE → 권한 오류. 호스트 공개 포트 0 유지. admin-server가 core/server crate에 의존하지 않음(cargo metadata 검사). 감사 detail에 개인정보 0.
 - 테스트 경계: AuditService/배포 테스트/빌드 검사 · 실컨테이너·PG·WS. 실제 tailnet·호스트 방화벽은 P6.
 

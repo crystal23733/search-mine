@@ -156,6 +156,24 @@ export type LiveStatus = { state: LiveState,
  * When the shown snapshot was taken, or, while unavailable, when the last one was.
  */
 observed_at: number | null, snapshot: LiveSnapshot | null, };
+export type MissingAudit = { command_key: string,
+/**
+ * The game's name for the command, such as `sanction_issue`.
+ */
+command_kind: string, accepted_at: number, };
+export type AuditReconciliation = { now: number,
+/**
+ * Receipts accepted after `from` and up to `until`, by the database clock.
+ */
+from: number, until: number, receipts: number,
+/**
+ * Of those, the ones with a succeeded audit of the same key.
+ */
+audited: number,
+/**
+ * Oldest first, at most 50.
+ */
+missing: Array<MissingAudit>, };
 export type WindowSpan = { id: string, starts_at: number, ends_at: number, };
 export type ServiceSummary = {
 /**

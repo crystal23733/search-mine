@@ -3,7 +3,7 @@ mod support;
 use axum::http::header;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use liar_admin_server::{domain::InvitationCode, ports::OperatorStore};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::Row;
 use support::*;
 use uuid::Uuid;
@@ -34,7 +34,7 @@ async fn owner_enrolls_and_signs_in_with_a_strict_host_cookie() {
         .await
         .error(401, "unauthenticated");
 
-    let reply = owner.sign_in("owner-subject").await;
+    let reply = owner.sign_in().await;
     let cookie = reply.cookie(SESSION).unwrap().to_string();
     for part in [
         "; Path=/",
@@ -56,7 +56,7 @@ async fn owner_enrolls_and_signs_in_with_a_strict_host_cookie() {
         "signing in is not a reauthentication"
     );
 
-    // Neither the token nor the provider subject is stored in readable form.
+    // The token is not stored in readable form.
     let token = &owner.cookies[SESSION];
     let stored: Vec<u8> = sqlx::query_scalar(
         "SELECT token_hash FROM ops_admin.operator_sessions WHERE revoked_at IS NULL",
@@ -71,47 +71,87 @@ async fn owner_enrolls_and_signs_in_with_a_strict_host_cookie() {
         ["operator.enrolled", "login.ended", "login.succeeded"]
     );
     assert_eq!(harness.count("operator_auth_transactions").await, 0);
+    // There is no outside sign-in step left to reach.
+    owner
+        .send(
+            "GET",
+            "/api/auth/google/callback?code=x&state=y",
+            None,
+            |_| {},
+        )
+        .await
+        .error(404, "not_found");
+    owner
+        .post("/api/auth/login/start", json!({}))
+        .await
+        .error(404, "not_found");
     harness.close().await;
 }
 
 #[tokio::test]
 #[ignore = "requires real PostgreSQL; executed in database CI"]
-async fn strangers_and_disabled_operators_are_refused_alike_without_recording_identity() {
+async fn unknown_and_disabled_passkeys_are_refused_alike() {
     let harness = Harness::new().await;
     let mut owner = harness.owner().await;
     let mut viewer = harness.member(&mut owner, "viewer").await;
-    let viewer_subject = "disabled-subject";
-    // Give the member a known subject by enrolling another one.
+    let viewer_id = viewer.get("/api/session").await.ok()["operator_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let owner_id: Uuid = owner.get("/api/session").await.ok()["operator_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    // A stranger's device holds a passkey this service never stored: the enrollment stopped
+    // before the last step.
     owner.reauthenticate().await;
-    let invitation = owner
+    let code = owner
         .post("/api/operators/invitations", json!({"role": "viewer"}))
         .await
-        .ok();
-    let mut disabled = harness.browser();
-    let session = disabled
-        .enroll(
-            invitation["code"].as_str().unwrap(),
-            viewer_subject,
-            "퇴사자",
+        .ok()["code"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut stranger = harness.browser();
+    assert_eq!(stranger.redeem(&code).await.status, 204);
+    let options = stranger
+        .post(
+            "/api/auth/passkey/register/options",
+            json!({"display_name": "낯선 사람"}),
         )
-        .await;
-    let path = format!(
-        "/api/operators/{}/disable",
-        session["operator_id"].as_str().unwrap()
-    );
-    owner.post(&path, json!({"revision": 1})).await.ok();
-    disabled
+        .await
+        .ok();
+    stranger.register(&options);
+    stranger.cookies.clear();
+
+    owner
+        .post(
+            &format!("/api/operators/{viewer_id}/disable"),
+            json!({"revision": 1}),
+        )
+        .await
+        .ok();
+    viewer
         .get("/api/session")
         .await
         .error(401, "unauthenticated");
-    viewer.get("/api/session").await.ok();
-
-    let stranger = harness.browser().sign_in("stranger-subject").await;
-    let refused = disabled.sign_in(viewer_subject).await;
-    assert_eq!(stranger.status, refused.status);
-    assert_eq!(stranger.location(), refused.location());
-    assert_eq!(stranger.location(), format!("{ORIGIN}/login?result=denied"));
-    assert!(refused.cookie(SESSION).is_none());
+    viewer.cookies.clear();
+    for reply in [stranger.sign_in().await, viewer.sign_in().await] {
+        reply.error(403, "passkey_rejected");
+        assert!(reply.cookie(SESSION).is_none());
+    }
+    // A real credential under someone else's user handle signs nobody in either.
+    let options = viewer
+        .post("/api/auth/passkey/assert/options", json!({}))
+        .await
+        .ok();
+    let key = viewer.keys[0].0.clone();
+    let forged = viewer.discover_with(&options, &key, &URL_SAFE_NO_PAD.encode(owner_id));
+    viewer
+        .post("/api/auth/passkey/assert", json!({"credential": forged}))
+        .await
+        .error(403, "passkey_rejected");
 
     let denied: Vec<_> = harness
         .audit()
@@ -119,43 +159,31 @@ async fn strangers_and_disabled_operators_are_refused_alike_without_recording_id
         .into_iter()
         .filter(|row| row.0 == "login.denied")
         .collect();
-    assert_eq!(denied.len(), 2);
-    assert_eq!(denied[0].3, None, "a stranger is not identified");
+    assert_eq!(denied.len(), 3);
+    assert_eq!(denied[0].3, None, "an unknown passkey names nobody");
     assert_eq!(
-        denied[1].3.unwrap().to_string(),
-        session["operator_id"].as_str().unwrap()
+        denied[1].3.map(|id| id.to_string()),
+        Some(viewer_id),
+        "the verified passkey of a disabled operator"
     );
-    let rows: Vec<String> =
-        sqlx::query_scalar("SELECT e::text FROM ops_admin.operator_audit_events e")
-            .fetch_all(&harness.root)
-            .await
-            .unwrap();
-    let digest: String = sqlx::query_scalar(
-        "SELECT encode(subject_digest,'hex') FROM ops_admin.operator_identities LIMIT 1",
-    )
-    .fetch_one(&harness.root)
-    .await
-    .unwrap();
-    for row in rows {
-        assert!(!row.contains("subject") && !row.contains(&digest), "{row}");
-    }
+    assert_eq!(
+        denied[2].3, None,
+        "a user handle that the passkey does not belong to names nobody"
+    );
     harness.close().await;
 }
 
 #[tokio::test]
 #[ignore = "requires real PostgreSQL; executed in database CI"]
-async fn a_verified_google_account_without_the_registered_passkey_gets_no_session() {
+async fn a_tampered_answer_gets_no_session_and_uses_up_the_challenge() {
     let harness = Harness::new().await;
     let mut owner = harness.owner().await;
     let mut thief = harness.browser();
-    let started = thief.post("/api/auth/login/start", json!({})).await.ok();
-    thief.provider(&started, "owner-subject").await;
-    // A different authenticator answers for the owner's credential.
     let options = thief
         .post("/api/auth/passkey/assert/options", json!({}))
         .await
         .ok();
-    let mut credential = owner.assert(&options);
+    let mut credential = owner.discover(&options);
     let mut signature = credential["response"]["signature"]
         .as_str()
         .unwrap()
@@ -181,114 +209,93 @@ async fn a_verified_google_account_without_the_registered_passkey_gets_no_sessio
         .get("/api/session")
         .await
         .error(401, "unauthenticated");
-    // The challenge was used up, so the genuine response cannot follow it.
-    let genuine = owner.assert(&options);
+    // The challenge was used up, so the genuine answer cannot follow it.
+    let genuine = owner.discover(&options);
     thief
         .post("/api/auth/passkey/assert", json!({"credential": genuine}))
         .await
         .error(403, "passkey_rejected");
     let last = harness.audit().await.pop().unwrap();
     assert_eq!(
-        (last.0.as_str(), last.2.as_deref()),
-        ("login.denied", Some("passkey_rejected"))
+        (last.0.as_str(), last.2.as_deref(), last.3),
+        ("login.denied", Some("passkey_rejected"), None)
     );
     harness.close().await;
 }
 
 #[tokio::test]
 #[ignore = "requires real PostgreSQL; executed in database CI"]
-async fn callbacks_work_once_in_the_browser_that_started_them_for_five_minutes() {
+async fn sign_in_challenges_work_once_in_the_browser_that_asked_for_five_minutes() {
     let harness = Harness::new().await;
     let mut owner = harness.owner().await;
-    let expired = format!("{ORIGIN}/login?result=expired");
-    let started = owner.post("/api/auth/login/start", json!({})).await.ok();
-    let flow = owner.cookies[FLOW].clone();
+    let mut asking = harness.browser();
+    let reply = asking
+        .post("/api/auth/passkey/assert/options", json!({}))
+        .await;
+    let cookie = reply.cookie(FLOW).unwrap().to_string();
+    for part in [
+        "; Path=/",
+        "; HttpOnly",
+        "; Secure",
+        "; SameSite=Strict",
+        "; Max-Age=300",
+    ] {
+        assert!(cookie.contains(part), "{cookie}");
+    }
+    let flow = asking.cookies[FLOW].clone();
+    let answer = owner.discover(&reply.ok());
+    // Another browser cannot hand in this answer, with or without a sign-in of its own.
     let mut other = harness.browser();
-    assert_eq!(
-        other.provider(&started, "owner-subject").await.location(),
-        expired,
-        "no flow cookie"
-    );
-    other.post("/api/auth/login/start", json!({})).await.ok();
-    assert_eq!(
-        other.provider(&started, "owner-subject").await.location(),
-        expired,
-        "another browser"
-    );
-    assert!(
-        owner
-            .provider(&started, "owner-subject")
-            .await
-            .location()
-            .ends_with("result=passkey")
-    );
-    owner.cookies.insert(FLOW.into(), flow);
-    assert_eq!(
-        owner.provider(&started, "owner-subject").await.location(),
-        expired,
-        "replayed state"
-    );
-
-    let mut late = harness.browser();
-    let started = late.post("/api/auth/login/start", json!({})).await.ok();
-    harness.clock.advance(300);
-    assert_eq!(
-        late.provider(&started, "owner-subject").await.location(),
-        expired
-    );
-
-    let mut waiting = harness.browser();
-    let started = waiting.post("/api/auth/login/start", json!({})).await.ok();
-    waiting.provider(&started, "owner-subject").await;
-    let options = waiting
+    other
+        .post("/api/auth/passkey/assert", json!({"credential": answer}))
+        .await
+        .error(403, "passkey_rejected");
+    other
         .post("/api/auth/passkey/assert/options", json!({}))
         .await
         .ok();
-    let credential = owner.assert(&options);
-    harness.clock.advance(300);
-    waiting
-        .post(
-            "/api/auth/passkey/assert",
-            json!({"credential": credential}),
-        )
+    other
+        .post("/api/auth/passkey/assert", json!({"credential": answer}))
+        .await
+        .error(403, "passkey_rejected");
+    assert_eq!(
+        asking
+            .post("/api/auth/passkey/assert", json!({"credential": answer}))
+            .await
+            .status,
+        204
+    );
+    asking.cookies.insert(FLOW.into(), flow);
+    asking
+        .post("/api/auth/passkey/assert", json!({"credential": answer}))
         .await
         .error(403, "passkey_rejected");
 
-    let mut cancelled = harness.browser();
-    let started = cancelled
-        .post("/api/auth/login/start", json!({}))
+    let mut late = harness.browser();
+    let options = late
+        .post("/api/auth/passkey/assert/options", json!({}))
         .await
         .ok();
-    let state = callback(&started, "x")
-        .split("state=")
-        .nth(1)
+    let answer = owner.discover(&options);
+    harness.clock.advance(300);
+    late.post("/api/auth/passkey/assert", json!({"credential": answer}))
+        .await
+        .error(403, "passkey_rejected");
+    // Invitations open the same kind of flow, bound the same way.
+    owner.reauthenticate().await;
+    let code = owner
+        .post("/api/operators/invitations", json!({"role": "viewer"}))
+        .await
+        .ok()["code"]
+        .as_str()
         .unwrap()
         .to_string();
-    let reply = cancelled
-        .get(&format!(
-            "/api/auth/google/callback?error=access_denied&state={state}"
-        ))
-        .await;
-    assert!(reply.location().ends_with("result=cancelled"));
-    let mut offline = harness.browser();
-    let started = offline.post("/api/auth/login/start", json!({})).await.ok();
+    let mut invited = harness.browser();
+    let reply = invited.redeem(&code).await;
     assert!(
-        offline
-            .provider(&started, "provider-offline")
-            .await
-            .location()
-            .ends_with("result=unavailable")
-    );
-    let mut forged = harness.browser();
-    let started = forged.post("/api/auth/login/start", json!({})).await.ok();
-    let path =
-        callback(&started, "owner-subject").replace("owner-subject%7C", "owner-subject%7Cwrong");
-    assert!(
-        forged
-            .get(&path)
-            .await
-            .location()
-            .ends_with("result=denied")
+        reply
+            .cookie(FLOW)
+            .is_some_and(|cookie| cookie.contains("; SameSite=Strict"))
     );
     harness.close().await;
 }
@@ -386,7 +393,7 @@ async fn sessions_expire_when_unattended_even_if_the_page_keeps_refreshing() {
         .await
         .error(401, "unauthenticated");
 
-    owner.sign_in("owner-subject").await.ok();
+    owner.sign_in().await.ok();
     let started = harness.clock.as_ref();
     for _ in 0..24 {
         started.advance(1799);
@@ -408,7 +415,10 @@ async fn sign_in_attempts_are_limited_per_source_and_the_refusal_is_audited_once
     let harness = Harness::new().await;
     let mut browser = harness.browser();
     for _ in 0..9 {
-        browser.post("/api/auth/login/start", json!({})).await.ok();
+        browser
+            .post("/api/auth/passkey/assert/options", json!({}))
+            .await
+            .ok();
     }
     browser
         .post(
@@ -419,17 +429,20 @@ async fn sign_in_attempts_are_limited_per_source_and_the_refusal_is_audited_once
         .error(400, "invitation_invalid");
     for _ in 0..3 {
         browser
-            .post("/api/auth/login/start", json!({}))
+            .post("/api/auth/passkey/assert/options", json!({}))
             .await
             .error(429, "rate_limited");
     }
     harness
         .browser()
-        .post("/api/auth/login/start", json!({}))
+        .post("/api/auth/passkey/assert/options", json!({}))
         .await
         .ok();
     harness.clock.advance(600);
-    browser.post("/api/auth/login/start", json!({})).await.ok();
+    browser
+        .post("/api/auth/passkey/assert/options", json!({}))
+        .await
+        .ok();
     let audits = harness.audit().await;
     assert_eq!(audits.len(), 1);
     assert_eq!(audits[0].2.as_deref(), Some("rate_limited"));
@@ -458,7 +471,7 @@ async fn bootstrap_invitations_exist_only_while_there_is_no_active_owner() {
 
     let code = harness.bootstrap_code().await;
     let mut owner = harness.browser();
-    owner.enroll(&code, "owner-subject", "첫 관리자").await;
+    owner.enroll(&code, "첫 관리자").await;
     harness
         .browser()
         .post("/api/auth/invitations/redeem", json!({"code": code}))
@@ -490,32 +503,10 @@ async fn invitations_enroll_one_person_once_and_die_with_their_issuer() {
         .unwrap()
         .to_string();
 
-    // The same Google account cannot become a second operator.
-    let mut repeat = harness.browser();
-    let started = repeat
-        .post("/api/auth/invitations/redeem", json!({"code": code}))
-        .await
-        .ok();
-    assert!(
-        repeat
-            .provider(&started, "owner-subject")
-            .await
-            .location()
-            .ends_with("result=denied")
-    );
-
     // Two people race for one code; the slower one is refused at the last step.
     let (mut fast, mut slow) = (harness.browser(), harness.browser());
-    let first = fast
-        .post("/api/auth/invitations/redeem", json!({"code": code}))
-        .await
-        .ok();
-    let second = slow
-        .post("/api/auth/invitations/redeem", json!({"code": code}))
-        .await
-        .ok();
-    fast.provider(&first, "fast-subject").await;
-    slow.provider(&second, "slow-subject").await;
+    assert_eq!(fast.redeem(&code).await.status, 204);
+    assert_eq!(slow.redeem(&code).await.status, 204);
     assert_eq!(fast.finish_enrollment("빠른 사람").await.status, 204);
     slow.finish_enrollment("느린 사람")
         .await
@@ -536,11 +527,7 @@ async fn invitations_enroll_one_person_once_and_die_with_their_issuer() {
         .unwrap()
         .to_string();
     let mut early = harness.browser();
-    let started = early
-        .post("/api/auth/invitations/redeem", json!({"code": orphan}))
-        .await
-        .ok();
-    early.provider(&started, "early-subject").await;
+    assert_eq!(early.redeem(&orphan).await.status, 204);
     owner
         .post(
             &format!("/api/operators/{id}/disable"),
@@ -573,72 +560,56 @@ async fn invitations_enroll_one_person_once_and_die_with_their_issuer() {
 
 #[tokio::test]
 #[ignore = "requires real PostgreSQL; executed in database CI"]
-async fn a_disabled_operator_returns_through_a_new_invitation_with_a_new_passkey_only() {
+async fn a_disabled_operator_returns_through_a_rejoin_invitation_with_a_new_passkey_only() {
     let harness = Harness::new().await;
     let mut owner = harness.owner().await;
-    let subject = "returning-subject";
-    owner.reauthenticate().await;
-    let first = owner
-        .post("/api/operators/invitations", json!({"role": "viewer"}))
-        .await
-        .ok();
-    let mut old_device = harness.browser();
-    let id = old_device
-        .enroll(first["code"].as_str().unwrap(), subject, "예전 이름")
-        .await["operator_id"]
+    let mut viewer = harness.member(&mut owner, "viewer").await;
+    let operator: Uuid = viewer.get("/api/session").await.ok()["operator_id"]
         .as_str()
         .unwrap()
-        .to_string();
-    let operator: Uuid = id.parse().unwrap();
-    let old_passkey: Vec<u8> = sqlx::query_scalar(
+        .parse()
+        .unwrap();
+    let old: Vec<u8> = sqlx::query_scalar(
         "SELECT credential_id FROM ops_admin.operator_passkeys WHERE operator_id=$1",
     )
     .bind(operator)
     .fetch_one(&harness.root)
     .await
     .unwrap();
+    let rejoin = |role: &str| json!({"role": role, "returning_operator_id": operator});
+    owner.reauthenticate().await;
+    // Only someone disabled can be brought back.
+    owner
+        .post("/api/operators/invitations", rejoin("moderator"))
+        .await
+        .error(409, "conflict");
     owner
         .post(
-            &format!("/api/operators/{id}/disable"),
+            &format!("/api/operators/{operator}/disable"),
             json!({"revision": 1}),
         )
         .await
         .ok();
-    // Signing in without an invitation stays refused like a stranger.
-    assert!(
-        old_device
-            .sign_in(subject)
-            .await
-            .location()
-            .ends_with("result=denied")
-    );
+    viewer.cookies.clear();
+    viewer.sign_in().await.error(403, "passkey_rejected");
 
-    // Two invitations reach the passkey step while the operator is still disabled.
-    harness.clock.advance(1);
-    owner.reauthenticate().await;
-    let back = owner
-        .post("/api/operators/invitations", json!({"role": "moderator"}))
-        .await
-        .ok();
-    let late = owner
-        .post("/api/operators/invitations", json!({"role": "owner"}))
-        .await
-        .ok();
-    let (mut new_device, mut other_device) = (harness.browser(), harness.browser());
-    for (browser, invitation) in [(&mut new_device, &back), (&mut other_device, &late)] {
-        let started = browser
-            .post(
-                "/api/auth/invitations/redeem",
-                json!({"code": invitation["code"]}),
-            )
+    let code = |reply: Value| reply["code"].as_str().unwrap().to_string();
+    let first = code(
+        owner
+            .post("/api/operators/invitations", rejoin("moderator"))
             .await
-            .ok();
-        assert_eq!(
-            browser.provider(&started, subject).await.location(),
-            format!("{ORIGIN}/login?result=enroll")
-        );
-    }
-    // The new authenticator files the passkey under the operator id they always had.
+            .ok(),
+    );
+    let second = code(
+        owner
+            .post("/api/operators/invitations", rejoin("owner"))
+            .await
+            .ok(),
+    );
+    let (mut new_device, mut other_device) = (harness.browser(), harness.browser());
+    assert_eq!(new_device.redeem(&first).await.status, 204);
+    assert_eq!(other_device.redeem(&second).await.status, 204);
+    // The new authenticator files the passkey under the operator ID they always had.
     let options = new_device
         .post(
             "/api/auth/passkey/register/options",
@@ -656,16 +627,12 @@ async fn a_disabled_operator_returns_through_a_new_invitation_with_a_new_passkey
     );
     // The other one finds the operator active again and changes nothing.
     other_device
-        .finish_enrollment("두 번째")
+        .finish_enrollment("다른 사람")
         .await
         .error(400, "invitation_invalid");
 
     let session = new_device.get("/api/session").await.ok();
-    assert_eq!(
-        session["operator_id"],
-        json!(id),
-        "the same operator record"
-    );
+    assert_eq!(session["operator_id"], json!(operator));
     assert_eq!(session["role"], json!("moderator"));
     assert_eq!(session["display_name"], json!("돌아온 사람"));
     assert_eq!(harness.count("operators").await, 2);
@@ -677,26 +644,24 @@ async fn a_disabled_operator_returns_through_a_new_invitation_with_a_new_passkey
     .await
     .unwrap();
     assert_eq!(passkeys.len(), 1);
-    assert_ne!(
-        passkeys[0], old_passkey,
-        "the lost device's passkey is gone"
-    );
-    let consumed: Vec<bool> = sqlx::query_scalar(
-        "SELECT consumed_at IS NOT NULL FROM ops_admin.operator_invitations WHERE role IN ('moderator','owner') AND created_by IS NOT NULL ORDER BY created_at, role",
+    assert_ne!(passkeys[0], old, "the lost device stops working");
+    let consumed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM ops_admin.operator_invitations WHERE returning_operator_id=$1 AND consumed_at IS NOT NULL",
     )
-    .fetch_all(&harness.root)
+    .bind(operator)
+    .fetch_one(&harness.root)
     .await
     .unwrap();
-    assert_eq!(consumed.iter().filter(|used| **used).count(), 1);
-
-    let row = owner
-        .get("/api/operators")
-        .await
-        .ok()
+    assert_eq!(
+        consumed, 1,
+        "the refused enrollment leaves its invitation unused"
+    );
+    let listed = owner.get("/api/operators").await.ok();
+    let row = listed
         .as_array()
         .unwrap()
         .iter()
-        .find(|row| row["id"] == json!(id))
+        .find(|row| row["id"] == json!(operator))
         .unwrap()
         .clone();
     assert_eq!(
@@ -728,38 +693,43 @@ async fn a_disabled_operator_returns_through_a_new_invitation_with_a_new_passkey
             .iter()
             .filter(|row| row.0 == "operator.enrolled")
             .count(),
-        2,
-        "the owner and the first enrollment only"
+        2
+    );
+    let invited: Vec<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT target_kind,target_ref FROM ops_admin.operator_audit_events WHERE action='operator.invited' AND outcome='succeeded' ORDER BY id",
+    )
+    .fetch_all(&harness.root)
+    .await
+    .unwrap();
+    assert_eq!(
+        invited.last().unwrap(),
+        &(Some("operator".into()), Some(operator.to_string())),
+        "a rejoin invitation names who comes back"
     );
 
-    // Back and active, the same account is again refused a second record.
-    harness.clock.advance(1);
-    owner.reauthenticate().await;
-    let again = owner
-        .post("/api/operators/invitations", json!({"role": "viewer"}))
+    // The old passkey stays refused; the new one signs in; the unused invitation is dead.
+    viewer.sign_in().await.error(403, "passkey_rejected");
+    new_device.cookies.clear();
+    assert_eq!(new_device.sign_in().await.status, 204);
+    harness
+        .browser()
+        .redeem(&second)
         .await
-        .ok();
-    let mut repeat = harness.browser();
-    let started = repeat
+        .error(400, "invitation_invalid");
+    // Nobody unknown can be named, and a plain invitation still makes someone new.
+    owner
         .post(
-            "/api/auth/invitations/redeem",
-            json!({"code": again["code"]}),
+            "/api/operators/invitations",
+            json!({"role": "viewer", "returning_operator_id": Uuid::new_v4()}),
         )
         .await
-        .ok();
-    assert!(
-        repeat
-            .provider(&started, subject)
-            .await
-            .location()
-            .ends_with("result=denied")
-    );
+        .error(409, "conflict");
     harness.close().await;
 }
 
 #[tokio::test]
 #[ignore = "requires real PostgreSQL; executed in database CI"]
-async fn only_passkey_steps_may_name_an_operator_and_only_sign_in_must() {
+async fn sign_in_rows_name_an_invitation_only_to_register_and_an_operator_only_to_return() {
     let harness = Harness::new().await;
     let owner = harness.owner().await;
     drop(owner);
@@ -772,34 +742,40 @@ async fn only_passkey_steps_may_name_an_operator_and_only_sign_in_must() {
             .fetch_one(&harness.root)
             .await
             .unwrap();
-    let insert = |stage: &'static str, named: Option<Uuid>| {
+    let insert = |stage: &'static str, invited: Option<Uuid>, named: Option<Uuid>| {
         let root = harness.root.clone();
         async move {
-            let digest = (stage != "oauth" && stage != "verifying").then(|| vec![7_u8; 32]);
-            sqlx::query("INSERT INTO ops_admin.operator_auth_transactions(id,browser_hash,state_hash,stage,invitation_id,operator_id,subject_digest,digest_key_version,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,4102444800)")
+            sqlx::query("INSERT INTO ops_admin.operator_auth_transactions(id,browser_hash,stage,invitation_id,operator_id,expires_at) VALUES($1,$2,$3,$4,$5,4102444800)")
                 .bind(Uuid::new_v4())
                 .bind(Uuid::new_v4().as_bytes().repeat(2))
-                .bind((stage == "oauth").then(|| Uuid::new_v4().as_bytes().repeat(2)))
                 .bind(stage)
-                .bind(invitation)
+                .bind(invited)
                 .bind(named)
-                .bind(digest.clone())
-                .bind(digest.map(|_| 1_i32))
                 .execute(&root)
                 .await
                 .is_ok()
         }
     };
-    assert!(insert("passkey_register", None).await, "a new operator");
+    let (some, none) = (Some(invitation), None);
     assert!(
-        insert("passkey_register", Some(operator)).await,
+        insert("passkey_register", some, None).await,
+        "a new operator"
+    );
+    assert!(
+        insert("passkey_register", some, Some(operator)).await,
         "a returning one"
     );
-    assert!(insert("passkey_assert", Some(operator)).await);
-    assert!(!insert("passkey_assert", None).await);
-    assert!(!insert("oauth", Some(operator)).await);
-    assert!(!insert("verifying", Some(operator)).await);
-    assert!(insert("oauth", None).await);
+    assert!(!insert("passkey_register", none, None).await);
+    assert!(insert("passkey_assert", none, None).await);
+    assert!(!insert("passkey_assert", none, Some(operator)).await);
+    assert!(!insert("passkey_assert", some, None).await);
+    assert!(!insert("oauth", none, None).await);
+    let gone: bool =
+        sqlx::query_scalar("SELECT to_regclass('ops_admin.operator_identities') IS NULL")
+            .fetch_one(&harness.root)
+            .await
+            .unwrap();
+    assert!(gone, "no outside identity is kept");
     harness.close().await;
 }
 
@@ -1151,8 +1127,6 @@ async fn operators_keep_between_one_and_five_passkeys() {
 
     // A removed passkey cannot finish a sign-in that was already waiting for it.
     let mut waiting = harness.browser();
-    let started = waiting.post("/api/auth/login/start", json!({})).await.ok();
-    waiting.provider(&started, "owner-subject").await;
     let options = waiting
         .post("/api/auth/passkey/assert/options", json!({}))
         .await
@@ -1161,7 +1135,7 @@ async fn operators_keep_between_one_and_five_passkeys() {
         .delete(&format!("/api/me/passkeys/{first}"))
         .await
         .ok();
-    let credential = owner.assert(&options);
+    let credential = owner.discover(&options);
     waiting
         .post(
             "/api/auth/passkey/assert",
@@ -1188,7 +1162,7 @@ async fn operators_see_and_revoke_only_their_own_sessions() {
         .error(404, "not_found");
     let old = owner.cookies.clone();
     owner.cookies.clear();
-    owner.sign_in("owner-subject").await.ok();
+    owner.sign_in().await.ok();
     let sessions = owner.get("/api/me/sessions").await.ok();
     let sessions = sessions.as_array().unwrap();
     assert_eq!(sessions.len(), 2);
@@ -1393,7 +1367,7 @@ async fn health_does_not_need_a_session_and_reports_the_database() {
         503
     );
     browser
-        .post("/api/auth/login/start", json!({}))
+        .post("/api/auth/passkey/assert/options", json!({}))
         .await
         .error(503, "unavailable");
     harness.close().await;

@@ -438,12 +438,7 @@ export function fakeApi(change: Partial<AdminApi> = {}): AdminApi {
   const done = () => vi.fn(async () => undefined);
   return {
     entry: vi.fn(async () => ({ environment: "production" as const })),
-    startSignIn: vi.fn(async () => ({
-      authorization_url: "https://provider.example.test/",
-    })),
-    redeemInvitation: vi.fn(async () => ({
-      authorization_url: "https://provider.example.test/invited",
-    })),
+    redeemInvitation: done(),
     assertionOptions: vi.fn(async () => "assertion-question"),
     signIn: done(),
     enrollmentOptions: vi.fn(async () => "registration-question"),
@@ -533,21 +528,16 @@ export function fakeApi(change: Partial<AdminApi> = {}): AdminApi {
   };
 }
 
-export interface FakeNavigation extends Navigation {
-  left: string[];
-}
+export type FakeNavigation = Navigation;
 export function fakeNavigation(path = "/"): FakeNavigation {
   let url = new URL(path, "https://admin.example.test");
   const listeners = new Set<() => void>();
-  const left: string[] = [];
   return {
-    left,
     current: () => url,
     go: (next) => {
       url = new URL(next, url);
       for (const listener of listeners) listener();
     },
-    leave: (next) => void left.push(next),
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);

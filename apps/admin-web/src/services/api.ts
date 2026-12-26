@@ -6,7 +6,6 @@ import type {
   AuditAction,
   AuditOutcome,
   AuditPage,
-  AuthorizationView,
   ChangeRole,
   CommandOutcome,
   CommandSubmission,
@@ -55,8 +54,8 @@ export interface AuditFilter {
 
 export interface SignInApi {
   entry(): Promise<EntryView>;
-  startSignIn(): Promise<AuthorizationView>;
-  redeemInvitation(code: string): Promise<AuthorizationView>;
+  /** Opens an enrollment bound to this browser. */
+  redeemInvitation(code: string): Promise<void>;
   assertionOptions(): Promise<unknown>;
   signIn(credential: unknown): Promise<void>;
   enrollmentOptions(displayName: string): Promise<unknown>;
@@ -77,7 +76,8 @@ export interface AccountApi {
 }
 export interface OperatorsApi {
   operators(): Promise<OperatorView[]>;
-  invite(role: Role): Promise<InvitationView>;
+  /** `returning` names the disabled operator the invitation brings back. */
+  invite(role: Role, returning?: string): Promise<InvitationView>;
   changeRole(id: string, input: ChangeRole): Promise<void>;
   disable(id: string, revision: number): Promise<void>;
 }

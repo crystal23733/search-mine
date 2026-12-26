@@ -7,8 +7,8 @@ use serde_json::Value;
 use url::Url;
 use uuid::Uuid;
 use webauthn_rs::prelude::{
-    Passkey, PasskeyAuthentication, PasskeyRegistration, PublicKeyCredential,
-    RegisterPublicKeyCredential, Webauthn, WebauthnBuilder,
+    DiscoverableAuthentication, Passkey, PasskeyAuthentication, PasskeyRegistration,
+    PublicKeyCredential, RegisterPublicKeyCredential, Webauthn, WebauthnBuilder,
 };
 
 /// The library's passkey flows always require user verification.
@@ -45,6 +45,12 @@ impl PasskeyVerifier for WebauthnPasskeys {
             .0
             .start_passkey_registration(operator, name, name, Some(exclude))
             .map_err(|_| AdminError::Unavailable)?;
+        // Signing in names nobody, so the authenticator has to keep the credential and the user
+        // handle. The library only discourages that; the state does not depend on it.
+        let mut options = json(&options)?;
+        let selection = &mut options["publicKey"]["authenticatorSelection"];
+        selection["residentKey"] = Value::from("required");
+        selection["requireResidentKey"] = Value::from(true);
         challenge(&options, &state)
     }
 
@@ -83,6 +89,42 @@ impl PasskeyVerifier for WebauthnPasskeys {
             .ok_or(AdminError::PasskeyRejected)?;
         passkey.update_credential(&result);
         credential(passkey)
+    }
+
+    fn start_discovery(&self) -> Result<Challenge, AdminError> {
+        let (mut options, state) = self
+            .0
+            .start_discoverable_authentication()
+            .map_err(|_| AdminError::Unavailable)?;
+        // The sign-in is a button press, not a prompt in a username field.
+        options.mediation = None;
+        challenge(&options, &state)
+    }
+
+    fn identify(&self, response: &Value) -> Result<(Uuid, Vec<u8>), AdminError> {
+        let response: PublicKeyCredential = answered(response.clone())?;
+        let (operator, credential) = self
+            .0
+            .identify_discoverable_authentication(&response)
+            .map_err(|_| AdminError::PasskeyRejected)?;
+        Ok((operator, credential.to_vec()))
+    }
+
+    fn finish_discovery(
+        &self,
+        state: Value,
+        response: Value,
+        stored: Value,
+    ) -> Result<Credential, AdminError> {
+        let state: DiscoverableAuthentication = kept(state)?;
+        let response: PublicKeyCredential = answered(response)?;
+        let mut passkey: Passkey = kept(stored)?;
+        let result = self
+            .0
+            .finish_discoverable_authentication_v2(&response, state, &passkey)
+            .map_err(|_| AdminError::PasskeyRejected)?;
+        passkey.update_credential(&result);
+        credential(&passkey)
     }
 }
 

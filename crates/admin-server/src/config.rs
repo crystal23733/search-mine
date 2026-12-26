@@ -1,14 +1,9 @@
-use crate::{
-    domain::{AdminError, DigestKeys},
-    http::AdminConfig,
-};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use crate::http::AdminConfig;
 use liar_admin_protocol::Environment;
 use liar_ops_protocol::signing::OpsKeys;
-use serde::Deserialize;
 use std::{fmt, path::Path};
 use url::Url;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 const MAX_SECRET: u64 = 16 * 1024;
 
@@ -64,9 +59,6 @@ pub struct ServerConfig {
     pub database_url: Zeroizing<String>,
     /// A second role that can only read the `ops_read` views.
     pub read_database_url: Zeroizing<String>,
-    pub digests: DigestKeys,
-    pub google_client_id: String,
-    pub google_client_secret: Zeroizing<String>,
     /// The game server's private listener and the shared signing keys, or neither.
     pub ops: Option<(Url, OpsKeys)>,
 }
@@ -79,16 +71,6 @@ impl ServerConfig {
             Some("development") => Environment::Development,
             _ => return Err(ConfigError("LIAR_ADMIN_ENVIRONMENT")),
         };
-        let digests = settings
-            .secret("LIAR_ADMIN_DIGEST_KEYS")
-            .and_then(|value| digest_keys(&value).ok())
-            .ok_or(ConfigError("LIAR_ADMIN_DIGEST_KEYS"))?;
-        let google_client_id = settings
-            .value("LIAR_ADMIN_GOOGLE_CLIENT_ID")
-            .filter(|id| {
-                !id.is_empty() && id.len() <= 512 && id.bytes().all(|b| b.is_ascii_graphic())
-            })
-            .ok_or(ConfigError("LIAR_ADMIN_GOOGLE_CLIENT_ID"))?;
         Ok(Self {
             bind: settings
                 .value("LIAR_ADMIN_BIND")
@@ -100,16 +82,8 @@ impl ServerConfig {
             },
             database_url: database_url(settings)?,
             read_database_url: secret(settings, "LIAR_ADMIN_READ_DATABASE_URL")?,
-            digests,
-            google_client_id,
-            google_client_secret: secret(settings, "LIAR_ADMIN_GOOGLE_CLIENT_SECRET")?,
             ops: ops(settings)?,
         })
-    }
-    pub fn callback(&self) -> Result<Url, AdminError> {
-        self.origin
-            .join("/api/auth/google/callback")
-            .map_err(|_| AdminError::Invalid)
     }
 }
 
@@ -148,39 +122,10 @@ fn origin(settings: &impl Settings) -> Option<(Url, String)> {
     (url.scheme() == "https" && named && value == text).then_some((url, text))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct KeyFile {
-    current: i32,
-    keys: Vec<KeyEntry>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct KeyEntry {
-    version: i32,
-    key: Zeroizing<String>,
-}
-
-fn digest_keys(value: &str) -> Result<DigestKeys, AdminError> {
-    let file: KeyFile = serde_json::from_str(value).map_err(|_| AdminError::Invalid)?;
-    let mut keys = Vec::new();
-    for entry in &file.keys {
-        let mut key = [0; 32];
-        let length = URL_SAFE_NO_PAD
-            .decode_slice(entry.key.as_bytes(), &mut key)
-            .map_err(|_| AdminError::Invalid)?;
-        if length != key.len() {
-            return Err(AdminError::Invalid);
-        }
-        keys.push((entry.version, key));
-        key.zeroize();
-    }
-    DigestKeys::new(file.current, keys)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     use std::collections::HashMap;
 
     struct Fake(HashMap<&'static str, String>);
@@ -193,18 +138,11 @@ mod tests {
         }
     }
     fn complete() -> Fake {
-        let key = URL_SAFE_NO_PAD.encode([9; 32]);
         Fake(HashMap::from([
             ("LIAR_ADMIN_ORIGIN", "https://admin.example.test".into()),
             ("LIAR_ADMIN_ENVIRONMENT", "production".into()),
             ("LIAR_ADMIN_DATABASE_URL", "postgres://x".into()),
             ("LIAR_ADMIN_READ_DATABASE_URL", "postgres://y".into()),
-            (
-                "LIAR_ADMIN_DIGEST_KEYS",
-                format!(r#"{{"current":1,"keys":[{{"version":1,"key":"{key}"}}]}}"#),
-            ),
-            ("LIAR_ADMIN_GOOGLE_CLIENT_ID", "client".into()),
-            ("LIAR_ADMIN_GOOGLE_CLIENT_SECRET", "secret".into()),
         ]))
     }
 
@@ -213,10 +151,7 @@ mod tests {
         let config = ServerConfig::load(&complete()).unwrap();
         assert_eq!(config.bind, "127.0.0.1:3100");
         assert_eq!(config.http.origin, "https://admin.example.test");
-        assert_eq!(
-            config.callback().unwrap().as_str(),
-            "https://admin.example.test/api/auth/google/callback"
-        );
+        assert_eq!(config.origin.as_str(), "https://admin.example.test/");
     }
 
     #[test]
@@ -232,12 +167,6 @@ mod tests {
             ("LIAR_ADMIN_ORIGIN", "https://100.64.0.1"),
             ("LIAR_ADMIN_ORIGIN", "https://user@admin.example.test"),
             ("LIAR_ADMIN_ENVIRONMENT", "prod"),
-            ("LIAR_ADMIN_GOOGLE_CLIENT_ID", "two words"),
-            ("LIAR_ADMIN_DIGEST_KEYS", "{}"),
-            (
-                "LIAR_ADMIN_DIGEST_KEYS",
-                r#"{"current":1,"keys":[{"version":1,"key":"AAAA"}]}"#,
-            ),
         ] {
             let mut settings = complete();
             settings.0.insert(name, value.into());

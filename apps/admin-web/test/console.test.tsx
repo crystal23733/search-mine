@@ -45,20 +45,40 @@ const signedOut = {
 };
 
 describe("signing in", () => {
-  it("goes to the provider and says why it came back", async () => {
-    const services = await show(signedOut, "/login?result=denied");
-    expect(screen.getByRole("alert").textContent).toContain(
-      "로그인할 수 없는 계정입니다",
-    );
+  it("signs in with a passkey alone and opens the console", async () => {
+    const session = vi
+      .fn<AdminApi["session"]>()
+      .mockRejectedValueOnce(new AdminFailure("unauthenticated"))
+      .mockResolvedValue(sessionView());
+    const services = await show({ session }, "/login");
     expect(document.title).toBe("운영자 로그인 · Liar Minesweeper");
-    await press("Google로 계속");
-    expect(services.navigation.left).toEqual([
-      "https://provider.example.test/",
-    ]);
+    const steps = screen.getAllByRole("listitem");
+    expect(steps).toHaveLength(2);
+    expect(steps[1]!.getAttribute("aria-current")).toBe("step");
+    expect(document.body.textContent).not.toMatch(/Google|openid/);
+    await press("패스키로 로그인");
+    expect(services.api.assertionOptions).toHaveBeenCalledWith();
+    expect(services.api.signIn).toHaveBeenCalledWith(
+      "answered:assertion-question",
+    );
+    await waitFor(() => expect(title()).toBe("대시보드"));
+    expect(services.navigation.current().pathname).toBe("/dashboard");
   });
 
-  it("does not repeat unknown words from the address", async () => {
-    await show(signedOut, "/login?result=toString");
+  it("says when a passkey cannot sign in, without saying whose it is", async () => {
+    const signIn = vi
+      .fn()
+      .mockRejectedValue(new AdminFailure("passkey_rejected"));
+    await show({ ...signedOut, signIn }, "/login");
+    await press("패스키로 로그인");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "이 패스키로는 로그인할 수 없습니다. 초대를 받았다면 초대 코드로 등록하세요.",
+    );
+    expect(button("패스키로 로그인")).toBeTruthy();
+  });
+
+  it("does not repeat words from an old provider address", async () => {
+    await show(signedOut, "/login?result=denied");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(title()).toBe("운영자 로그인");
   });
@@ -72,7 +92,7 @@ describe("signing in", () => {
     fireEvent.input(screen.getByLabelText("초대 코드"), {
       target: { value: "abcde" },
     });
-    await press("Google로 계속");
+    await press("다음");
     expect(redeemInvitation).toHaveBeenCalledWith("abcde");
     expect(screen.getByRole("alert").textContent).toContain(
       "사용할 수 없는 초대 코드",
@@ -81,36 +101,27 @@ describe("signing in", () => {
     expect(title()).toBe("운영자 로그인");
   });
 
-  it("finishes with the passkey and opens the console", async () => {
+  it("registers a new operator from an invitation with a name and a device", async () => {
     const session = vi
       .fn<AdminApi["session"]>()
       .mockRejectedValueOnce(new AdminFailure("unauthenticated"))
       .mockResolvedValue(sessionView());
-    const services = await show({ session }, "/login?result=passkey");
+    const services = await show({ session }, "/login");
+    await press("초대 코드로 등록");
+    fireEvent.input(screen.getByLabelText("초대 코드"), {
+      target: { value: "ABCDE-FGHJK-LMNPQ-RSTUV" },
+    });
+    await press("다음");
+    expect(services.api.redeemInvitation).toHaveBeenCalledWith(
+      "ABCDE-FGHJK-LMNPQ-RSTUV",
+    );
+    expect(title()).toBe("운영자 등록");
     const steps = screen.getAllByRole("listitem");
-    expect(steps[2]!.getAttribute("aria-current")).toBe("step");
-    await press("패스키로 로그인");
-    expect(services.api.signIn).toHaveBeenCalledWith(
-      "answered:assertion-question",
-    );
-    await waitFor(() => expect(title()).toBe("대시보드"));
-    expect(services.navigation.current().pathname).toBe("/dashboard");
-  });
-
-  it("starts over when the sign-in took too long", async () => {
-    const assertionOptions = vi
-      .fn()
-      .mockRejectedValue(new AdminFailure("passkey_rejected"));
-    await show({ ...signedOut, assertionOptions }, "/login?result=passkey");
-    await press("패스키로 로그인");
-    expect(screen.getByRole("alert").textContent).toContain(
-      "로그인 시간이 지났습니다",
-    );
-    expect(button("Google로 계속")).toBeTruthy();
-  });
-
-  it("registers a new operator with a name and a device", async () => {
-    const services = await show(signedOut, "/login?result=enroll");
+    expect(steps.map((step) => step.getAttribute("aria-current"))).toEqual([
+      null,
+      null,
+      "step",
+    ]);
     fireEvent.input(screen.getByLabelText("표시 이름"), {
       target: { value: "야간 담당" },
     });
@@ -124,8 +135,32 @@ describe("signing in", () => {
       passkey_label: "노트북",
       credential: "created:registration-question",
     });
-    await press("처음부터 다시");
-    expect(button("Google로 계속")).toBeTruthy();
+    await waitFor(() => expect(title()).toBe("대시보드"));
+  });
+
+  it("starts over when the enrollment took too long or on request", async () => {
+    const enrollmentOptions = vi
+      .fn()
+      .mockRejectedValue(new AdminFailure("passkey_rejected"));
+    await show({ ...signedOut, enrollmentOptions }, "/login");
+    await press("초대 코드로 등록");
+    fireEvent.input(screen.getByLabelText("초대 코드"), {
+      target: { value: "ABCDE-FGHJK-LMNPQ-RSTUV" },
+    });
+    await press("다음");
+    fireEvent.input(screen.getByLabelText("표시 이름"), {
+      target: { value: "야간 담당" },
+    });
+    fireEvent.input(screen.getByLabelText("이 기기의 이름"), {
+      target: { value: "노트북" },
+    });
+    await press("패스키 등록");
+    expect(screen.getByRole("alert").textContent).toContain(
+      "등록 시간이 지났습니다",
+    );
+    expect(title()).toBe("초대 코드로 등록");
+    await press("로그인으로 돌아가기");
+    expect(button("패스키로 로그인")).toBeTruthy();
   });
 
   it("does not claim a private network during local development", async () => {
@@ -148,7 +183,7 @@ describe("console", () => {
     expect(screen.getByRole("alert").textContent).toContain(
       "운영자 서버에 연결할 수 없습니다",
     );
-    expect(screen.queryByText("Google로 계속")).toBeNull();
+    expect(screen.queryByText("패스키로 로그인")).toBeNull();
     await press("다시 시도");
     expect(title()).toBe("내 계정");
   });
@@ -221,7 +256,7 @@ describe("console", () => {
 describe("operators", () => {
   const dialog = () => within(screen.getByRole("dialog"));
 
-  it("offers no change to oneself or to a disabled operator", async () => {
+  it("offers no change to oneself, and only a rejoin invitation to a disabled operator", async () => {
     const disabled = operatorView({
       status: "disabled",
       disabled_at: NOW,
@@ -240,11 +275,59 @@ describe("operators", () => {
       screen.queryByRole("button", { name: /역할 변경|비활성화/ }),
     ).toBeNull();
     expect(screen.getByText(/비활성 · /)).toBeTruthy();
-    // The way back is a new invitation, not a button.
     const row = screen.getByRole("row", { name: /퇴사자/ });
+    expect(within(row).getByRole("button").textContent).toBe("복귀 초대");
+  });
+
+  it("invites a disabled operator back to the same record with a code shown once", async () => {
+    const disabled = operatorView({
+      status: "disabled",
+      disabled_at: NOW,
+      display_name: "퇴사자",
+      role: "viewer",
+    });
+    const services = await show(
+      { operators: async () => [operatorView({ id: OWNER }), disabled] },
+      "/operators",
+    );
+    await press("퇴사자 복귀 초대");
+    expect(dialog().getByRole("heading").textContent).toBe(
+      "퇴사자 계정을 다시 초대할까요?",
+    );
+    expect(dialog().getByText(/예전 패스키/).textContent).toBe(
+      "코드로 새 패스키를 등록하면 이 기록으로 돌아오고 예전 패스키는 지워집니다.",
+    );
+    expect(
+      dialog().getByLabelText<HTMLSelectElement>("돌아올 역할").value,
+    ).toBe("viewer");
+    await press("복귀 코드 만들기");
+    expect(services.api.invite).toHaveBeenCalledWith("viewer", disabled.id);
+    expect(screen.getByText("ABCDE-FGHJK-LMNPQ-RSTUV")).toBeTruthy();
+  });
+
+  it("tells others that only an owner brings a disabled operator back", async () => {
+    const viewer = sessionView({
+      role: "moderator",
+      permissions: ["read_own_access", "read_operators"],
+    });
+    await show(
+      {
+        session: async () => viewer,
+        operators: async () => [
+          operatorView({
+            status: "disabled",
+            disabled_at: NOW,
+            display_name: "퇴사자",
+          }),
+        ],
+      },
+      "/operators",
+    );
+    const row = screen.getByRole("row", { name: /퇴사자/ });
+    expect(within(row).queryByRole("button")).toBeNull();
     expect(
       within(row).getByText(
-        "새 초대 코드로 같은 Google 계정을 등록하면 이 기록으로 돌아옵니다",
+        "owner가 복귀 초대를 보내면 이 기록으로 돌아옵니다",
       ),
     ).toBeTruthy();
   });
@@ -252,8 +335,8 @@ describe("operators", () => {
   it("tells before disabling how the operator can come back", async () => {
     await show({}, "/operators");
     await press("야간 담당 비활성화");
-    expect(dialog().getByText(/새 초대 코드/).textContent).toBe(
-      "되돌리려면 새 초대 코드를 보내세요. 같은 Google 계정으로 등록하면 이 기록으로 돌아오고 예전 패스키는 지워집니다. 감사 기록은 그대로 남습니다.",
+    expect(dialog().getByText(/복귀 초대/).textContent).toBe(
+      "되돌리려면 이 목록에서 복귀 초대를 보내세요. 새 패스키를 등록하면 이 기록으로 돌아오고 예전 패스키는 지워집니다. 감사 기록은 그대로 남습니다.",
     );
   });
 

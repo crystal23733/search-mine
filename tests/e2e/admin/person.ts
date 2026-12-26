@@ -4,25 +4,25 @@ import {
   type BrowserContext,
   type Page,
 } from "@playwright/test";
-import { randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 
 /** One operator with their own browser, address and passkey device. */
 export interface Person {
   page: Page;
   context: BrowserContext;
-  subject: string;
   /** Everything the page asked for outside this site, and every policy violation. */
   strayed: string[];
   authenticator: {
     verify(allowed: boolean): Promise<void>;
     replace(): Promise<void>;
+    /** Keeps a passkey for this site that the console never stored. */
+    plant(): Promise<void>;
   };
   close(): Promise<void>;
 }
 
 export async function person(
   browser: Browser,
-  subject: string,
   options: Parameters<Browser["newContext"]>[0] = {},
 ): Promise<Person> {
   const context = await browser.newContext({
@@ -61,7 +61,6 @@ export async function person(
   return {
     page,
     context,
-    subject,
     strayed,
     authenticator: {
       verify: async (allowed) => {
@@ -77,14 +76,28 @@ export async function person(
         });
         authenticatorId = await add();
       },
+      plant: async () => {
+        const { privateKey } = generateKeyPairSync("ec", {
+          namedCurve: "P-256",
+        });
+        const user = Buffer.from(randomUUID().replaceAll("-", ""), "hex");
+        await devtools.send("WebAuthn.addCredential", {
+          authenticatorId,
+          credential: {
+            credentialId: randomBytes(16).toString("base64"),
+            isResidentCredential: true,
+            rpId: "localhost",
+            privateKey: privateKey
+              .export({ format: "der", type: "pkcs8" })
+              .toString("base64"),
+            userHandle: user.toString("base64"),
+            signCount: 0,
+          },
+        });
+      },
     },
     close: () => context.close(),
   };
-}
-
-export async function allowGoogle({ page, subject }: Person) {
-  await page.getByLabel("Account").fill(subject);
-  await page.getByRole("button", { name: "Allow" }).click();
 }
 
 export async function register(
@@ -97,8 +110,7 @@ export async function register(
   await page.goto("/");
   await page.getByRole("button", { name: "초대 코드로 등록" }).click();
   await page.getByLabel("초대 코드").fill(code);
-  await page.getByRole("button", { name: "Google로 계속" }).click();
-  await allowGoogle(who);
+  await page.getByRole("button", { name: "다음" }).click();
   await expect(
     page.getByRole("heading", { name: "운영자 등록" }),
   ).toBeVisible();
@@ -112,8 +124,6 @@ export async function register(
 
 export async function signIn(who: Person) {
   await who.page.goto("/");
-  await who.page.getByRole("button", { name: "Google로 계속" }).click();
-  await allowGoogle(who);
   await who.page.getByRole("button", { name: "패스키로 로그인" }).click();
 }
 

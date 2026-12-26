@@ -10,10 +10,10 @@ use axum::{
 use database::Database;
 use liar_admin_protocol::{BACKGROUND_HEADER, Environment, REQUEST_HEADER};
 use liar_admin_server::{
-    domain::{AdminError, DigestKeys, InvitationCode, pkce_challenge},
+    domain::InvitationCode,
     http::{self, AdminConfig},
     infra::{PgReadModel, PgStore, WebauthnPasskeys},
-    ports::{Clock, OidcVerifier, OperatorStore, PortFuture},
+    ports::{Clock, OperatorStore},
 };
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
@@ -29,7 +29,6 @@ use tower::ServiceExt;
 use url::Url;
 use uuid::Uuid;
 use webauthn_authenticator_rs::{WebauthnAuthenticator, softpasskey::SoftPasskey};
-use zeroize::Zeroizing;
 
 pub const ORIGIN: &str = "https://admin.example.test";
 pub const START: i64 = 1_800_000_000;
@@ -43,37 +42,6 @@ impl TestClock {
 impl Clock for TestClock {
     fn now(&self) -> i64 {
         self.0.load(Ordering::SeqCst)
-    }
-}
-
-/// The "code" carries what a provider would remember, so the proof is still checked.
-struct FakeOidc;
-impl OidcVerifier for FakeOidc {
-    fn authorization_url(&self, state: &str, nonce: &str, challenge: &str) -> String {
-        Url::parse_with_params(
-            "https://provider.example.test/authorize",
-            [("state", state), ("nonce", nonce), ("challenge", challenge)],
-        )
-        .unwrap()
-        .into()
-    }
-    fn verify<'a>(
-        &'a self,
-        code: &'a str,
-        verifier: &'a str,
-        nonce: &'a str,
-        _now: i64,
-    ) -> PortFuture<'a, Zeroizing<String>> {
-        Box::pin(async move {
-            let parts: Vec<_> = code.split('|').collect();
-            if parts[0] == "provider-offline" {
-                return Err(AdminError::Unavailable);
-            }
-            if parts[1] != nonce || parts[2] != pkce_challenge(verifier) {
-                return Err(AdminError::Forbidden);
-            }
-            Ok(Zeroizing::new(parts[0].into()))
-        })
     }
 }
 
@@ -115,10 +83,8 @@ impl Harness {
                 live,
                 commands,
             },
-            Arc::new(FakeOidc),
             Arc::new(WebauthnPasskeys::new(&Url::parse(ORIGIN).unwrap()).unwrap()),
             clock.clone(),
-            DigestKeys::new(1, vec![(1, [7; 32])]).unwrap(),
             AdminConfig {
                 origin: ORIGIN.into(),
                 environment: Environment::Staging,
@@ -149,6 +115,7 @@ impl Harness {
             cookies: HashMap::new(),
             source: Uuid::new_v4().to_string(),
             passkey: SoftPasskey::new(true),
+            keys: Vec::new(),
         }
     }
     pub async fn bootstrap_code(&self) -> String {
@@ -163,7 +130,7 @@ impl Harness {
     pub async fn owner(&self) -> Browser {
         let code = self.bootstrap_code().await;
         let mut browser = self.browser();
-        browser.enroll(&code, "owner-subject", "첫 관리자").await;
+        browser.enroll(&code, "첫 관리자").await;
         browser
     }
     pub async fn member(&self, owner: &mut Browser, role: &str) -> Browser {
@@ -176,11 +143,7 @@ impl Harness {
             .ok();
         let mut browser = self.browser();
         browser
-            .enroll(
-                invitation["code"].as_str().unwrap(),
-                &format!("{role}-subject-{}", Uuid::new_v4()),
-                role,
-            )
+            .enroll(invitation["code"].as_str().unwrap(), role)
             .await;
         self.clock.advance(1);
         browser
@@ -236,6 +199,9 @@ pub struct Browser {
     pub cookies: HashMap<String, String>,
     pub source: String,
     pub passkey: SoftPasskey,
+    /// What a credential-storing authenticator remembers for each passkey: the credential ID
+    /// and the user handle, both base64url. The software key cannot keep them itself.
+    pub keys: Vec<(String, String)>,
 }
 impl Browser {
     pub async fn send(
@@ -302,21 +268,13 @@ impl Browser {
     pub async fn delete(&mut self, path: &str) -> Reply {
         self.send("DELETE", path, None, |_| {}).await
     }
-    /// Follows the provider redirect the way a browser would and returns the callback reply.
-    pub async fn provider(&mut self, started: &Value, subject: &str) -> Reply {
-        let path = callback(started, subject);
-        self.send("GET", &path, None, |headers| {
-            headers.remove(REQUEST_HEADER);
-        })
-        .await
-    }
-    pub async fn enroll(&mut self, code: &str, subject: &str, name: &str) -> Value {
-        let started = self
-            .post("/api/auth/invitations/redeem", json!({"code": code}))
+    pub async fn redeem(&mut self, code: &str) -> Reply {
+        self.post("/api/auth/invitations/redeem", json!({"code": code}))
             .await
-            .ok();
-        let reply = self.provider(&started, subject).await;
-        assert_eq!(reply.location(), format!("{ORIGIN}/login?result=enroll"));
+    }
+    pub async fn enroll(&mut self, code: &str, name: &str) -> Value {
+        let reply = self.redeem(code).await;
+        assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.body);
         self.finish_enrollment(name).await.ok();
         self.get("/api/session").await.ok()
     }
@@ -335,17 +293,13 @@ impl Browser {
         )
         .await
     }
-    pub async fn sign_in(&mut self, subject: &str) -> Reply {
-        let started = self.post("/api/auth/login/start", json!({})).await.ok();
-        let reply = self.provider(&started, subject).await;
-        if reply.location() != format!("{ORIGIN}/login?result=passkey") {
-            return reply;
-        }
+    /// Signs in without a username, with the newest passkey this browser's device holds.
+    pub async fn sign_in(&mut self) -> Reply {
         let options = self
             .post("/api/auth/passkey/assert/options", json!({}))
             .await
             .ok();
-        let credential = self.assert(&options);
+        let credential = self.discover(&options);
         self.post(
             "/api/auth/passkey/assert",
             json!({"credential": credential}),
@@ -360,28 +314,60 @@ impl Browser {
             .ok();
     }
     pub fn register(&mut self, options: &Value) -> Value {
-        let options = serde_json::from_value(options["options"].clone()).unwrap();
+        let mut options = options["options"].clone();
+        let selection = &mut options["publicKey"]["authenticatorSelection"];
+        assert_eq!(
+            selection["residentKey"],
+            json!("required"),
+            "every passkey must be kept by the authenticator to sign in without a username"
+        );
+        // The software key refuses to keep credentials; `keys` keeps them instead.
+        selection["residentKey"] = json!("discouraged");
+        selection["requireResidentKey"] = json!(false);
+        let user = options["publicKey"]["user"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let options = serde_json::from_value(options).unwrap();
         let origin = Url::from_str(ORIGIN).unwrap();
-        serde_json::to_value(self.passkey.do_registration(origin, options).unwrap()).unwrap()
+        let credential =
+            serde_json::to_value(self.passkey.do_registration(origin, options).unwrap()).unwrap();
+        self.keys
+            .push((credential["id"].as_str().unwrap().to_string(), user));
+        credential
+    }
+    /// Answers a username-less challenge the way the browser does with the newest passkey.
+    pub fn discover(&mut self, options: &Value) -> Value {
+        let (id, user) = self
+            .keys
+            .last()
+            .expect("this device holds no passkey")
+            .clone();
+        self.discover_with(options, &id, &user)
+    }
+    /// Answers with the given stored credential and whatever user handle the caller chooses.
+    pub fn discover_with(&mut self, options: &Value, id: &str, user: &str) -> Value {
+        let mut options = options["options"].clone();
+        assert!(
+            options.get("mediation").is_none_or(Value::is_null),
+            "the sign-in is a button, not an autofill prompt: {options}"
+        );
+        let allowed = &options["publicKey"]["allowCredentials"];
+        assert!(
+            allowed.is_null() || allowed == &json!([]),
+            "the server must not know who signs in: {allowed}"
+        );
+        options["publicKey"]["allowCredentials"] = json!([{"type": "public-key", "id": id}]);
+        let options = serde_json::from_value(options).unwrap();
+        let origin = Url::from_str(ORIGIN).unwrap();
+        let mut credential =
+            serde_json::to_value(self.passkey.do_authentication(origin, options).unwrap()).unwrap();
+        credential["response"]["userHandle"] = json!(user);
+        credential
     }
     pub fn assert(&mut self, options: &Value) -> Value {
         let options = serde_json::from_value(options["options"].clone()).unwrap();
         let origin = Url::from_str(ORIGIN).unwrap();
         serde_json::to_value(self.passkey.do_authentication(origin, options).unwrap()).unwrap()
     }
-}
-
-pub fn callback(started: &Value, subject: &str) -> String {
-    let url = Url::parse(started["authorization_url"].as_str().unwrap()).unwrap();
-    let query: HashMap<_, _> = url.query_pairs().into_owned().collect();
-    let code = format!("{subject}|{}|{}", query["nonce"], query["challenge"]);
-    let mut target = Url::parse(ORIGIN)
-        .unwrap()
-        .join("/api/auth/google/callback")
-        .unwrap();
-    target
-        .query_pairs_mut()
-        .append_pair("code", &code)
-        .append_pair("state", &query["state"]);
-    format!("{}?{}", target.path(), target.query().unwrap())
 }

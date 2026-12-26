@@ -69,9 +69,7 @@ async fn the_host_tool_prints_one_working_code_and_stops_after_the_first_owner()
     let code = String::from_utf8(output.stdout).unwrap();
     assert_eq!(code.lines().count(), 1);
     let mut owner = harness.browser();
-    let session = owner
-        .enroll(code.trim(), "owner-subject", "첫 관리자")
-        .await;
+    let session = owner.enroll(code.trim(), "첫 관리자").await;
     assert_eq!(session["role"], json!("owner"));
     let refused = run().await;
     assert!(!refused.status.success());
@@ -90,12 +88,10 @@ async fn the_server_starts_from_file_secrets_and_stops_on_sigterm() {
         .local_addr()
         .unwrap()
         .port();
-    let key = "A".repeat(42) + "E";
     let mut server = program(env!("CARGO_BIN_EXE_liar-admin-server"))
         .env("LIAR_ADMIN_BIND", format!("127.0.0.1:{port}"))
         .env("LIAR_ADMIN_ORIGIN", ORIGIN)
         .env("LIAR_ADMIN_ENVIRONMENT", "production")
-        .env("LIAR_ADMIN_GOOGLE_CLIENT_ID", "client-1")
         .env(
             "LIAR_ADMIN_DATABASE_URL_FILE",
             secrets.file("database", &restricted_url(&harness, "liar_admin_auth")),
@@ -103,17 +99,6 @@ async fn the_server_starts_from_file_secrets_and_stops_on_sigterm() {
         .env(
             "LIAR_ADMIN_READ_DATABASE_URL_FILE",
             secrets.file("reads", &restricted_url(&harness, "liar_admin_read")),
-        )
-        .env(
-            "LIAR_ADMIN_GOOGLE_CLIENT_SECRET_FILE",
-            secrets.file("google", "client-secret"),
-        )
-        .env(
-            "LIAR_ADMIN_DIGEST_KEYS_FILE",
-            secrets.file(
-                "digests",
-                &json!({"current": 1, "keys": [{"version": 1, "key": key}]}).to_string(),
-            ),
         )
         .kill_on_drop(true)
         .spawn()
@@ -139,8 +124,9 @@ async fn the_server_starts_from_file_secrets_and_stops_on_sigterm() {
         .await
         .unwrap();
     assert_eq!(entry, json!({"environment": "production"}));
+    // Signing in needs nothing outside: the challenge comes from this process alone.
     let started: Value = client
-        .post(format!("{base}/api/auth/login/start"))
+        .post(format!("{base}/api/auth/passkey/assert/options"))
         .header("x-liar-admin", "1")
         .header("origin", ORIGIN)
         .send()
@@ -149,11 +135,9 @@ async fn the_server_starts_from_file_secrets_and_stops_on_sigterm() {
         .json()
         .await
         .unwrap();
-    assert!(
-        started["authorization_url"]
-            .as_str()
-            .unwrap()
-            .starts_with("https://accounts.google.com/")
+    assert_eq!(
+        started["options"]["publicKey"]["rpId"],
+        json!(Url::parse(ORIGIN).unwrap().host_str().unwrap())
     );
     let id = server.id().unwrap().to_string();
     assert!(

@@ -147,50 +147,13 @@ fn invitation_codes_survive_retyping_but_nothing_else() {
 }
 
 #[test]
-fn flow_secret_yields_independent_nonce_and_verifier() {
+fn flow_secrets_round_trip_and_reject_malformed_values() {
     let token = SecretToken::generate().unwrap();
     let again = SecretToken::parse(&token.expose()).unwrap();
     assert_eq!(token.hash(), again.hash());
-    assert_eq!(
-        token.derive("nonce").as_str(),
-        again.derive("nonce").as_str()
-    );
-    assert_ne!(
-        token.derive("nonce").as_str(),
-        token.derive("pkce").as_str()
-    );
-    assert_ne!(token.derive("pkce").as_str(), token.expose().as_str());
-    assert_eq!(
-        token.derive("pkce").len(),
-        43,
-        "RFC 7636 minimum verifier length"
-    );
+    assert_ne!(token.hash(), SecretToken::generate().unwrap().hash());
     assert!(SecretToken::parse("short").is_err());
     assert!(SecretToken::parse(&"*".repeat(43)).is_err());
-}
-
-#[test]
-fn subject_digests_are_keyed_versioned_and_current_first() {
-    let keys = DigestKeys::new(2, vec![(1, [1; 32]), (2, [2; 32])]).unwrap();
-    let digests = keys.digest("subject").unwrap();
-    assert_eq!(
-        digests.iter().map(|d| d.version).collect::<Vec<_>>(),
-        [2, 1]
-    );
-    assert_ne!(digests[0].value, digests[1].value);
-    assert_ne!(keys.digest("other").unwrap()[0].value, digests[0].value);
-    for bad in ["", "a\nb", &"a".repeat(256)] {
-        assert!(keys.digest(bad).is_err());
-    }
-    for (current, set) in [
-        (1, vec![]),
-        (3, vec![(1, [1; 32])]),
-        (0, vec![(0, [1; 32])]),
-        (1, vec![(1, [0; 32])]),
-        (1, vec![(1, [1; 32]), (1, [2; 32])]),
-    ] {
-        assert!(DigestKeys::new(current, set).is_err());
-    }
 }
 
 #[test]

@@ -121,8 +121,8 @@ export function createHttpApi(options: HttpApiOptions): AdminApi {
 
   return {
     entry: () => read("/entry"),
-    startSignIn: () => post("/auth/login/start"),
-    redeemInvitation: (code) => post("/auth/invitations/redeem", { code }),
+    redeemInvitation: (code) =>
+      command("POST", "/auth/invitations/redeem", { code }),
     assertionOptions: () => ceremony("/auth/passkey/assert/options"),
     signIn: (credential) =>
       command("POST", "/auth/passkey/assert", { credential }),
@@ -146,7 +146,13 @@ export function createHttpApi(options: HttpApiOptions): AdminApi {
       command("DELETE", `/me/sessions/${id(session)}`),
 
     operators: () => read("/operators"),
-    invite: (role) => post("/operators/invitations", { role }),
+    invite: (role, returning) =>
+      post(
+        "/operators/invitations",
+        returning === undefined
+          ? { role }
+          : { role, returning_operator_id: returning },
+      ),
     changeRole: (operator, input) =>
       command("POST", `/operators/${id(operator)}/role`, input),
     disable: (operator, revision) =>

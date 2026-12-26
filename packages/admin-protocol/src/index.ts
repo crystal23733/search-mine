@@ -6,7 +6,6 @@ export type OperatorStatus = "active" | "disabled";
 export type OperatorView = { id: string, display_name: string, role: Role, status: OperatorStatus, created_at: number, disabled_at: number | null, revision: number, };
 export type SessionView = { environment: Environment, operator_id: string, session_id: string, display_name: string, role: Role, permissions: Array<Permission>, now: number, idle_expires_at: number, absolute_expires_at: number, reauth_until: number | null, };
 export type EntryView = { environment: Environment, };
-export type AuthorizationView = { authorization_url: string, };
 export type RedeemInvitation = { code: string, };
 export type PasskeyOptions = { options: unknown, };
 export type PasskeyAssertion = { credential: unknown, };
@@ -14,7 +13,11 @@ export type EnrollOperator = { display_name: string, passkey_label: string, cred
 export type AddPasskey = { label: string, credential: unknown, };
 export type PasskeyView = { id: string, label: string, created_at: number, last_used_at: number | null, };
 export type OwnSessionView = { id: string, current: boolean, created_at: number, last_seen_at: number, absolute_expires_at: number, };
-export type CreateInvitation = { role: Role, };
+export type CreateInvitation = { role: Role,
+/**
+ * The disabled operator this invitation brings back; none invites someone new.
+ */
+returning_operator_id?: string, };
 export type InvitationView = { code: string, role: Role, expires_at: number, };
 export type ChangeRole = { role: Role, revision: number, };
 export type DisableOperator = { revision: number, };

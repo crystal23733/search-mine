@@ -5,6 +5,7 @@ use crate::{
 use liar_admin_protocol::{AuditPage, InvitationView, Role};
 use liar_ops_protocol::Permission;
 use std::sync::Arc;
+use uuid::Uuid;
 
 const AUDIT_PAGE: usize = 50;
 
@@ -21,12 +22,13 @@ impl AdministrationService {
         &self,
         session: &CurrentSession,
         role: Role,
+        returning: Option<Uuid>,
         at: At,
     ) -> Result<InvitationView, AdminError> {
         let code = InvitationCode::generate()?;
         let expires_at = self
             .store
-            .invite(session.operator_id, code.hash(), role, at)
+            .invite(session.operator_id, code.hash(), role, returning, at)
             .await?;
         Ok(InvitationView {
             code: code.expose().to_string(),

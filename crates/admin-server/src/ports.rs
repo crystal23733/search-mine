@@ -1,7 +1,7 @@
 //! Boundaries the operator use cases depend on. Adapters live in `infra`.
 use crate::domain::{
     AdminError, AuditRecord, ReportCounts, ReportCursor, ReportFilter, ReportRow, SanctionRow,
-    SearchCursor, ServiceRows, SessionTimes, SubjectDigest,
+    SearchCursor, ServiceRows, SessionTimes,
 };
 use liar_admin_protocol::{
     AccountMatch, AccountSummary, ActionReason, AuditEventView, AuditOutcome, DailyDay,
@@ -16,27 +16,12 @@ use liar_ops_protocol::{
 use serde_json::Value;
 use std::{future::Future, pin::Pin};
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 pub type PortFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, AdminError>> + Send + 'a>>;
 pub type Hash = [u8; 32];
 
 pub trait Clock: Send + Sync {
     fn now(&self) -> i64;
-}
-
-/// Identity provider restricted to the `openid` scope.
-pub trait OidcVerifier: Send + Sync {
-    fn authorization_url(&self, state: &str, nonce: &str, challenge: &str) -> String;
-    /// Returns the verified subject. `Forbidden` means the proof was wrong, `Unavailable` that
-    /// the provider could not be reached.
-    fn verify<'a>(
-        &'a self,
-        code: &'a str,
-        verifier: &'a str,
-        nonce: &'a str,
-        now: i64,
-    ) -> PortFuture<'a, Zeroizing<String>>;
 }
 
 pub struct Challenge {
@@ -61,6 +46,17 @@ pub trait PasskeyVerifier: Send + Sync {
     fn finish_registration(&self, state: Value, response: Value) -> Result<Credential, AdminError>;
     fn start_assertion(&self, credentials: &[Value]) -> Result<Challenge, AdminError>;
     fn finish_assertion(&self, state: Value, response: Value) -> Result<Credential, AdminError>;
+    /// A challenge that lists no credential, so the authenticator chooses the passkey.
+    fn start_discovery(&self) -> Result<Challenge, AdminError>;
+    /// The operator ID and credential ID an answer claims, before anything is verified.
+    fn identify(&self, response: &Value) -> Result<(Uuid, Vec<u8>), AdminError>;
+    /// Verifies the answer against the one stored passkey the claim named.
+    fn finish_discovery(
+        &self,
+        state: Value,
+        response: Value,
+        stored: Value,
+    ) -> Result<Credential, AdminError>;
 }
 
 /// Correlates the audit rows of one HTTP request.
@@ -73,19 +69,13 @@ pub struct At {
 pub struct NewFlow {
     pub id: Uuid,
     pub browser: Hash,
-    pub state: Hash,
-    pub invitation: Option<Hash>,
+    pub start: FlowStart,
 }
-#[derive(Clone, Copy)]
-pub struct ClaimedFlow {
-    pub id: Uuid,
-    pub invitation: Option<Uuid>,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Admission {
-    Assert,
-    Register,
-    Refused,
+pub enum FlowStart {
+    /// A sign-in waiting for the answer to this challenge state.
+    SignIn(Value),
+    /// An enrollment from the invitation with this code hash.
+    Enroll(Hash),
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FlowStage {
@@ -94,9 +84,8 @@ pub enum FlowStage {
 }
 pub struct PasskeyFlow {
     pub id: Uuid,
-    /// The signing-in operator, or none while enrolling.
+    /// The operator a rejoin invitation brings back; none for a sign-in or a new operator.
     pub operator: Option<Uuid>,
-    pub credentials: Vec<Value>,
 }
 pub struct NewSession {
     pub id: Uuid,
@@ -112,23 +101,9 @@ pub struct Enrollment {
 }
 
 pub trait SignInStore: Send + Sync {
-    /// `InvitationInvalid` when an invitation is given but cannot be used right now.
+    /// Clears expired flows and sessions first. `InvitationInvalid` when the invitation cannot
+    /// be used right now.
     fn start_flow(&self, flow: NewFlow, now: i64) -> PortFuture<'_, ()>;
-    /// Uses up the state value, so a callback can be processed once.
-    fn claim_flow(
-        &self,
-        browser: Hash,
-        state: Hash,
-        now: i64,
-    ) -> PortFuture<'_, Option<ClaimedFlow>>;
-    /// Decides who may continue to the passkey step and audits refusals.
-    fn admit(
-        &self,
-        flow: ClaimedFlow,
-        digests: Vec<SubjectDigest>,
-        at: At,
-    ) -> PortFuture<'_, Admission>;
-    fn abandon_flow(&self, flow: Uuid) -> PortFuture<'_, ()>;
     fn passkey_flow(
         &self,
         browser: Hash,
@@ -136,15 +111,20 @@ pub trait SignInStore: Send + Sync {
         now: i64,
     ) -> PortFuture<'_, PasskeyFlow>;
     fn save_flow_state(&self, flow: Uuid, state: Value) -> PortFuture<'_, ()>;
+    /// Hands out the challenge state once.
     fn take_flow_state(
         &self,
         browser: Hash,
         stage: FlowStage,
         now: i64,
     ) -> PortFuture<'_, (PasskeyFlow, Value)>;
+    /// The stored record of this operator's credential, whatever the operator's status.
+    fn passkey(&self, operator: Uuid, credential: Vec<u8>) -> PortFuture<'_, Option<Value>>;
+    /// `PasskeyRejected` unless the flow is live and the operator active.
     fn sign_in(
         &self,
         flow: Uuid,
+        operator: Uuid,
         credential: Credential,
         session: NewSession,
         at: At,
@@ -209,7 +189,15 @@ pub trait PasskeyStore: Send + Sync {
 
 pub trait OperatorStore: Send + Sync {
     fn operators(&self) -> PortFuture<'_, Vec<OperatorView>>;
-    fn invite(&self, actor: Uuid, code: Hash, role: Role, at: At) -> PortFuture<'_, i64>;
+    /// `Conflict` when `returning` names anyone but a disabled operator.
+    fn invite(
+        &self,
+        actor: Uuid,
+        code: Hash,
+        role: Role,
+        returning: Option<Uuid>,
+        at: At,
+    ) -> PortFuture<'_, i64>;
     fn change_role(
         &self,
         actor: Uuid,

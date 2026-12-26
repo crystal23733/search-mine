@@ -70,16 +70,15 @@ type SetCookie = (HeaderName, HeaderValue);
 pub(super) fn session_cookie(token: &SecretToken) -> SetCookie {
     set(SESSION_COOKIE, &token.expose(), "Strict", SESSION_ABSOLUTE)
 }
-/// Lax, because the provider's redirect back to us is a cross-site navigation.
+/// Every sign-in step is a same-site request from the console page.
 pub(super) fn flow_cookie(token: &SecretToken) -> SetCookie {
-    // Covers the redirect and then the passkey step, which the server limits separately.
-    set(FLOW_COOKIE, &token.expose(), "Lax", 2 * FLOW_LIFETIME)
+    set(FLOW_COOKIE, &token.expose(), "Strict", FLOW_LIFETIME)
 }
 pub(super) fn clear_session() -> SetCookie {
     set(SESSION_COOKIE, "", "Strict", 0)
 }
 pub(super) fn clear_flow() -> SetCookie {
-    set(FLOW_COOKIE, "", "Lax", 0)
+    set(FLOW_COOKIE, "", "Strict", 0)
 }
 fn set(name: &str, value: &str, same_site: &str, age: i64) -> SetCookie {
     let line =

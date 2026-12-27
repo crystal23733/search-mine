@@ -60,6 +60,45 @@ fn public_daily_metadata_is_date_and_version_bound_and_rejects_noncanonical_date
         Some(DailyError::InvalidRules)
     );
 }
+/// #347: the calendar check at every edge, pinned before the date library changed. Seeds come
+/// from the date text, so the same dates keep the same seeds.
+#[test]
+fn daily_dates_follow_the_gregorian_calendar_and_keep_their_seeds() {
+    let rules = RulesSnapshot::bundled();
+    for date in [
+        "2026-04-31",
+        "2026-06-31",
+        "2026-13-01",
+        "2026-00-10",
+        "2026-01-00",
+        "2026-01-32",
+        "2023-02-29",
+        "0000-12-31",
+        "+999-01-01",
+        "-001-01-01",
+        "2026-1--01",
+    ] {
+        assert_eq!(
+            DailyMetadata::derive(date, 1, &rules).err(),
+            Some(DailyError::InvalidDate),
+            "{date}"
+        );
+    }
+    for (date, seed) in [
+        ("0001-01-01", "4621787744868404302"),
+        ("2024-02-29", "5892399401678279582"),
+        ("9999-12-31", "6913835343509223410"),
+    ] {
+        let metadata = DailyMetadata::derive(date, 1, &rules).unwrap();
+        assert_eq!(
+            (metadata.date.as_str(), metadata.seed.as_str()),
+            (date, seed)
+        );
+    }
+    for date in ["2026-01-31", "2026-04-30", "2400-02-29", "1600-02-29"] {
+        assert!(DailyMetadata::derive(date, 1, &rules).is_ok(), "{date}");
+    }
+}
 #[test]
 fn daily_uses_one_shared_engine_with_cached_solo_rejections_and_timeout_is_not_clear() {
     let mut puzzle = DailyPuzzle::new("2026-10-07", 1).unwrap();

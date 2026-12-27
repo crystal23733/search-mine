@@ -237,13 +237,7 @@ fn metric_snapshots_reject_identity_conflicts_partial_pages_future_facts_bad_wee
         Err(EventError::Capacity)
     );
     let last = UtcDay::from_timestamp(super::super::MAX_EVENT_TIMESTAMP).unwrap();
-    let monday = UtcDay(
-        last.0
-            .checked_sub_days(Days::new(u64::from(
-                last.0.weekday().num_days_from_monday(),
-            )))
-            .unwrap(),
-    );
+    let monday = last.week_start().unwrap();
     assert_eq!(
         weekly_nsm(&[], monday, super::super::MAX_EVENT_TIMESTAMP, true),
         Err(EventError::Invalid)

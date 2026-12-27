@@ -1,7 +1,6 @@
 use super::pg_metrics::{budget, now, snapshot, unavailable, window};
 use super::*;
 use crate::auth::AuthClock;
-use chrono::Days;
 use sqlx::{PgPool, Postgres, Row, Transaction, postgres::PgRow};
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
@@ -115,12 +114,7 @@ fn hydrate(row: &PgRow) -> Result<AggregateReport, MetricReadError> {
         }),
         MetricKind::D7 => MetricSnapshot::D7(D7Cohort {
             cohort: period,
-            return_day: UtcDay(
-                period
-                    .0
-                    .checked_add_days(Days::new(7))
-                    .ok_or(EventError::Invalid)?,
-            ),
+            return_day: period.plus_days(7)?,
             sample_size: number("sample_size")?,
             retained: row
                 .try_get::<Option<i32>, _>("retained")
@@ -153,7 +147,7 @@ async fn load(
         .push(" FROM product_metric_aggregates WHERE metric=")
         .push_bind(kind.as_str())
         .push(" AND period=")
-        .push_bind(period.0.format("%Y-%m-%d").to_string())
+        .push_bind(period.to_string())
         .push("::text::date");
     if lock {
         query.push(" FOR UPDATE");
@@ -182,7 +176,7 @@ async fn save(
         MetricSnapshot::D7(r) => (None, None, None, None, Some(r.sample_size), r.retained),
     };
     let count=sqlx::query("INSERT INTO product_metric_aggregates(metric,period,computed_at,observed_through,expires_at,complete,participants,repeat_accounts,human_participations,bot_participations,sample_size,retained) VALUES($1,$2::text::date,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(metric,period) DO UPDATE SET computed_at=EXCLUDED.computed_at,observed_through=EXCLUDED.observed_through,complete=EXCLUDED.complete,participants=EXCLUDED.participants,repeat_accounts=EXCLUDED.repeat_accounts,human_participations=EXCLUDED.human_participations,bot_participations=EXCLUDED.bot_participations,sample_size=EXCLUDED.sample_size,retained=EXCLUDED.retained WHERE product_metric_aggregates.computed_at<EXCLUDED.computed_at AND product_metric_aggregates.expires_at=EXCLUDED.expires_at AND product_metric_aggregates.observed_through<=EXCLUDED.observed_through AND (NOT product_metric_aggregates.complete OR EXCLUDED.complete)")
-        .bind(report.snapshot.kind().as_str()).bind(report.period.0.format("%Y-%m-%d").to_string()).bind(report.computed_at).bind(report.observed_through).bind(report.expires_at).bind(report.snapshot.complete())
+        .bind(report.snapshot.kind().as_str()).bind(report.period.to_string()).bind(report.computed_at).bind(report.observed_through).bind(report.expires_at).bind(report.snapshot.complete())
         .bind(participants.map(|n|n as i32)).bind(repeat.map(|n|n as i32)).bind(human.map(|n|n as i32)).bind(bot.map(|n|n as i32)).bind(sample.map(|n|n as i32)).bind(retained.map(|n|n as i32)).execute(&mut **tx).await.map_err(unavailable)?.rows_affected();
     if count != 1 {
         return Err(EventError::Conflict.into());

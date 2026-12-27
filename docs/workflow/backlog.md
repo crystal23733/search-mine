@@ -7,7 +7,8 @@
 | 이슈 | 내용 | 상태 |
 |---|---|---|
 | [#332](https://github.com/crystal23733/search-mine/issues/332) | `cargo audit`·`yarn npm audit`를 로컬 검사에 넣고 알려진 취약점 정리 | [검증](../verification/332-dependency-audit.md) |
-| [#333](https://github.com/crystal23733/search-mine/issues/333) | 남긴 예외(JS 빌드 도구)와 chrono 대체를 2027-03-31까지 다시 본다 | 대기 |
+| [#333](https://github.com/crystal23733/search-mine/issues/333) | 남긴 예외(JS 빌드 도구)를 2027-03-31까지 다시 본다(chrono는 #347에서 교체) | 대기 |
+| [#347](https://github.com/crystal23733/search-mine/issues/347) | 관리 중단된 chrono를 jiff로 바꾸고 Rust 감사는 경고도 실패로 | [ADR0117](../adr/0117-date-library-jiff.md)·[검증](../verification/347-replace-chrono.md) |
 | [#335](https://github.com/crystal23733/search-mine/issues/335) | 두 nginx에 HSTS·COOP·Permissions-Policy, 운영자 nginx 로그 주석 정리 | [ADR0115](../adr/0115-security-response-headers.md)·[검증](../verification/335-security-headers.md) |
 | [#337](https://github.com/crystal23733/search-mine/issues/337) | 게임 서버 응답 헤더 함수 8벌과 결과·신고 요청 제한기를 하나로, 제한기 정리는 초가 바뀔 때만 | [검증](../verification/337-server-http-shared.md) |
 | [#338](https://github.com/crystal23733/search-mine/issues/338) | 게임 웹 방 화면 지연 로드, auth 응답 읽기·숫자 형식 중복 정리 | [검증](../verification/338-web-rooms-lazy.md) |

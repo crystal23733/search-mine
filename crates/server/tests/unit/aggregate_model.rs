@@ -186,3 +186,19 @@ fn utc_week_and_the_twenty_three_slot_rotation_are_closed_and_bounded() {
         assert_eq!(aggregate_schedule(at, cursor), Err(EventError::Invalid));
     }
 }
+
+/// #347: pinned before the date library changed.
+#[test]
+fn the_utc_week_begins_on_monday_from_its_first_second_to_its_last() {
+    for (at, week) in [
+        (day("2026-10-19").start(), "2026-10-19"),
+        (day("2026-10-25").start() + 86399, "2026-10-19"),
+        (day("2026-10-26").start(), "2026-10-26"),
+        (day("2024-03-03").start(), "2024-02-26"),
+        (day("2027-01-01").start(), "2026-12-28"),
+    ] {
+        let targets = aggregate_schedule(at, 0).unwrap();
+        assert_eq!(targets[0], (MetricKind::WeeklyNsm, day(week)), "{at}");
+        assert_eq!(targets[1].1.start(), day(week).start() - 7 * 86400, "{at}");
+    }
+}

@@ -2,7 +2,6 @@ use super::{
     D7Cohort, EventError, MAX_METRIC_INPUTS, MetricFuture, UtcDay, WeeklyNsm, aggregate_alive,
     aggregate_expires_at, valid_timestamp,
 };
-use chrono::{Datelike, Days, Weekday};
 use serde::Serialize;
 use std::time::Duration;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -54,33 +53,11 @@ pub fn aggregate_schedule(now: i64, cursor: u8) -> Result<[(MetricKind, UtcDay);
         return Err(EventError::Invalid);
     }
     let today = UtcDay::from_timestamp(now)?;
-    let week = UtcDay(
-        today
-            .0
-            .checked_sub_days(Days::new(u64::from(
-                today.0.weekday().num_days_from_monday(),
-            )))
-            .ok_or(EventError::Invalid)?,
-    );
+    let week = today.week_start()?;
     let rotating = if cursor == 0 {
-        (
-            MetricKind::WeeklyNsm,
-            UtcDay(
-                week.0
-                    .checked_sub_days(Days::new(7))
-                    .ok_or(EventError::Invalid)?,
-            ),
-        )
+        (MetricKind::WeeklyNsm, week.minus_days(7)?)
     } else {
-        (
-            MetricKind::D7,
-            UtcDay(
-                today
-                    .0
-                    .checked_sub_days(Days::new(u64::from(cursor) + 7))
-                    .ok_or(EventError::Invalid)?,
-            ),
-        )
+        (MetricKind::D7, today.minus_days(i64::from(cursor) + 7)?)
     };
     valid_timestamp(week.start())?;
     valid_timestamp(rotating.1.start())?;
@@ -111,13 +88,7 @@ impl MetricSnapshot {
         } else {
             8
         };
-        let end = UtcDay(
-            self.period()
-                .0
-                .checked_add_days(Days::new(days))
-                .ok_or(EventError::Invalid)?,
-        )
-        .start();
+        let end = self.period().plus_days(days)?.start();
         valid_timestamp(end)?;
         Ok(end)
     }
@@ -151,7 +122,7 @@ impl AggregateReport {
                     .human_participations
                     .checked_add(r.bot_participations)
                     .ok_or(EventError::Invalid)?;
-                if r.week.0.weekday() != Weekday::Mon
+                if !r.week.is_monday()
                     || r.observed_through != self.observed_through
                     || r.participants > cap
                     || total > cap
@@ -164,12 +135,7 @@ impl AggregateReport {
                 }
             }
             MetricSnapshot::D7(r) => {
-                let return_day = UtcDay(
-                    r.cohort
-                        .0
-                        .checked_add_days(Days::new(7))
-                        .ok_or(EventError::Invalid)?,
-                );
+                let return_day = r.cohort.plus_days(7)?;
                 if r.return_day != return_day
                     || r.sample_size > cap
                     || r.retained.is_some() != r.mature

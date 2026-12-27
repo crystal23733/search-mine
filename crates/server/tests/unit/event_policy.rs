@@ -152,6 +152,10 @@ fn calendar_thirteen_months_has_exact_utc_expiry_including_month_end_and_leap_ye
         ("2023-01-31", "2024-02-29"),
         ("2024-02-29", "2025-03-29"),
         ("2026-03-08", "2027-04-08"),
+        ("2026-12-31", "2028-01-31"),
+        ("2027-01-29", "2028-02-29"),
+        ("2026-10-31", "2027-11-30"),
+        ("9998-11-30", "9999-12-30"),
     ] {
         let day = UtcDay::parse(start).unwrap();
         let expiry = UtcDay::parse(end).unwrap().start();
@@ -163,10 +167,13 @@ fn calendar_thirteen_months_has_exact_utc_expiry_including_month_end_and_leap_ye
             Err(EventError::Invalid)
         );
     }
-    assert_eq!(
-        aggregate_expires_at(UtcDay::parse("9999-12-31").unwrap()),
-        Err(EventError::Invalid)
-    );
+    for past in ["9999-12-31", "9998-12-01"] {
+        assert_eq!(
+            aggregate_expires_at(UtcDay::parse(past).unwrap()),
+            Err(EventError::Invalid),
+            "{past}"
+        );
+    }
     assert_eq!(
         aggregate_alive(UtcDay::parse("2026-01-01").unwrap(), -1),
         Err(EventError::Invalid)
@@ -195,6 +202,34 @@ fn day_identity_is_canonical_and_valid_timestamp_bounds_do_not_wrap() {
         UtcDay::parse("9999-12-31").unwrap()
     );
     assert_eq!(UtcDay::from_timestamp(-1), Err(EventError::Invalid));
+    // #347: pinned before the date library changed.
+    for (at, value) in [
+        (86_399, "1970-01-01"),
+        (86_400, "1970-01-02"),
+        (1_709_164_800, "2024-02-29"),
+        (1_709_251_199, "2024-02-29"),
+        (253_402_214_400, "9999-12-31"),
+    ] {
+        let day = UtcDay::from_timestamp(at).unwrap();
+        assert_eq!(day, UtcDay::parse(value).unwrap(), "{at}");
+        assert_eq!(serde_json::to_string(&day).unwrap(), format!("\"{value}\""));
+    }
+    assert_eq!(UtcDay::parse("1970-01-01").unwrap().start(), 0);
+    assert_eq!(UtcDay::parse("2024-02-29").unwrap().start(), 1_709_164_800);
+    assert_eq!(
+        UtcDay::parse("9999-12-31").unwrap().start(),
+        253_402_214_400
+    );
+    assert_eq!(
+        UtcDay::from_timestamp(MAX_EVENT_TIMESTAMP + 1),
+        Err(EventError::Invalid)
+    );
+    for good in ["2000-02-29", "2400-02-29", "1970-01-01", "9999-12-31"] {
+        assert_eq!(
+            serde_json::to_string(&UtcDay::parse(good).unwrap()).unwrap(),
+            format!("\"{good}\"")
+        );
+    }
     assert_eq!(
         serde_json::to_string(&UtcDay::parse("2024-02-29").unwrap()).unwrap(),
         "\"2024-02-29\""

@@ -4,7 +4,6 @@ use crate::{
     game::{Ack, Command, Projection, Rejection, RuleEngine, Seat},
     rules::RulesSnapshot,
 };
-use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
 pub const DAILY_SEED_VERSION: u16 = 1;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,9 +43,18 @@ impl DailyMetadata {
         {
             return Err(DailyError::InvalidDate);
         }
-        let parsed =
-            NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|_| DailyError::InvalidDate)?;
-        if parsed.year() < 1 {
+        // The shape is checked above, so each part is plain digits; the calendar decides the rest.
+        let number = |range: std::ops::Range<usize>| {
+            bytes[range]
+                .iter()
+                .fold(0_i16, |value, digit| value * 10 + i16::from(digit - b'0'))
+        };
+        let (year, month, day) = (number(0..4), number(5..7), number(8..10));
+        let real = i8::try_from(month)
+            .ok()
+            .zip(i8::try_from(day).ok())
+            .is_some_and(|(month, day)| jiff::civil::Date::new(year, month, day).is_ok());
+        if year < 1 || !real {
             return Err(DailyError::InvalidDate);
         }
         let canonical = format!(

@@ -2,7 +2,6 @@ use super::{
     EventError, EventId, EventSubject, OpponentKind, ProductEvent, ServerFact, UtcDay,
     model::EventContent, valid_timestamp,
 };
-use chrono::{Datelike, Days, Weekday};
 use liar_protocol::game::PublicEndReason;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -108,15 +107,10 @@ pub fn weekly_nsm(
     now: i64,
     snapshot_complete: bool,
 ) -> Result<WeeklyNsm, EventError> {
-    if week.0.weekday() != Weekday::Mon || week.start() > now {
+    if !week.is_monday() || week.start() > now {
         return Err(EventError::Invalid);
     }
-    let end = UtcDay(
-        week.0
-            .checked_add_days(Days::new(7))
-            .ok_or(EventError::Invalid)?,
-    )
-    .start();
+    let end = week.plus_days(7)?.start();
     valid_timestamp(end)?;
     let normal = normal_events(events, now, snapshot_complete)?;
     let mut accounts = BTreeMap::<EventId, u32>::new();
@@ -152,13 +146,8 @@ pub fn d7_cohort(
     if first.len() > MAX_METRIC_INPUTS {
         return Err(EventError::Capacity);
     }
-    let return_day = UtcDay(
-        cohort
-            .0
-            .checked_add_days(Days::new(7))
-            .ok_or(EventError::Invalid)?,
-    );
-    let end = UtcDay(return_day.0.succ_opt().ok_or(EventError::Invalid)?).start();
+    let return_day = cohort.plus_days(7)?;
+    let end = return_day.plus_days(1)?.start();
     valid_timestamp(end)?;
     let normal = normal_events(events, now, snapshot_complete)?;
     if cohort.start() > now {

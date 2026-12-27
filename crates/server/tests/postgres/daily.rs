@@ -274,9 +274,8 @@ async fn identical_first_publishers_converge_across_both_unique_constraints() {
     for offset in 0..16 {
         let now = START + offset * 86400 + 60;
         let store = PgDailyRepository::new(pool.clone(), Arc::new(Clock(AtomicI64::new(now))));
-        let date = chrono::DateTime::from_timestamp(now, 0)
+        let date = liar_server::events::UtcDay::from_timestamp(now)
             .unwrap()
-            .date_naive()
             .to_string();
         let candidate = PublishedDaily::new(&date, 1, RulesSnapshot::bundled()).unwrap();
         let barrier = Arc::new(tokio::sync::Barrier::new(4));

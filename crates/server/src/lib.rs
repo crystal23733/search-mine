@@ -1,6 +1,7 @@
 //! HTTP composition root. Domain logic is owned by liar-core.
 pub mod admission;
 pub mod auth;
+mod calendar;
 pub mod consent;
 pub mod daily;
 pub mod events;

@@ -1,0 +1,13 @@
+# Exceptions for `cargo audit --deny warnings` (design 12, supply chain). Each names the
+# advisory, why it cannot be fixed yet, how to confirm that, the review date and the issue.
+
+[advisories]
+ignore = [
+    # RUSTSEC-2026-0543: chrono is unmaintained. Our crates use jiff instead (ADR0117, #347).
+    # Cargo.lock still lists chrono because serde_with (through webauthn-rs) names it in weak
+    # features such as "chrono_0_4?/std"; Cargo records such optional dependencies even when
+    # nothing turns them on. It is never built: this must print nothing:
+    #   cargo tree -i chrono --workspace --all-features --target all -e all
+    # Review by 2027-03-31 (#333), or as soon as chrono leaves the lockfile.
+    "RUSTSEC-2026-0543",
+]

@@ -284,6 +284,11 @@ class Smoke:
             require(self.request("/health/" + health)[0] == 200, "Health failed through nginx")
         require(headers["x-content-type-options"] == ["nosniff"] and headers["x-frame-options"] == ["DENY"], "Security headers absent")
         require("wasm-unsafe-eval" in headers["content-security-policy"][0], "WASM CSP absent")
+        require(headers.get("strict-transport-security") == ["max-age=31536000"], "HSTS absent for the public origin")
+        require(headers.get("cross-origin-opener-policy") == ["same-origin"], "Documents are open to other windows")
+        require(len(headers.get("permissions-policy", [])) == 1 and "geolocation=()" in headers["permissions-policy"][0] and "clipboard-write" not in headers["permissions-policy"][0], "Device features are not blocked")
+        api_headers = self.request("/api/v1/auth/bootstrap")[1]
+        require(all(len(api_headers.get(name, [])) == 1 for name in ["strict-transport-security", "cross-origin-opener-policy", "permissions-policy"]), "A security header is missing or doubled on the API")
         status, _, body = self.request("/api/v1/auth/bootstrap")
         providers = json.loads(body)["providers"]
         require(status == 200 and len(providers) == 4 and all(not provider["available"] for provider in providers), "Absent real providers must stay disabled")

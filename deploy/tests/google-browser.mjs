@@ -29,6 +29,7 @@ try {
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   const response=await page.goto(`${base}/ko/rules`);
   expect(response.headers()['referrer-policy']).toBe('strict-origin');
+  expect(response.headers()['cross-origin-opener-policy']).toBe('same-origin-allow-popups');
   const csp=response.headers()['content-security-policy'];
   expect(csp).toContain("'strict-dynamic'");expect(csp).not.toMatch(/script-src[^;]*(?:unsafe-inline|unsafe-eval)/);
   await expect.poll(()=>page.evaluate(()=>window.__googleFixture?.pause)).toEqual([1]);
@@ -54,6 +55,7 @@ try {
   expect(await page.evaluate(()=>window.__googleFixture)).toBeUndefined();
   const privateResponse=await page.goto(`${base}/ko/me/privacy`);
   expect(privateResponse.headers()['referrer-policy']).toBe('no-referrer');
+  expect(privateResponse.headers()['cross-origin-opener-policy']).toBe('same-origin');
   expect(privateResponse.headers()['content-security-policy']).not.toContain('strict-dynamic');
   expect(await page.locator('script[data-liar-auto-ads]').count()).toBe(0);
   const policy=await page.goto(`${base}/ko/privacy`);

@@ -61,6 +61,21 @@ HTTPS 동일 origin. WS handshake Origin exact match, 쿠키/epoch 검사; CORS�
 
 WS8KiB/frame, 평균20cmd/s·burst40; OAuth start/callback·room join·daily replay는 각각 별도 작은 quota. IP 한도는 NAT 공유 사용자 고려, trusted proxy만 IP 해석, 원시 IP 지속 저장 없이 단기 rate key. 닉네임은 HTML escape·Unicode 길이 제한; sqlx query parameters only. injection 문자열을 SQL이나 로그 포맷으로 조립하지 않는다.
 
+## 보안 응답 헤더
+
+[ADR0115](../adr/0115-security-response-headers.md)·#335. 두 nginx가 `server` 블록에서 한 번씩 붙인다. location에는 `add_header`를 두지 않는다.
+
+| 헤더 | 게임 (`deploy/nginx.conf`, 생성 `routes.conf`) | 운영자 콘솔 (`deploy/admin/admin-nginx.conf`) |
+|---|---|---|
+| CSP | 기존: 기본 `script-src 'self' 'wasm-unsafe-eval'`, Google 모드 광고 문서는 nonce·`strict-dynamic` | 기존: `default-src 'none'`, Trusted Types |
+| `frame-ancestors`·`X-Frame-Options` | 기존: `'none'`·`DENY` | 기존: 같음 |
+| `Strict-Transport-Security` | 공개 origin이 있는 빌드만 `max-age=31536000`. origin 없는 로컬·localhost에는 없음. `includeSubDomains`·`preload`는 도메인 확정 뒤 사용자 결정. Cloudflare HSTS는 끔 | `max-age=31536000`. 시험 fixture(localhost)는 보내지 않음 |
+| `Cross-Origin-Opener-Policy` | `same-origin`. Google 모드 광고 문서(홈·규칙·동의 200)만 `same-origin-allow-popups` | `same-origin` |
+| `Permissions-Policy` | 기기·센서·결제 13종 `()`. 클립보드 쓰기·광고·영상 기능은 기본값 | 같은 13종 `()` + `publickey-credentials-get`·`publickey-credentials-create`·`clipboard-write`를 `(self)` |
+| `Referrer-Policy`·`nosniff` | 기존 | 기존 |
+
+막는 기능 13종: `accelerometer`·`camera`·`display-capture`·`geolocation`·`gyroscope`·`hid`·`magnetometer`·`microphone`·`midi`·`payment`·`serial`·`usb`·`xr-spatial-tracking`. 새 브라우저 기능을 쓰거나 팝업으로 결과를 돌려받는 흐름을 만들면 이 표와 ADR0115를 먼저 고친다.
+
 ## 치트 한계
 
 online 비밀 seed와 정답을 숨기고 상대 진행률만 공개한다. 동일 보드는 자기 풀이 정보를 상대가 알 수 있는 위험이 남아 사용자의 고정 규칙을 보존하며 이를 명시한다. 자동 솔버·화면 OCR·친구 간 답 공유를 완전히 방지할 수 없다. 입력 속도·지목 패턴은 조사 신호이고 단독 영구 제재 근거가 아니다. 로컬/공개 데일리는 순위 신뢰 수준을 표시한다.

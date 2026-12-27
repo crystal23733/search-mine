@@ -718,3 +718,11 @@ TS15/16/18/19/20/21/26/28/31/35/36: 허용context source/locked빌드·secret제
 - 단계와 결과: `cargo audit`·`yarn npm audit --all --recursive`(개발 의존성 포함) → 알려진 취약점 0. 새 권고가 나오면 실패한다. 버전 범위 안 갱신이나 최신 버전으로 먼저 고친다.
 - 예외: 권고 ID 단위로만 두고 근거·재검토 기한·후속 이슈를 주석으로 남긴다. 같은 패키지의 새 권고는 다시 실패한다. 예외 없이 실패를 무시하는 플래그는 쓰지 않는다.
 - 테스트 경계: 의존성 그래프(`cargo tree`·`yarn why`)·감사 명령·PR 기록.
+
+## TS20 보안 응답 헤더 확장 · #335
+
+- 전제: 게임 nginx(공개 origin 있음·없음, Google 모드)와 운영자 nginx. [ADR0115](../adr/0115-security-response-headers.md).
+- 단계와 결과: 공개 origin이 있는 빌드의 응답 → `Strict-Transport-Security: max-age=31536000`, origin 없는 빌드 → HSTS 없음. 문서 → `Cross-Origin-Opener-Policy: same-origin`, Google 모드 광고 문서(홈·규칙·동의 200)만 `same-origin-allow-popups`. 모든 응답 → 기기·센서·결제 13종을 막는 `Permissions-Policy`, 각 헤더 한 번.
+- 브라우저: 다른 출처 페이지가 `window.open`으로 연 게임 창 → 서로의 `opener`·창 참조가 끊긴다. 게임 문서의 위치·카메라 권한 → `denied`. 운영자 콘솔은 같은 헤더에서 패스키 로그인·등록과 초대 코드 복사가 된다.
+- 예외: 시험 fixture(localhost)는 HSTS를 보내지 않는다. 실제 도메인·Cloudflare·실제 광고 태그는 #24·#147.
+- 테스트 경계: 설정 생성 단위 시험(`deploy/tests/test_security_headers.py`)·Docker nginx smoke·Chromium·운영자 Playwright.

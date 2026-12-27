@@ -25,7 +25,10 @@ let moderator: Person;
 
 test.beforeAll(async ({ browser }) => {
   await mkdir(SHOTS, { recursive: true });
-  owner = await person(browser);
+  // The console's Permissions-Policy must leave copying to the page (ADR0115).
+  owner = await person(browser, {
+    permissions: ["clipboard-read", "clipboard-write"],
+  });
   moderator = await person(browser);
 });
 test.afterAll(async () => {
@@ -118,6 +121,9 @@ test("the owner invites a moderator, who sees only their own part", async () => 
   const code = await dialog.locator(".invitation-code").innerText();
   expect(code).toMatch(/^([A-Z2-9]{5}-){3}[A-Z2-9]{5}$/);
   await shot(page, "04-invitation-code");
+  await dialog.getByRole("button", { name: "복사", exact: true }).click();
+  await expect(dialog.getByText("복사했습니다")).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(code);
   await dialog.getByRole("button", { name: "닫기" }).click();
   await expect(page.getByText(code)).toBeHidden();
 

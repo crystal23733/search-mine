@@ -8,6 +8,7 @@
 |---|---|---|
 | [#332](https://github.com/crystal23733/search-mine/issues/332) | `cargo audit`·`yarn npm audit`를 로컬 검사에 넣고 알려진 취약점 정리 | [검증](../verification/332-dependency-audit.md) |
 | [#333](https://github.com/crystal23733/search-mine/issues/333) | 남긴 예외(JS 빌드 도구)와 chrono 대체를 2027-03-31까지 다시 본다 | 대기 |
+| [#335](https://github.com/crystal23733/search-mine/issues/335) | 두 nginx에 HSTS·COOP·Permissions-Policy, 운영자 nginx 로그 주석 정리 | [ADR0115](../adr/0115-security-response-headers.md)·[검증](../verification/335-security-headers.md) |
 
 ## M9 SIGNAL MINES 그래픽 개편 (2026-12-22)
 

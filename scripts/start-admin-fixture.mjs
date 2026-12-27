@@ -20,14 +20,24 @@ const TYPES = {
   ".woff2": "font/woff2",
   ".woff": "font/woff",
 };
-// The policy that is deployed, so a page that needs more fails here first.
-const [, POLICY] = readFileSync(
+// The policies that are deployed, so a page that needs more fails here first. HSTS is left out:
+// it would make this browser use https on every port of localhost for a year.
+const deployed = readFileSync(
   join(root, "deploy/admin/admin-nginx.conf"),
   "utf8",
-).match(/add_header Content-Security-Policy "([^"]+)" always;/);
+);
+const header = (name) => {
+  const found = deployed.match(
+    new RegExp(`add_header ${name} "([^"]+)" always;`),
+  );
+  if (!found) throw new Error(`deploy/admin/admin-nginx.conf has no ${name}`);
+  return found[1];
+};
 const HEADERS = {
   "cache-control": "no-store",
-  "content-security-policy": POLICY,
+  "content-security-policy": header("Content-Security-Policy"),
+  "cross-origin-opener-policy": header("Cross-Origin-Opener-Policy"),
+  "permissions-policy": header("Permissions-Policy"),
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
 };

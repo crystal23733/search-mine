@@ -2,6 +2,7 @@ import { createContext } from "preact";
 import { useContext, useEffect, useState } from "preact/hooks";
 import type { AdminApi } from "../services/api";
 import type { Clock } from "../services/clock";
+import type { Visibility } from "../services/visibility";
 import {
   known,
   translate,
@@ -19,6 +20,7 @@ export interface Services {
   session: SessionStore;
   navigation: Navigation;
   clock: Clock;
+  visibility: Visibility;
   copy(text: string): Promise<void>;
 }
 export interface AdminContext {

@@ -79,6 +79,20 @@ if (
 )
   problems.push("apps/admin-web/dist/index.html contains inline code");
 
+// Every browser that can use passkeys reads woff2, so the console ships no woff copies (#339).
+const assets = join(root, "apps/admin-web/dist/assets");
+if (existsSync(assets)) {
+  for (const path of files(assets)) {
+    if (path.endsWith(".woff"))
+      problems.push(`${path.slice(root.length + 1)} is a woff copy`);
+    if (
+      path.endsWith(".css") &&
+      /format\(["']?woff["']?\)/.test(readFileSync(path, "utf8"))
+    )
+      problems.push(`${path.slice(root.length + 1)} still lists woff fonts`);
+  }
+}
+
 if (problems.length > 0) {
   console.error(problems.join("\n"));
   process.exit(1);

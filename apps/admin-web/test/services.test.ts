@@ -11,6 +11,7 @@ import {
 } from "../src/services/i18n";
 import { createNavigation } from "../src/services/navigation";
 import { createPasskeys } from "../src/services/passkeys";
+import { documentVisibility } from "../src/services/visibility";
 import {
   dateTime,
   dayStart,
@@ -163,6 +164,29 @@ describe("passkeys", () => {
     const old = browser({}, null);
     expect(old.supported()).toBe(false);
     await expect(old.get({})).rejects.toMatchObject({ problem: "unsupported" });
+  });
+});
+
+describe("visibility", () => {
+  it("follows the tab's visibility and stops listening when asked", () => {
+    const visibility = documentVisibility(document);
+    const seen: boolean[] = [];
+    const stop = visibility.subscribe(() => seen.push(visibility.visible()));
+    const state = (value: DocumentVisibilityState) => {
+      Object.defineProperty(document, "visibilityState", {
+        value,
+        configurable: true,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    state("hidden");
+    state("visible");
+    stop();
+    state("hidden");
+    expect(seen).toEqual([false, true]);
+    expect(visibility.visible()).toBe(false);
+    Reflect.deleteProperty(document, "visibilityState");
+    expect(visibility.visible()).toBe(true);
   });
 });
 

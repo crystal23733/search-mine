@@ -835,12 +835,9 @@ async fn official_start_uses_accepted_snapshot_and_current_utc_date_not_client_l
 #[tokio::test]
 async fn utc_midnight_during_snapshot_io_requires_a_fresh_start_without_creating_a_ticket() {
     let f = Fixture::new(4);
-    let midnight = chrono::NaiveDate::from_ymd_opt(2026, 10, 8)
+    let midnight = liar_server::events::UtcDay::parse("2026-10-08")
         .unwrap()
-        .and_hms_opt(0, 0, 0)
-        .unwrap()
-        .and_utc()
-        .timestamp();
+        .start();
     f.clock.0.store(midnight - 1, Ordering::SeqCst);
     f.sessions.row.lock().unwrap().as_mut().unwrap().expires_at = midnight + 1000;
     *f.records.after.lock().unwrap() = Some((f.clock.clone(), midnight));

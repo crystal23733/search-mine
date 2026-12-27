@@ -1,6 +1,5 @@
 use super::{model::EventContent, *};
 use crate::auth::AuthClock;
-use chrono::Days;
 use liar_protocol::game::PublicEndReason;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use std::{
@@ -251,12 +250,7 @@ pub(super) async fn snapshot(
     .map_err(unavailable)?
     .ok_or(EventError::Incomplete)?;
     window(day.start(), coverage, sampled)?;
-    let end = UtcDay(
-        day.0
-            .checked_add_days(Days::new(if cohort { 8 } else { 7 }))
-            .ok_or(EventError::Invalid)?,
-    )
-    .start();
+    let end = day.plus_days(if cohort { 8 } else { 7 })?.start();
     super::valid_timestamp(end)?;
     budget(tx, deadline).await?;
     let events = pg_records::metric_events(tx, day.start(), end, sampled).await?;

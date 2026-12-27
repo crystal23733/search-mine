@@ -1,40 +1,58 @@
 use super::{ClientActionPurpose, ClientDraft, EventError, EventId, ProductEvent, Purpose};
-use chrono::{DateTime, Datelike, Months, NaiveDate};
+use crate::calendar::{add_days, day_start, utc_day};
+use jiff::{Span, civil::Date};
 use serde::Serialize;
 use uuid::Uuid;
 
 pub const RAW_EVENT_SECONDS: i64 = 30 * 86400;
 pub const MAX_EVENT_TIMESTAMP: i64 = 253402300799;
-pub(super) fn valid_timestamp(value: i64) -> Result<DateTime<chrono::Utc>, EventError> {
+pub(super) fn valid_timestamp(value: i64) -> Result<(), EventError> {
     if !(0..=MAX_EVENT_TIMESTAMP).contains(&value) {
         return Err(EventError::Invalid);
     }
-    DateTime::from_timestamp(value, 0).ok_or(EventError::Invalid)
+    Ok(())
 }
+/// A UTC calendar day. Outside this module only its methods reach the date library (ADR0117).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct UtcDay(pub(super) NaiveDate);
+pub struct UtcDay(Date);
 impl UtcDay {
+    /// `YYYY-MM-DD` from 1970 to 9999, written exactly as it is printed.
     pub fn parse(value: &str) -> Result<Self, EventError> {
-        let day = NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|_| EventError::Invalid)?;
-        if !(1970..=9999).contains(&day.year()) || day.format("%Y-%m-%d").to_string() != value {
+        let day: Date = value.parse().map_err(|_| EventError::Invalid)?;
+        if !(1970..=9999).contains(&day.year()) || day.to_string() != value {
             return Err(EventError::Invalid);
         }
         Ok(Self(day))
     }
     pub fn from_timestamp(value: i64) -> Result<Self, EventError> {
-        Ok(Self(valid_timestamp(value)?.date_naive()))
+        valid_timestamp(value)?;
+        utc_day(value).map(Self).ok_or(EventError::Invalid)
     }
     pub fn start(self) -> i64 {
-        self.0
-            .and_hms_opt(0, 0, 0)
-            .expect("UTC midnight")
-            .and_utc()
-            .timestamp()
+        day_start(self.0)
+    }
+    pub(super) fn plus_days(self, days: i64) -> Result<Self, EventError> {
+        add_days(self.0, days).map(Self).ok_or(EventError::Invalid)
+    }
+    pub(super) fn minus_days(self, days: i64) -> Result<Self, EventError> {
+        self.plus_days(-days)
+    }
+    pub(super) fn is_monday(self) -> bool {
+        self.0.weekday() == jiff::civil::Weekday::Monday
+    }
+    /// The Monday that begins this day's week.
+    pub(super) fn week_start(self) -> Result<Self, EventError> {
+        self.minus_days(i64::from(self.0.weekday().to_monday_zero_offset()))
+    }
+}
+impl std::fmt::Display for UtcDay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
     }
 }
 impl Serialize for UtcDay {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.0.format("%Y-%m-%d").to_string())
+        serializer.collect_str(self)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,13 +121,12 @@ pub fn raw_event_alive(occurred_at: i64, now: i64) -> Result<(), EventError> {
     Ok(())
 }
 pub fn aggregate_expires_at(day: UtcDay) -> Result<i64, EventError> {
+    // A shorter month ends on its last day: 13 months after Jan 31 is Feb 28 or 29.
+    // Past 9999-12-31 the addition itself fails.
     let expiry = day
         .0
-        .checked_add_months(Months::new(13))
-        .ok_or(EventError::Invalid)?;
-    if expiry.year() > 9999 {
-        return Err(EventError::Invalid);
-    }
+        .checked_add(Span::new().months(13))
+        .map_err(|_| EventError::Invalid)?;
     Ok(UtcDay(expiry).start())
 }
 pub fn aggregate_alive(day: UtcDay, now: i64) -> Result<(), EventError> {

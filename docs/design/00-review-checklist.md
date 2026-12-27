@@ -2,6 +2,8 @@
 
 #280 FR03/04/05/08/09/11/17/18·NFR02/03/06/08·TS56/TS57/TS58 → [설계24](24-signal-mines-art.md)·[ADR0113](../adr/0113-signal-mines-art.md) → BoardRenderer 공개 셀/DOM·FX/모션 축소/8언어/정적 캐시·표시 실패/PC 모바일 검수. 설계 기록. #282 제품 구현 → [검증282](../verification/282-signal-mines-art.md), 실기기 검수는 #223·#26·#27과 연계한다.
 
+> 2026-12-27 #347 NFR02·NFR08·TS30 → [ADR0117](../adr/0117-date-library-jiff.md)·[설계12 공급망](12-security.md#공급망과-운영) → 관리 중단된 chrono를 jiff로 바꾸고 Rust 감사는 경고도 실패로 본다. 데일리 seed는 날짜 문자열에서 나와 바뀌지 않는다. 같은 이슈에서 구현·검증 → [검증347](../verification/347-replace-chrono.md).
+
 > 2026-12-27 #340 NFR02·NFR07·TS55 → [ADR0116](../adr/0116-operator-audit-and-passkey-retention.md)·[설계23 보존](23-operator-console.md#보존) → 운영자 서비스가 1시간마다 1년 지난 감사(`SECURITY DEFINER` 함수, 시각은 DB)와 1년 넘게 비활성인 운영자의 패스키를 표마다 1000행까지 지운다. 같은 이슈에서 구현·검증 → [검증340](../verification/340-operator-retention.md).
 
 > 2026-12-27 #335 NFR02·TS20 → [ADR0115](../adr/0115-security-response-headers.md)·[설계12 보안 응답 헤더](12-security.md#보안-응답-헤더) → 두 nginx의 HSTS(게임은 공개 origin이 있을 때만)·COOP·Permissions-Policy. 같은 이슈에서 구현·검증 → [검증335](../verification/335-security-headers.md).

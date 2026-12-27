@@ -1819,7 +1819,7 @@ name = "liar-core"
 version = "0.1.0"
 dependencies = [
  "blake3",
- "chrono",
+ "jiff 1.1.1",
  "proptest",
  "serde",
  "serde_json",
@@ -1861,10 +1861,10 @@ dependencies = [
  "aes-gcm",
  "axum",
  "base64 0.23.1",
- "chrono",
  "futures-util",
  "getrandom 0.4.4",
  "hmac",
+ "jiff 1.1.1",
  "jsonwebtoken",
  "liar-core",
  "liar-ops-protocol",

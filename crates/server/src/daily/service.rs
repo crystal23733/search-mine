@@ -13,8 +13,8 @@ pub(super) struct DailyService {
     pub tickets: Arc<DailyTicketRegistry>,
 }
 fn today(now: i64) -> Result<String, Failure> {
-    chrono::DateTime::from_timestamp(now, 0)
-        .map(|time| time.date_naive().to_string())
+    crate::calendar::utc_day(now)
+        .map(|day| day.to_string())
         .filter(|date| date.len() == 10)
         .ok_or(Failure::Unavailable)
 }

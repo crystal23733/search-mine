@@ -2,6 +2,7 @@ use super::ResultReader;
 use crate::{
     auth::{AuthClock, AuthError, BrowserCookies, BrowserSecurity},
     online::{AuthorityRegistry, SessionReader},
+    response_headers::no_store,
 };
 use axum::{
     Json, Router,
@@ -38,18 +39,6 @@ async fn unavailable() -> Response {
         Json(serde_json::json!({"error":ResultError::Unavailable})),
     )
         .into_response()
-}
-async fn no_store(mut response: Response) -> Response {
-    for (key, value) in [
-        (header::CACHE_CONTROL, "no-store"),
-        (header::REFERRER_POLICY, "no-referrer"),
-        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-    ] {
-        response
-            .headers_mut()
-            .insert(key, value.parse().expect("Constant header"));
-    }
-    response
 }
 struct Context {
     reader: Arc<dyn ResultReader>,

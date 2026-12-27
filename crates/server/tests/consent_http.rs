@@ -205,6 +205,8 @@ impl Fixture {
 async fn snapshot(response: axum::response::Response) -> serde_json::Value {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(response.headers()["referrer-policy"], "no-referrer");
+    assert_eq!(response.headers()["x-content-type-options"], "nosniff");
     let body = to_bytes(response.into_body(), 4096).await.unwrap();
     serde_json::from_slice(&body).unwrap()
 }

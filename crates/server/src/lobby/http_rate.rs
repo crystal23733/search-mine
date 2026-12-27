@@ -44,6 +44,8 @@ pub(super) struct LobbyRate {
     capacity: usize,
     last: i64,
     public: Window,
+    #[cfg(test)]
+    sweeps: usize,
 }
 impl LobbyRate {
     pub fn new(capacity: usize) -> Self {
@@ -53,15 +55,25 @@ impl LobbyRate {
             capacity,
             last: 0,
             public: Window { start: 0, count: 0 },
+            #[cfg(test)]
+            sweeps: 0,
         }
     }
     fn advance(&mut self, now: i64) -> Result<(), LobbyErrorCode> {
         if now < 0 || now < self.last {
             return Err(LobbyErrorCode::Unavailable);
         }
-        self.last = now;
-        self.sessions.retain(|_, entry| now - entry.seen < 60);
-        self.accounts.retain(|_, entry| now - entry.seen < 60);
+        // Whole seconds: nothing more expires within one, so the tables are swept only when the
+        // second changes instead of under the lock of every request.
+        if now > self.last {
+            self.last = now;
+            self.sessions.retain(|_, entry| now - entry.seen < 60);
+            self.accounts.retain(|_, entry| now - entry.seen < 60);
+            #[cfg(test)]
+            {
+                self.sweeps += 1;
+            }
+        }
         Ok(())
     }
     pub fn session(&mut self, hash: [u8; 32], now: i64) -> Result<(), LobbyErrorCode> {
@@ -91,10 +103,7 @@ impl LobbyRate {
     }
 
     pub fn public_list(&mut self, now: i64) -> Result<(), LobbyErrorCode> {
-        if now < 0 || now < self.last {
-            return Err(LobbyErrorCode::Unavailable);
-        }
-        self.last = now;
+        self.advance(now)?;
         self.public.permit(now, 1, 32)
     }
 }
@@ -123,5 +132,25 @@ mod tests {
         rate.account(c, false, 160).unwrap();
         rate.account(a, true, 160).unwrap();
         assert_eq!(rate.session([4; 32], 159), Err(LobbyErrorCode::Unavailable));
+    }
+    #[test]
+    fn the_public_list_moving_the_clock_still_lets_expired_keys_go() {
+        let mut rate = LobbyRate::new(1);
+        rate.session([1; 32], 100).unwrap();
+        rate.public_list(160).unwrap();
+        rate.session([2; 32], 160).unwrap();
+    }
+    #[test]
+    fn old_keys_are_swept_once_a_second_however_many_requests_come_in_it() {
+        let mut rate = LobbyRate::new(4096);
+        for second in 1..=3 {
+            rate.public_list(second).unwrap();
+            for key in 0..10u8 {
+                rate.session([key; 32], second).unwrap();
+                rate.account(Uuid::from_u128(u128::from(key)), false, second)
+                    .unwrap();
+            }
+        }
+        assert_eq!(rate.sweeps, 3);
     }
 }

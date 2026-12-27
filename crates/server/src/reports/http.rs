@@ -2,11 +2,12 @@
 //! assembly); everywhere else the path is absent.
 use super::{
     Refusal, ReportAuthentication, ReportService,
-    rate::{ReportRate, Slowed},
+    rate::{Slowed, report_rate},
 };
 use crate::{
     auth::{AuthError, BrowserCookies, BrowserSecurity},
     online::SessionReader,
+    response_headers::no_store,
     results::valid_session,
 };
 use axum::{
@@ -37,7 +38,7 @@ struct Context {
     security: Arc<BrowserSecurity>,
     authentication: ReportAuthentication,
     requests: Arc<Semaphore>,
-    rate: Mutex<ReportRate>,
+    rate: Mutex<crate::request_rate::RequestRate>,
 }
 
 pub fn report_router(
@@ -56,26 +57,13 @@ pub fn report_router(
         security,
         authentication,
         requests: Arc::new(Semaphore::new(requests)),
-        rate: Mutex::new(ReportRate::new(4096)),
+        rate: Mutex::new(report_rate(4096)),
     });
     Ok(Router::new()
         .route("/api/v2/reports", post(handle))
         .layer(DefaultBodyLimit::max(MAX_REPORT_BYTES))
         .layer(middleware::map_response(no_store))
         .with_state(context))
-}
-
-async fn no_store(mut response: Response) -> Response {
-    for (key, value) in [
-        (header::CACHE_CONTROL, "no-store"),
-        (header::REFERRER_POLICY, "no-referrer"),
-        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-    ] {
-        response
-            .headers_mut()
-            .insert(key, value.parse().expect("Constant header"));
-    }
-    response
 }
 
 enum Answer {

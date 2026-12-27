@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     auth::{AuthError, BrowserCookies, BrowserSecurity},
     online::{ConnectionAuthority, SessionReader},
+    response_headers::no_store,
     sanctions::SanctionGate,
 };
 use axum::{
@@ -63,18 +64,6 @@ pub fn disabled_lobby_router() -> Router {
         )
         .route("/api/v2/rooms", post(rooms_http::disabled))
         .layer(middleware::map_response(no_store))
-}
-async fn no_store(mut response: Response) -> Response {
-    for (key, value) in [
-        (header::CACHE_CONTROL, "no-store"),
-        (header::REFERRER_POLICY, "no-referrer"),
-        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-    ] {
-        response
-            .headers_mut()
-            .insert(key, value.parse().expect("Constant header"));
-    }
-    response
 }
 pub fn lobby_router(
     service: Arc<LobbyService>,

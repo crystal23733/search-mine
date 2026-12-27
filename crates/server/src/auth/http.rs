@@ -1,5 +1,6 @@
 use super::browser::cookie;
 use super::*;
+use crate::response_headers::no_store;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, RawQuery, State, rejection::JsonRejection},
@@ -16,13 +17,12 @@ const PROVIDERS: [Provider; 4] = [
     Provider::Kakao,
     Provider::Naver,
 ];
-type RateBuckets = std::collections::HashMap<([u8; 32], bool), (i64, u8)>;
 pub(super) struct Context<S, V, D, P> {
     pub(super) service: AuthService<S, V, D>,
     pub(super) providers: P,
     pub(super) security: Arc<BrowserSecurity>,
     pub(super) clock: Arc<dyn AuthClock>,
-    pub(super) rate: std::sync::Mutex<RateBuckets>,
+    pub(super) rate: std::sync::Mutex<super::start_rate::StartRate>,
 }
 impl<S, V, D, P> Context<S, V, D, P> {
     pub(super) fn permit(
@@ -35,18 +35,11 @@ impl<S, V, D, P> Context<S, V, D, P> {
             return Err(AuthError::Invalid);
         }
         let mut rate = self.rate.lock().map_err(|_| AuthError::Unavailable)?;
-        rate.retain(|_, (created, _)| now >= *created && now - *created < 300);
-        let key = (browser.hash(), callback);
-        if rate.len() >= 4096 && !rate.contains_key(&key) {
-            return Err(AuthError::Unavailable);
+        if rate.permit(browser.hash(), callback, now) {
+            Ok(())
+        } else {
+            Err(AuthError::Unavailable)
         }
-        let entry = rate.entry(key).or_insert((now, 0));
-        let max = if callback { 20 } else { 5 };
-        if entry.1 >= max {
-            return Err(AuthError::Unavailable);
-        }
-        entry.1 += 1;
-        Ok(())
     }
 }
 pub fn auth_router<
@@ -93,20 +86,6 @@ pub(super) fn base_routes<
         .route("/api/v1/auth/logout", post(logout::<S, V, D, P>))
 }
 
-pub(super) async fn no_store(mut response: Response) -> Response {
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response.headers_mut().insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
-    );
-    response.headers_mut().insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    response
-}
 pub fn disabled_auth_router() -> Router {
     async fn bootstrap() -> Json<AuthBootstrap> {
         Json(AuthBootstrap {

@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     auth::{AuthClock, AuthError, BrowserCookies, BrowserSecurity},
     online::{AuthorityRegistry, SessionReader},
+    response_headers::no_store,
 };
 use axum::{
     Json, Router,
@@ -24,18 +25,6 @@ pub struct MeAuthentication {
     pub authorities: Arc<AuthorityRegistry>,
     pub clock: Arc<dyn AuthClock>,
     pub workers: MeWorkers,
-}
-async fn no_store(mut response: Response) -> Response {
-    for (key, value) in [
-        (header::CACHE_CONTROL, "no-store"),
-        (header::REFERRER_POLICY, "no-referrer"),
-        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-    ] {
-        response
-            .headers_mut()
-            .insert(key, value.parse().expect("Constant header"));
-    }
-    response
 }
 async fn unavailable() -> Response {
     failure(error(MeError::Unavailable))

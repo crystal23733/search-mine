@@ -68,6 +68,7 @@ async fn get(app: Router, uri: &str) -> (StatusCode, Option<String>, Value) {
         response.headers()[header::X_CONTENT_TYPE_OPTIONS],
         "nosniff"
     );
+    assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
     assert!(response.headers().get(header::SET_COOKIE).is_none());
     let body = to_bytes(response.into_body(), 65536).await.unwrap();
     (status, cache, serde_json::from_slice(&body).unwrap())

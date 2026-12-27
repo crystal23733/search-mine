@@ -13,6 +13,7 @@ pub use provider::*;
 mod registry;
 pub use registry::*;
 mod http;
+mod start_rate;
 pub use http::*;
 mod browser;
 pub use browser::*;

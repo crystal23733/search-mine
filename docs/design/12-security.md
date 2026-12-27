@@ -61,6 +61,8 @@ HTTPS 동일 origin. WS handshake Origin exact match, 쿠키/epoch 검사; CORS�
 
 WS8KiB/frame, 평균20cmd/s·burst40; OAuth start/callback·room join·daily replay는 각각 별도 작은 quota. IP 한도는 NAT 공유 사용자 고려, trusted proxy만 IP 해석, 원시 IP 지속 저장 없이 단기 rate key. 닉네임은 HTML escape·Unicode 길이 제한; sqlx query parameters only. injection 문자열을 SQL이나 로그 포맷으로 조립하지 않는다.
 
+게임 HTTP API의 세션·계정별 초당 상한은 메모리 표 하나(`RequestRate`)를 경로마다 다른 값으로 쓴다(결과·데일리·내 정보·동의·이벤트는 초당 20회·마지막 요청 뒤 60초 보관, 신고는 초당 5회·현재 초만 보관). 표가 가득 차면 새 키를 받지 않고 기존 키를 밀어내지 않는다. 시계가 거꾸로 가면 거절한다. 오래된 키는 초가 바뀔 때 한 번만 정리해 요청마다 잠금 안에서 표 전체를 훑지 않는다. 로비·로그인 상한도 같은 방식으로 정리한다. API 응답의 `Cache-Control`·`Referrer-Policy: no-referrer`·`X-Content-Type-Options: nosniff`는 공통 함수 하나가 붙인다([#337](https://github.com/crystal23733/search-mine/issues/337)).
+
 ## 보안 응답 헤더
 
 [ADR0115](../adr/0115-security-response-headers.md)·#335. 두 nginx가 `server` 블록에서 한 번씩 붙인다. location에는 `add_header`를 두지 않는다.

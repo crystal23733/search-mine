@@ -976,7 +976,7 @@ erDiagram
 - `ops_admin`의 시각은 기존 게임 인증 테이블과 같은 UTC epoch 초(`bigint`)다.
 - 패스키 확인 상태는 서버만 읽는다. 상태는 한 번 꺼내면 비워지므로 같은 challenge를 두 번 쓸 수 없다.
 - 운영자는 물리 삭제하지 않고 `disabled`로 바꾼다. 감사의 `operator_id`가 계속 의미를 가진다. 복귀 초대로 돌아오면 같은 행이 다시 `active`가 된다(#319·#322). 인증 거래의 `operator_id`는 복귀 등록에만 있다. 로그인 거래에는 운영자가 없고, 운영자는 패스키 응답으로 정해진다. 등록 거래에는 초대가 꼭 있고 로그인 거래에는 없다.
-- `operator_audit_events`는 append-only다. 쓰기 역할은 INSERT/SELECT만 가지고 UPDATE/DELETE 권한이 없다. 보존 기간이 지난 행은 owner 권한 정리 작업만 지운다.
+- `operator_audit_events`는 append-only다. 쓰기 역할은 INSERT/SELECT만 가지고 UPDATE/DELETE 권한이 없다. 보존 기간이 지난 행은 마이그레이션 역할이 소유한 `SECURITY DEFINER` 함수 `ops_admin.purge_expired_audit(batch)`만 지운다. 함수는 DB 시각으로 1년이 지난 행만 오래된 순으로 지우고, 호출하는 쪽은 시각을 넘기지 못한다([ADR0116](../adr/0116-operator-audit-and-passkey-retention.md), #340).
 - 운영자 DB에는 외부 신원 식별자가 없다. #322 migration이 Google 단계의 열과 `operator_identities`를 지운다. 거절된 로그인 감사에는 저장된 패스키가 맞은 경우의 운영자 ID만 남긴다.
 
 ### 게임 운영 테이블 (게임 서버 소유)
@@ -1115,6 +1115,8 @@ flowchart LR
     App -->|"INSERT · 만료 행 DELETE"| JobT["ops_job_runs"]
     Jobs["호스트 백업·원장 작업 · liar_app으로 기록"] -->|"INSERT"| JobT
     Auth["liar_admin_auth · admin-server 풀1"] -->|"DML · 감사는 INSERT SELECT"| AdminS["ops_admin schema"]
+    Auth -->|"EXECUTE · 1년 지난 감사만"| Purge["purge_expired_audit · SECURITY DEFINER"]
+    Purge -->|"소유자 권한으로 DELETE"| AdminS
     Read["liar_admin_read · admin-server 풀2"] -->|"SELECT"| Views["ops_read view · security_barrier"]
     Views -->|"view 소유자 권한으로"| GameT
     Views --> JobT
@@ -1156,6 +1158,8 @@ P2-1(#270)과 P2-2(#271)에서 만든 view다. 제재·신고·공지·스위치
 | 공지·점검 창 | 종료 후 1년 |
 | 명령 receipt | 7일 |
 | 작업 결과 | 90일 |
+
+운영자·패스키와 운영 감사는 운영자 서비스가 지운다([ADR0116](../adr/0116-operator-audit-and-passkey-retention.md), #340). 시작할 때 한 번, 그 뒤 1시간마다 표마다 1000행까지 지운다. 기한은 DB 시각으로 판단한다. 운영자 행은 감사의 누가 했는지를 위해 남기고 패스키만 지운다. 비활성 운영자는 1년이 지나도 복귀 초대로 돌아올 수 있고, 복귀 등록은 원래 새 패스키를 만든다. 세션·인증 거래는 로그인을 시작할 때 함께 지우고, 게임 데이터(제재~작업 결과)는 게임 서버의 보존 작업이 지운다.
 
 ## 보안·개인정보·공정성 불변 조건
 
@@ -1206,6 +1210,6 @@ STRIDE 요약은 [보안 설계](12-security.md#운영자-서비스-위협-경�
 1. (해소 2026-12-27) 운영 ts.net callback을 Google에 등록할 수 있는지 → Google을 쓰지 않고 패스키만으로 로그인한다([ADR0114](../adr/0114-operator-passkey-only-sign-in.md)).
 2. 제재 회피(계정 삭제 후 재가입) 대응으로 제재 기간 동안 provider subject digest를 보관할지. 현재는 최소 수집을 우선해 보관하지 않는다.
 3. 연락처 없이 이의 제기를 받는 방법. 후보는 제재당 1회 사유 코드 기반 이의 제기 버튼이다.
-4. 감사 1년·제재 종료 후 1년 보존의 법률 검토.
+4. 감사 1년·제재 종료 후 1년 보존의 법률 검토. 정리 작업은 #340에서 제안 값으로 만들었고, 값이 바뀌면 함수·상수·위 표를 함께 고친다(#342).
 
 근거: [Tailscale serve](https://tailscale.com/kb/1312/serve), [Tailscale ACL](https://tailscale.com/kb/1018/acls), [WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/), [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [PostgreSQL security_barrier view](https://www.postgresql.org/docs/current/rules-privileges.html).

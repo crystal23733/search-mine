@@ -231,6 +231,20 @@ pub trait AuditStore: Send + Sync {
     fn succeeded(&self, keys: Vec<Uuid>) -> PortFuture<'_, Vec<Uuid>>;
 }
 
+/// How many rows one retention pass removed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Purged {
+    pub audit: u64,
+    pub passkeys: u64,
+}
+/// Operator data past its keeping time (ADR0116). The database's clock decides what has
+/// expired, so a caller cannot reach younger rows by passing a later time.
+pub trait RetentionStore: Send + Sync {
+    /// Audit rows a year old and the passkeys of operators disabled over a year ago, at most
+    /// `batch` of each and oldest first. `Invalid` outside `1..=PURGE_MOST`.
+    fn purge_expired(&self, batch: i64) -> PortFuture<'_, Purged>;
+}
+
 /// Game data as operators may see it. It has its own connection, which cannot write.
 pub trait ReadModel: Send + Sync {
     fn recovery(&self) -> PortFuture<'_, RecoveryState>;

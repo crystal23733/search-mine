@@ -1,6 +1,6 @@
 //! Composition root of the operator API.
 use liar_admin_server::{
-    application::settle_unconfirmed,
+    application::{keep_retention, settle_unconfirmed},
     config::{ProcessSettings, ServerConfig},
     http,
     infra::{
@@ -51,6 +51,7 @@ async fn main() -> Result<(), Failure> {
             let _ = settle_unconfirmed(&*store, &*commands, SystemClock.now()).await;
         })
     };
+    let retention = tokio::spawn(keep_retention(store.clone()));
     let app = http::router(
         store.clone(),
         http::GamePorts {
@@ -66,6 +67,7 @@ async fn main() -> Result<(), Failure> {
         .with_graceful_shutdown(shutdown)
         .await?;
     settling.abort();
+    retention.abort();
     reads.close().await;
     store.close().await;
     Ok(())

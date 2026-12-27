@@ -2,6 +2,8 @@
 
 #280 FR03/04/05/08/09/11/17/18·NFR02/03/06/08·TS56/TS57/TS58 → [설계24](24-signal-mines-art.md)·[ADR0113](../adr/0113-signal-mines-art.md) → BoardRenderer 공개 셀/DOM·FX/모션 축소/8언어/정적 캐시·표시 실패/PC 모바일 검수. 설계 기록. #282 제품 구현 → [검증282](../verification/282-signal-mines-art.md), 실기기 검수는 #223·#26·#27과 연계한다.
 
+> 2026-12-27 #340 NFR02·NFR07·TS55 → [ADR0116](../adr/0116-operator-audit-and-passkey-retention.md)·[설계23 보존](23-operator-console.md#보존) → 운영자 서비스가 1시간마다 1년 지난 감사(`SECURITY DEFINER` 함수, 시각은 DB)와 1년 넘게 비활성인 운영자의 패스키를 표마다 1000행까지 지운다. 같은 이슈에서 구현·검증 → [검증340](../verification/340-operator-retention.md).
+
 > 2026-12-27 #335 NFR02·TS20 → [ADR0115](../adr/0115-security-response-headers.md)·[설계12 보안 응답 헤더](12-security.md#보안-응답-헤더) → 두 nginx의 HSTS(게임은 공개 origin이 있을 때만)·COOP·Permissions-Policy. 같은 이슈에서 구현·검증 → [검증335](../verification/335-security-headers.md).
 
 > 2026-12-27 #321 FR19·US19/20·TS46/47 → [ADR0114](../adr/0114-operator-passkey-only-sign-in.md)·[설계23 운영자 인증](23-operator-console.md#운영자-인증) → 운영자 Google OIDC 제거, 초대 코드·사용자 이름 없는 패스키·복귀 초대. 설계 기록. #322 제품 구현.

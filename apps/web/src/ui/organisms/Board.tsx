@@ -14,6 +14,7 @@ import { Button } from "../atoms/Button";
 import { Dialog } from "../atoms/Dialog";
 import { useUi } from "../context";
 import { BoardEffects } from "./BoardEffects";
+import { numberFormat } from "../../services/number-format";
 export interface BoardProps {
   view: Pick<GameView, "rules" | "phase" | "own">;
   allowedModes?: readonly Mode[];
@@ -312,7 +313,7 @@ export function Board({
           {locked
             ? view.own.stun_ms > 0
               ? t("board.stun", {
-                  seconds: new Intl.NumberFormat(locale).format(
+                  seconds: numberFormat(locale).format(
                     Math.ceil(view.own.stun_ms / 1000),
                   ),
                 })
@@ -328,7 +329,7 @@ export function Board({
             −
           </Button>
           <output aria-label={t("board.zoom")}>
-            {new Intl.NumberFormat(locale, { style: "percent" }).format(zoom)}
+            {numberFormat(locale, { style: "percent" }).format(zoom)}
           </output>
           <Button
             aria-label={t("board.zoomIn")}

@@ -734,3 +734,12 @@ TS15/16/18/19/20/21/26/28/31/35/36: 허용context source/locked빌드·secret제
 - 예외: 표가 가득 차면 새 키는 `Unavailable`이고 기존 키는 밀려나지 않는다. 시계가 거꾸로 가면 `Unavailable`이다.
 - 응답 헤더: 인증·동의·내 정보·이벤트·신고·서비스 상태 응답에 `Cache-Control`·`Referrer-Policy: no-referrer`·`nosniff`가 그대로 붙는다.
 - 테스트 경계: 단위(`request_rate`·`auth_start_rate`·`lobby::http_rate`, 이전 방식 모델과 5000개 요청 비교)·HTTP 통합.
+
+## TS27 첫 화면 묶음 확장 · #338
+
+- 전제: 빌드한 게임 웹. 첫 화면 JS는 `index.html`의 module script와 modulepreload 파일의 gzip 합이다.
+- 단계와 결과: 홈을 연다 → 방 화면 코드(보드·전투 HUD·신고 버튼)는 아직 읽지 않는다. `/rooms`로 간다 → 제목과 "준비 중" 안내 뒤 방 화면이 보인다. 방 화면 파일은 precache 목록에 있다.
+- 응답 읽기: JSON이 아닌 답·너무 큰 답·잘못된 JSON은 `unavailable`·`malformed`, 호출자가 그만두면 `cancelled`, 읽는 도중 끊기면 `interrupted`다. 로그인 요청은 앞의 둘을 다시 시도하지 않는 실패로, 뒤의 둘을 다시 시도할 수 있는 연결 실패로 본다.
+- 예외: 숫자 형식기는 언어·옵션별로 하나를 다시 쓰고 8언어 표시 문자열은 그대로다.
+- 테스트 경계: Vitest(`app-rooms-lazy`·`json-response`·`auth/http`·`number-format`)·빌드 크기 측정·Playwright 게임 E2E.
+

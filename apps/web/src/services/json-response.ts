@@ -1,6 +1,14 @@
 import { MAX_OUTPUT_BYTES } from "@liar/protocol";
+/**
+ * Why a JSON answer could not be read: `unavailable` when it is not a JSON answer at all,
+ * `malformed` when it is too large or not valid UTF-8 JSON, `cancelled` when the caller gave
+ * up, and `interrupted` when the body broke off while being read (worth trying again).
+ */
 export class JsonResponseFailure extends Error {
-  constructor(public readonly code: "unavailable" | "cancelled" | "malformed") {
+  constructor(
+    public readonly code:
+      "unavailable" | "cancelled" | "malformed" | "interrupted",
+  ) {
     super(code);
   }
 }
@@ -26,7 +34,11 @@ export async function readJsonResponse(
   try {
     if (signal.aborted) throw new JsonResponseFailure("cancelled");
     for (;;) {
-      const part = await reader.read();
+      const part = await reader.read().catch(() => {
+        throw new JsonResponseFailure(
+          signal.aborted ? "cancelled" : "interrupted",
+        );
+      });
       if (signal.aborted) throw new JsonResponseFailure("cancelled");
       if (part.done) break;
       size += part.value.byteLength;
@@ -42,7 +54,13 @@ export async function readJsonResponse(
       bytes.set(part, offset);
       offset += part.byteLength;
     }
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    try {
+      return JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+      );
+    } catch {
+      throw new JsonResponseFailure("malformed");
+    }
   } finally {
     signal.removeEventListener("abort", abort);
     reader.releaseLock();

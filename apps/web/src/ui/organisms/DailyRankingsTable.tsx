@@ -4,13 +4,14 @@ import type {
 } from "@liar/protocol";
 import { useUi } from "../context";
 import { Card } from "../atoms/Card";
+import { numberFormat } from "../../services/number-format";
 export function DailyRankingsTable(
   props:
     | { mode: "time"; page: DailyTimeRankingPage }
     | { mode: "completion"; page: DailyCompletionRankingPage },
 ) {
   const { t, locale } = useUi(),
-    number = new Intl.NumberFormat(locale);
+    number = numberFormat(locale);
   const time = props.mode === "time";
   return (
     <Card>

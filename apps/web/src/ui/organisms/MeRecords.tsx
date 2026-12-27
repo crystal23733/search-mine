@@ -2,13 +2,14 @@ import type { MeRecord } from "@liar/protocol";
 import { useUi } from "../context";
 import { PersonalResult } from "./PersonalResult";
 import { utcTime } from "../molecules/RecordPeriod";
+import { numberFormat } from "../../services/number-format";
 export function MeRecords({ items }: { items: MeRecord[] }) {
   const { t, locale, services } = useUi();
-  const number = (value: number) => new Intl.NumberFormat(locale).format(value);
+  const number = (value: number) => numberFormat(locale).format(value);
   const elapsed = (value: number | null) =>
     value === null
       ? t("me.noTime")
-      : new Intl.NumberFormat(locale, {
+      : numberFormat(locale, {
           style: "unit",
           unit: "second",
           maximumFractionDigits: 3,

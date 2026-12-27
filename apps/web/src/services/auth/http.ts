@@ -13,6 +13,7 @@ import {
   decodeStart,
   object,
 } from "./decode";
+import { JsonResponseFailure, readJsonResponse } from "../json-response";
 export function createAuthHttp(fetcher: typeof fetch): AuthTransport {
   async function request<T>(
     path: string,
@@ -46,48 +47,17 @@ export function createAuthHttp(fetcher: typeof fetch): AuthTransport {
       if (response.redirected) throw new AuthError("auth_unavailable");
       if (response.status === 204 && path === "/api/v1/auth/logout")
         return undefined as T;
-      if (
-        response.headers
-          .get("content-type")
-          ?.toLowerCase()
-          .split(";")[0]
-          .trim() !== "application/json"
-      )
-        throw new AuthError("auth_unavailable");
-      if (!response.body) throw new AuthError("auth_unavailable");
-      const reader = response.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      try {
-        for (;;) {
-          const part = await reader.read().catch(() => {
-            throw new AuthConnectionError();
-          });
-          if (part.done) break;
-          size += part.value.byteLength;
-          if (size > maxBytes) {
-            await reader.cancel();
-            throw new AuthError("auth_unavailable");
-          }
-          chunks.push(part.value);
-        }
-      } finally {
-        reader.releaseLock();
-      }
-      const bytes = new Uint8Array(size);
-      let offset = 0;
-      for (const chunk of chunks) {
-        bytes.set(chunk, offset);
-        offset += chunk.byteLength;
-      }
-      let raw: unknown;
-      try {
-        raw = JSON.parse(
-          new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-        );
-      } catch {
-        throw new AuthError("auth_unavailable");
-      }
+      // A body cut short or given up on may be tried again; anything else received is final.
+      const raw = await readJsonResponse(
+        response,
+        controller.signal,
+        maxBytes,
+      ).catch((error: unknown) => {
+        throw error instanceof JsonResponseFailure &&
+          (error.code === "interrupted" || error.code === "cancelled")
+          ? new AuthConnectionError()
+          : new AuthError("auth_unavailable");
+      });
       if (response.status !== 200) {
         let code: AuthCode = "auth_unavailable";
         let v: Record<string, unknown>;

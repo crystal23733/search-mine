@@ -7,10 +7,11 @@ import { ModeCard } from "../ui/molecules/ModeCard";
 import { AccountCard } from "../ui/organisms/AccountCard";
 import { art } from "../board/art";
 import { useSnapshot } from "../ui/useSnapshot";
+import { numberFormat } from "../services/number-format";
 export function HomePage() {
   const { t, locale, services } = useUi();
   const auth = useSnapshot(services.auth);
-  const minutes = new Intl.NumberFormat(locale, {
+  const minutes = numberFormat(locale, {
     style: "unit",
     unit: "minute",
     unitDisplay: "short",

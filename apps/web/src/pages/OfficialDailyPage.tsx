@@ -22,6 +22,7 @@ import { RestrictionNotice } from "../ui/organisms/RestrictionNotice";
 import { ServiceBlockNote } from "../ui/molecules/ServiceBlockNote";
 import { refusalKey } from "../services/service-status";
 import { useRefusalRefresh, useServiceBlock } from "../ui/useServiceStatus";
+import { numberFormat } from "../services/number-format";
 export function OfficialDailyPage() {
   const { services, t, locale } = useUi();
   const controller = useMemo(
@@ -266,9 +267,7 @@ export function OfficialDailyPage() {
           </p>
           <p>
             {t("match.mistakes", {
-              count: new Intl.NumberFormat(locale).format(
-                result.receipt.mistakes,
-              ),
+              count: numberFormat(locale).format(result.receipt.mistakes),
             })}
           </p>
           {result.receipt.verified_elapsed_ms !== null ? (

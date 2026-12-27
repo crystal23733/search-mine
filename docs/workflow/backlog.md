@@ -1,5 +1,14 @@
 # 마일스톤·작업 백로그
 
+## 의존성 점검과 보안 헤더 (2026-12-27)
+
+2026-12-27 운영자·게임 웹 점검에서 나온 보완점이다. M5 · NFR02/05/07/08 · TS20/30.
+
+| 이슈 | 내용 | 상태 |
+|---|---|---|
+| [#332](https://github.com/crystal23733/search-mine/issues/332) | `cargo audit`·`yarn npm audit`를 로컬 검사에 넣고 알려진 취약점 정리 | [검증](../verification/332-dependency-audit.md) |
+| [#333](https://github.com/crystal23733/search-mine/issues/333) | 남긴 예외(JS 빌드 도구)와 chrono 대체를 2027-03-31까지 다시 본다 | 대기 |
+
 ## M9 SIGNAL MINES 그래픽 개편 (2026-12-22)
 
 [#280 설계 기록](https://github.com/crystal23733/search-mine/issues/280) · [설계24](../design/24-signal-mines-art.md)·[ADR0113](../adr/0113-signal-mines-art.md), FR03/04/05/08/09/11/17/18·NFR02/03/06/08·TS56~58. 선행 #249 및 #280/PR281 병합·종료. [#282 제품 구현](https://github.com/crystal23733/search-mine/issues/282)에서 정적 에셋·공개 FX·화면 개편 및 로컬 웹/E2E 검증. [검증282](../verification/282-signal-mines-art.md). 기존 사람/실기기/성능 출구와 연계한다.

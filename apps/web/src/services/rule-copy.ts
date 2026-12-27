@@ -1,9 +1,10 @@
 import { DEFAULT_RULES } from "@liar/protocol";
 import type { Locale } from "./locale.ts";
+import { numberFormat } from "./number-format";
 export function ruleCopyData(locale: Locale) {
   const rules = DEFAULT_RULES.rules;
   const unit = (value: number, unit: "minute" | "second") =>
-    new Intl.NumberFormat(locale, {
+    numberFormat(locale, {
       style: "unit",
       unit,
       unitDisplay: "short",

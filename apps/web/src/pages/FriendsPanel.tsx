@@ -8,6 +8,7 @@ import { Card } from "../ui/atoms/Card";
 import { NavLink } from "../ui/molecules/NavLink";
 import { ServiceBlockNote } from "../ui/molecules/ServiceBlockNote";
 import { useServiceBlock } from "../ui/useServiceStatus";
+import { numberFormat } from "../services/number-format";
 export function FriendsPanel({
   controller,
   state,
@@ -66,7 +67,7 @@ export function FriendsPanel({
   const disabled =
     locked || state.working || state.status !== "ready" || block !== null;
   const number = (n: number) =>
-    new Intl.NumberFormat(locale, { minimumIntegerDigits: 2 }).format(n);
+    numberFormat(locale, { minimumIntegerDigits: 2 }).format(n);
   if (!room && state.status === "error") return null;
   return (
     <div class="friends-panel">

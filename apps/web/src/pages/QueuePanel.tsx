@@ -6,6 +6,7 @@ import { Button } from "../ui/atoms/Button";
 import { Card } from "../ui/atoms/Card";
 import { ServiceBlockNote } from "../ui/molecules/ServiceBlockNote";
 import { useServiceBlock, useServiceStatus } from "../ui/useServiceStatus";
+import { numberFormat } from "../services/number-format";
 export function QueuePanel({ controller, state, locked }: OnlinePanelProps) {
   const { t, locale } = useUi();
   const { block, id } = useServiceBlock("quick_match");
@@ -32,7 +33,7 @@ export function QueuePanel({ controller, state, locked }: OnlinePanelProps) {
             >
               <div>
                 <output aria-live="off" aria-label={t("queue.searching")}>
-                  {new Intl.NumberFormat(locale, {
+                  {numberFormat(locale, {
                     minimumIntegerDigits: 2,
                   }).format(Math.ceil(state.waitMs / 1000))}
                 </output>

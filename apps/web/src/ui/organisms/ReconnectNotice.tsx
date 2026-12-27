@@ -1,5 +1,6 @@
 import { useUi } from "../context";
 import { Card } from "../atoms/Card";
+import { numberFormat } from "../../services/number-format";
 
 export function ReconnectNotice({
   remainingMs,
@@ -17,9 +18,7 @@ export function ReconnectNotice({
       ? t(
           kind === "own" ? "match.reconnecting" : "match.opponentReconnecting",
           {
-            seconds: new Intl.NumberFormat(locale).format(
-              Math.ceil(remainingMs / 1000),
-            ),
+            seconds: numberFormat(locale).format(Math.ceil(remainingMs / 1000)),
           },
         )
       : t(kind === "own" ? "queue.disconnected" : "match.reconnectWaiting");

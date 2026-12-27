@@ -16,8 +16,7 @@ import { documentRoute, documentStatus } from "./services/document-route";
 import { StatusPage } from "./pages/StatusPage";
 import { LoginPage } from "./pages/LoginPage";
 import { OnboardingPage } from "./pages/OnboardingPage";
-import { RoomsPage } from "./pages/RoomsPage";
-import { GameRoute } from "./pages/GameRoute";
+import { GAME_PATHS, GameRoute } from "./pages/GameRoute";
 import { chooseLocale } from "./services/locale";
 import type { AppServices } from "./services/ports";
 export function App({ services }: { services: AppServices }) {
@@ -103,68 +102,44 @@ export function App({ services }: { services: AppServices }) {
     )
       services.navigation.go("/tutorial", { return: route });
   }, [services, route]);
-  const page =
-    route === "/practice" ||
-    route === "/tutorial" ||
-    route === "/daily" ||
-    route === "/daily/rankings" ||
-    route === "/daily/official" ||
-    route === "/queue" ||
-    route === "/friends" ? (
-      <GameRoute
-        route={
-          route === "/friends"
-            ? "friends"
-            : route === "/daily/official"
-              ? "official"
-              : route === "/daily/rankings"
-                ? "rankings"
-                : route === "/queue"
-                  ? "queue"
-                  : route === "/practice"
-                    ? "practice"
-                    : route === "/daily"
-                      ? "daily"
-                      : "tutorial"
-        }
-      />
-    ) : route === "/" ? (
-      <HomePage />
-    ) : route === "/rooms" ? (
-      <RoomsPage />
-    ) : route === "/results" ? (
-      <LatestResultPage />
-    ) : ["/me", "/me/history", "/me/account", "/me/privacy"].includes(route) ? (
-      <MyInfoPage
-        section={
-          route === "/me/history"
-            ? "history"
-            : route === "/me/account"
-              ? "account"
-              : route === "/me/privacy"
-                ? "privacy"
-                : "overview"
-        }
-      />
-    ) : route === "/settings" ? (
-      <SettingsPage />
-    ) : route === "/privacy" || route === "/terms" ? (
-      <PolicyPage kind={route === "/privacy" ? "privacy" : "terms"} />
-    ) : route === "/consent" ? (
-      <ConsentPage />
-    ) : route === "/storage" ? (
-      <StoragePage />
-    ) : route === "/login" ? (
-      <LoginPage />
-    ) : route === "/onboarding" ? (
-      <OnboardingPage />
-    ) : route === "/learn" ? (
-      <TutorialGuidePage />
-    ) : route === "/rules" ? (
-      <RulesPage />
-    ) : (
-      <StatusPage status={documentStatus(url.pathname) === 403 ? 403 : 404} />
-    );
+  const game = Object.hasOwn(GAME_PATHS, route) ? GAME_PATHS[route] : undefined;
+  const page = game ? (
+    <GameRoute route={game} />
+  ) : route === "/" ? (
+    <HomePage />
+  ) : route === "/results" ? (
+    <LatestResultPage />
+  ) : ["/me", "/me/history", "/me/account", "/me/privacy"].includes(route) ? (
+    <MyInfoPage
+      section={
+        route === "/me/history"
+          ? "history"
+          : route === "/me/account"
+            ? "account"
+            : route === "/me/privacy"
+              ? "privacy"
+              : "overview"
+      }
+    />
+  ) : route === "/settings" ? (
+    <SettingsPage />
+  ) : route === "/privacy" || route === "/terms" ? (
+    <PolicyPage kind={route === "/privacy" ? "privacy" : "terms"} />
+  ) : route === "/consent" ? (
+    <ConsentPage />
+  ) : route === "/storage" ? (
+    <StoragePage />
+  ) : route === "/login" ? (
+    <LoginPage />
+  ) : route === "/onboarding" ? (
+    <OnboardingPage />
+  ) : route === "/learn" ? (
+    <TutorialGuidePage />
+  ) : route === "/rules" ? (
+    <RulesPage />
+  ) : (
+    <StatusPage status={documentStatus(url.pathname) === 403 ? 403 : 404} />
+  );
   return (
     <Ui.Provider
       value={{

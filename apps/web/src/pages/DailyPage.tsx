@@ -11,6 +11,7 @@ import { Card } from "../ui/atoms/Card";
 import { ResultArtwork } from "../ui/atoms/ResultArtwork";
 import { Button } from "../ui/atoms/Button";
 import { NavLink } from "../ui/molecules/NavLink";
+import { numberFormat } from "../services/number-format";
 export function DailyPage() {
   const { services, t, locale } = useUi();
   const [date, setDate] = useState(() => utcDailyDate(services.wallClock()));
@@ -234,9 +235,7 @@ export function DailyPage() {
                 <span>
                   {formatTime(record.elapsed_ms)} ·{" "}
                   {t("match.mistakes", {
-                    count: new Intl.NumberFormat(locale).format(
-                      record.mistakes,
-                    ),
+                    count: numberFormat(locale).format(record.mistakes),
                   })}
                 </span>
                 <span>{t("daily.unverified")}</span>

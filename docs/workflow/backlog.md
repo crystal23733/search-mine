@@ -10,7 +10,7 @@
 | [#333](https://github.com/crystal23733/search-mine/issues/333) | 남긴 예외(JS 빌드 도구)와 chrono 대체를 2027-03-31까지 다시 본다 | 대기 |
 | [#335](https://github.com/crystal23733/search-mine/issues/335) | 두 nginx에 HSTS·COOP·Permissions-Policy, 운영자 nginx 로그 주석 정리 | [ADR0115](../adr/0115-security-response-headers.md)·[검증](../verification/335-security-headers.md) |
 | [#337](https://github.com/crystal23733/search-mine/issues/337) | 게임 서버 응답 헤더 함수 8벌과 결과·신고 요청 제한기를 하나로, 제한기 정리는 초가 바뀔 때만 | [검증](../verification/337-server-http-shared.md) |
-| [#338](https://github.com/crystal23733/search-mine/issues/338) | 게임 웹 방 화면 지연 로드, auth 응답 읽기·숫자 형식 중복 정리 | 대기 |
+| [#338](https://github.com/crystal23733/search-mine/issues/338) | 게임 웹 방 화면 지연 로드, auth 응답 읽기·숫자 형식 중복 정리 | [검증](../verification/338-web-rooms-lazy.md) |
 | [#339](https://github.com/crystal23733/search-mine/issues/339) | 운영자 콘솔 숨은 탭 새로고침 멈춤, 신규 가입 수 인덱스, 글꼴 CSS 줄이기 | 대기 |
 | [#340](https://github.com/crystal23733/search-mine/issues/340) | 운영 감사 1년·비활성 운영자 패스키 1년 보존 정리(설계 먼저) | 대기 |
 | [#341](https://github.com/crystal23733/search-mine/issues/341) | P6 실제 tailnet·기기 패스키·호스트 망 거부 검수(사용자 실장비, #24 선행) | 사용자 |

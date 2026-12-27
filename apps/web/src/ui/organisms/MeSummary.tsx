@@ -1,9 +1,10 @@
 import type { MeMatchSummary } from "@liar/protocol";
 import { useUi } from "../context";
 import { Card } from "../atoms/Card";
+import { numberFormat } from "../../services/number-format";
 export function MeSummary({ value }: { value: MeMatchSummary }) {
   const { t, locale } = useUi();
-  const number = new Intl.NumberFormat(locale);
+  const number = numberFormat(locale);
   const entries = [
     ["me.played", value.played],
     ["me.wins", value.wins],
@@ -26,7 +27,7 @@ export function MeSummary({ value }: { value: MeMatchSummary }) {
           <dd data-testid="me-win-rate">
             {value.win_rate === null
               ? "—"
-              : new Intl.NumberFormat(locale, {
+              : numberFormat(locale, {
                   style: "percent",
                   maximumFractionDigits: 1,
                 }).format(value.win_rate)}

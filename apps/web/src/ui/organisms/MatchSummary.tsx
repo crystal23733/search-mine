@@ -3,6 +3,7 @@ import { useUi } from "../context";
 import { Card } from "../atoms/Card";
 import { ArtIcon } from "../atoms/ArtIcon";
 import { ResultArtwork } from "../atoms/ResultArtwork";
+import { numberFormat } from "../../services/number-format";
 export function MatchSummary({
   view,
   opponent,
@@ -20,7 +21,7 @@ export function MatchSummary({
   const total = rules.width * rules.height - rules.mines;
   const seconds = Math.ceil(view.remaining_ms / 1000);
   const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-  const number = (value: number) => new Intl.NumberFormat(locale).format(value);
+  const number = (value: number) => numberFormat(locale).format(value);
   return (
     <>
       <Card>

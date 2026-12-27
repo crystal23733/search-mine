@@ -201,3 +201,47 @@ test("oversized responses are cancelled before the full body is consumed", async
   expect(cancelled).toBe(true);
   expect(pulls).toBeLessThanOrEqual(5);
 });
+
+test("a received answer that cannot be read is final, while a read cut short may be retried", async () => {
+  const answer = (body: BodyInit, type = "application/json") =>
+    vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        new Response(body, { headers: { "content-type": type } }),
+      );
+  for (const fetcher of [
+    answer("{not json"),
+    answer(new Uint8Array([0x7b, 0xff, 0x7d])),
+    answer(JSON.stringify(bootstrap), "text/html"),
+    answer(JSON.stringify({ pad: "x".repeat(70000) })),
+  ]) {
+    const error = await createAuthHttp(fetcher)
+      .bootstrap()
+      .then(() => new Error("unexpected success"))
+      .catch((caught: unknown) => caught);
+    expect(error).toEqual(new AuthError("auth_unavailable"));
+    expect(error).not.toBeInstanceOf(AuthConnectionError);
+  }
+  // As fetch does: aborting the request errors the body being read.
+  const caller = new AbortController();
+  let body!: ReadableStreamDefaultController<Uint8Array>;
+  const stalled = new ReadableStream<Uint8Array>({
+    start(controller) {
+      body = controller;
+      controller.enqueue(new TextEncoder().encode('{"v":'));
+    },
+  });
+  const reading = createAuthHttp(
+    vi.fn<typeof fetch>().mockImplementation(async (_, init) => {
+      init?.signal?.addEventListener("abort", () =>
+        body.error(new DOMException("aborted", "AbortError")),
+      );
+      return new Response(stalled, {
+        headers: { "content-type": "application/json" },
+      });
+    }),
+  ).bootstrap(caller.signal);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  caller.abort();
+  await expect(reading).rejects.toBeInstanceOf(AuthConnectionError);
+});

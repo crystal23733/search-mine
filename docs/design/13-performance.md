@@ -30,6 +30,8 @@ flowchart LR
 
 Pixi/WebAssembly/광고/추가 locale를 필요 시 로드한다. 매 프레임 전체 보드 생성·React tree 갱신 금지, dirty cell·sprite pool·TypedArray 사용. device pixel ratio 상한과 모션 축소를 선택할 수 있게 한다. 초기 예산 제외 자산도 전체 bytes/time으로 보고해서 숨기지 않는다. HANDOFF의 JS 예산을 initial path로 해석한 것은 승인 대상이다.
 
+게임 화면(연습·튜토리얼·데일리·대기열·친구 대전·순위)과 다인전 방 화면(`/rooms`, 초대 복귀 포함)은 `GameRoute`가 경로에 들어갈 때 읽는다. 읽는 동안은 화면 제목과 "준비 중" 안내를, 읽기에 실패하면 같은 자리에 오류 안내를 보인다. 지연 화면 파일도 service worker precache에 들어가 오프라인에서 열린다. 화면의 숫자 형식기(`Intl.NumberFormat`)는 언어·옵션별로 한 번 만들어 다시 쓴다(`services/number-format.ts`). 2026-12-27 [#338](https://github.com/crystal23733/search-mine/issues/338)에서 방 화면을 지연 로드로 옮겨 초기 JS가 gzip 79.4KiB에서 66.8KiB로 줄었다([검증338](../verification/338-web-rooms-lazy.md)).
+
 ## 미니 PC 용량
 
 CPU·RAM·disk·OS·유선 업로드·전력·빌드 commit을 기록한다. k6로 HTTP account/WS 연결/10초 queue/4분 두 명 실제 입력/공격 검증을 포함한다. 동시10→25→50→100매치, 각10분+마지막30분 soak를 제안하되 장비 상태에 따라 중단한다. CLI 단일 서버 연결 수를 실제 인간 동접으로 표현하지 않는다.

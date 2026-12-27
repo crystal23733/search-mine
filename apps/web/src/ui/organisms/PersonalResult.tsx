@@ -5,6 +5,7 @@ import { Card } from "../atoms/Card";
 import { ResultArtwork } from "../atoms/ResultArtwork";
 import { Button } from "../atoms/Button";
 import { NavLink } from "../molecules/NavLink";
+import { numberFormat } from "../../services/number-format";
 export function PersonalResult({
   result,
   ownName,
@@ -22,7 +23,7 @@ export function PersonalResult({
   report?: ComponentChildren;
 }) {
   const { t, locale } = useUi();
-  const number = (value: number) => new Intl.NumberFormat(locale).format(value);
+  const number = (value: number) => numberFormat(locale).format(value);
   return (
     <section class="online-result" data-testid="personal-result">
       <ResultArtwork outcome={result.result.outcome} />

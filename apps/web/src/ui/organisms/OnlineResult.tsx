@@ -7,6 +7,7 @@ import { ResultArtwork } from "../atoms/ResultArtwork";
 import { Button } from "../atoms/Button";
 import { NavLink } from "../molecules/NavLink";
 import { Board } from "./Board";
+import { numberFormat } from "../../services/number-format";
 export function OnlineResult({
   view,
   ownName,
@@ -29,7 +30,7 @@ export function OnlineResult({
     [expanded, setExpanded] = useState(false);
   const result = view.result;
   if (!result) return null;
-  const number = (value: number) => new Intl.NumberFormat(locale).format(value);
+  const number = (value: number) => numberFormat(locale).format(value);
   const safe = view.own.cells.filter((c) => c.state === "safe").length,
     total =
       view.rules.rules.width * view.rules.rules.height - view.rules.rules.mines;

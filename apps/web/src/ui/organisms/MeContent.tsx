@@ -12,6 +12,7 @@ import { MeRecords } from "./MeRecords";
 import { AccountSettings } from "./AccountSettings";
 import { isProvider } from "../../services/auth/types";
 import { providerName } from "../molecules/ProviderButton";
+import { numberFormat } from "../../services/number-format";
 export type MeSection = "overview" | "history" | "account" | "privacy";
 export function MeContent({ section }: { section: MeSection }) {
   const { t, locale, services } = useUi();
@@ -105,7 +106,7 @@ export function MeContent({ section }: { section: MeSection }) {
           <RecordPeriod from={page.window_started_at} to={page.observed_at} />
           <p>
             {t("me.total", {
-              count: new Intl.NumberFormat(locale).format(page.total),
+              count: numberFormat(locale).format(page.total),
             })}
           </p>
           {page.online && <MeSummary value={page.online} />}

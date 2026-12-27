@@ -11,6 +11,7 @@ import { ConsentSettings } from "../ui/organisms/ConsentSettings";
 import { InstallCard } from "../ui/organisms/InstallCard";
 import type { Preferences } from "../services/preferences";
 import { useSnapshot } from "../ui/useSnapshot";
+import { numberFormat } from "../services/number-format";
 export function SettingsPage() {
   const { t, locale, preferences, services } = useUi();
   const [notice, setNotice] = useState(false);
@@ -141,9 +142,7 @@ export function SettingsPage() {
           >
             {[1, 1.25, 1.5, 2].map((zoom) => (
               <option key={zoom} value={zoom}>
-                {new Intl.NumberFormat(locale, { style: "percent" }).format(
-                  zoom,
-                )}
+                {numberFormat(locale, { style: "percent" }).format(zoom)}
               </option>
             ))}
           </select>

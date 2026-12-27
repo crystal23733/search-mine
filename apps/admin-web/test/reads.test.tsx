@@ -220,6 +220,31 @@ describe("dashboard", () => {
     expect(screen.getByText(/· 45초 지연$/)).toBeTruthy();
   });
 
+  it("waits while the tab is hidden and reads once as soon as it is shown again", async () => {
+    const dashboard = vi.fn(async () => dashboardView());
+    const services = await show({ dashboard }, "/dashboard");
+    dashboard.mockClear();
+    await settled(() => services.visibility.set(false));
+    await tick(services, 30_000);
+    expect(dashboard).not.toHaveBeenCalled();
+    await settled(() => services.visibility.set(true));
+    expect(dashboard).toHaveBeenCalledTimes(1);
+    expect(dashboard).toHaveBeenLastCalledWith(true);
+    await tick(services, 10_000);
+    expect(dashboard).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops watching the tab once the screen is left", async () => {
+    const dashboard = vi.fn(async () => dashboardView());
+    const services = await show({ dashboard }, "/dashboard");
+    cleanup();
+    dashboard.mockClear();
+    await settled(() => services.visibility.set(false));
+    await settled(() => services.visibility.set(true));
+    await tick(services, 10_000);
+    expect(dashboard).not.toHaveBeenCalled();
+  });
+
   it("never shows zero for a number it does not have", async () => {
     await show(
       {

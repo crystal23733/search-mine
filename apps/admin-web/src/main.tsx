@@ -7,6 +7,7 @@ import { storedLocale, storeLocale } from "./services/i18n";
 import { createNavigation } from "./services/navigation";
 import { createPasskeys } from "./services/passkeys";
 import { createSession } from "./services/session";
+import { documentVisibility } from "./services/visibility";
 import "@fontsource/ibm-plex-sans-kr/400.css";
 import "@fontsource/ibm-plex-sans-kr/600.css";
 import "@fontsource/ibm-plex-sans-kr/700.css";
@@ -20,10 +21,11 @@ const api = createHttpApi({ onSignedOut: session.refused });
 const root = document.getElementById("app");
 if (!root) throw new Error("Application root is missing");
 
+const visibility = documentVisibility(document);
 void session.refresh();
-document.addEventListener("visibilitychange", () => {
+visibility.subscribe(() => {
   // Coming back to the tab is the moment to learn that the session has ended.
-  if (document.visibilityState === "visible") session.check();
+  if (visibility.visible()) session.check();
 });
 render(
   <App
@@ -31,6 +33,7 @@ render(
       api,
       session,
       clock: systemClock,
+      visibility,
       navigation: createNavigation(window),
       passkeys: createPasskeys(window),
       copy: (text) => navigator.clipboard.writeText(text),

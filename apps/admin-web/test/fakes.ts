@@ -17,6 +17,7 @@ import type {
 import { vi } from "vitest";
 import type { AdminApi } from "../src/services/api";
 import type { Clock } from "../src/services/clock";
+import type { Visibility } from "../src/services/visibility";
 import type { Navigation } from "../src/services/navigation";
 import type { Passkeys } from "../src/services/passkeys";
 import { createSession } from "../src/services/session";
@@ -574,9 +575,26 @@ export function fakeNavigation(path = "/"): FakeNavigation {
   };
 }
 
+export class FakeVisibility implements Visibility {
+  private shown = true;
+  private readonly listeners = new Set<() => void>();
+  visible = () => this.shown;
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+  set(shown: boolean) {
+    this.shown = shown;
+    for (const listener of [...this.listeners]) listener();
+  }
+}
+
 export interface FakeServices extends Services {
   clock: ManualClock;
   navigation: FakeNavigation;
+  visibility: FakeVisibility;
 }
 export function fakeServices(
   api: Partial<AdminApi> = {},
@@ -588,6 +606,7 @@ export function fakeServices(
   return {
     api: complete,
     clock,
+    visibility: new FakeVisibility(),
     navigation: fakeNavigation(path),
     session: createSession(() => complete, clock),
     passkeys: {

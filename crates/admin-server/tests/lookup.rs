@@ -884,3 +884,27 @@ async fn the_read_role_reaches_views_only_and_changes_nothing() {
     );
     harness.close().await;
 }
+
+#[tokio::test]
+#[ignore = "requires real PostgreSQL; executed in database CI"]
+async fn the_daily_new_account_count_uses_an_index_instead_of_reading_every_account() {
+    let harness = Harness::new().await;
+    activate(&harness.root).await;
+    let mut tx = harness.root.begin().await.unwrap();
+    // A small test table is cheaper to read whole, so the planner is told not to, to see
+    // whether an index can answer at all.
+    sqlx::query("SET LOCAL enable_seqscan = off")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let plan: Vec<String> =
+        sqlx::query_scalar("EXPLAIN SELECT new_accounts FROM ops_read.recent_activity")
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+    let plan = plan.join("\n");
+    assert!(plan.contains("auth_accounts_created_at"), "{plan}");
+    assert!(!plan.contains("Seq Scan on auth_accounts"), "{plan}");
+    tx.rollback().await.unwrap();
+    harness.close().await;
+}

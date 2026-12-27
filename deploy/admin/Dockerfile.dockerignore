@@ -20,6 +20,7 @@
 !apps/admin-web/package.json
 !apps/admin-web/index.html
 !apps/admin-web/vite.config.ts
+!apps/admin-web/woff2-only.ts
 !apps/admin-web/tsconfig.json
 !apps/admin-web/public/icon.svg
 !apps/admin-web/src/**/*.ts

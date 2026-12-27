@@ -47,12 +47,23 @@ export function useResource<T>(
   return [resource, reload];
 }
 
-/** Live screens read again on their own, as background requests that never extend the idle limit. */
+/**
+ * Live screens read again on their own, as background requests that never extend the idle
+ * limit. A hidden tab waits, and reads once as soon as it is shown again.
+ */
 export const REFRESH_EVERY = 10_000;
 export function useRefresh(reload: (background: boolean) => Promise<void>) {
   const { services } = useAdmin();
-  useEffect(
-    () => services.clock.every(REFRESH_EVERY, () => void reload(true)),
-    [services, reload],
-  );
+  useEffect(() => {
+    const { clock, visibility } = services;
+    const read = () => {
+      if (visibility.visible()) void reload(true);
+    };
+    const stopTimer = clock.every(REFRESH_EVERY, read);
+    const stopWatching = visibility.subscribe(read);
+    return () => {
+      stopTimer();
+      stopWatching();
+    };
+  }, [services, reload]);
 }

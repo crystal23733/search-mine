@@ -743,3 +743,11 @@ TS15/16/18/19/20/21/26/28/31/35/36: 허용context source/locked빌드·secret제
 - 예외: 숫자 형식기는 언어·옵션별로 하나를 다시 쓰고 8언어 표시 문자열은 그대로다.
 - 테스트 경계: Vitest(`app-rooms-lazy`·`json-response`·`auth/http`·`number-format`)·빌드 크기 측정·Playwright 게임 E2E.
 
+## TS48 운영자 콘솔 새로고침 비용 확장 · #339
+
+- 전제: 대시보드·실시간·점검 화면의 10초 백그라운드 새로고침, 실PG의 `ops_read.recent_activity`.
+- 단계와 결과: 탭이 숨는다 → 10초가 지나도 다시 읽지 않는다. 다시 보인다 → 바로 한 번 백그라운드로 읽고 이후 10초마다 읽는다. 화면을 떠나면 → 보이기 상태가 바뀌어도 읽지 않는다.
+- DB: `auth_accounts_created_at` 인덱스가 있고, 순차 읽기를 끈 실행 계획에서 24시간 신규 가입 수가 이 인덱스를 쓴다.
+- 글꼴: 운영자 웹 빌드의 CSS에 `.woff` 대체 주소가 없고 배포물에 `.woff` 파일이 없다. woff2 글꼴은 그대로 실린다.
+- 테스트 경계: Vitest(useRefresh·보이기 port)·실PG(admin-server lookup)·빌드 산출물 검사·운영자 Playwright.
+

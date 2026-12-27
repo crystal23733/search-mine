@@ -77,6 +77,8 @@ Google모드의 태그 사전 로드는 공개 홈/규칙/동의 관리에만 �
 
 lockfile·보안 감사(cargo audit/yarn npm audit --all --recursive)·최소 CI permissions, PR에서 비밀값 접근 금지. secret은 gitignore+host 권한으로 관리, 유출시 commit 삭제만 하지 않고 토큰을 회전한다. 백업·DB 접근은 운영자만; Tunnel 토큰·DB 사용자 분리. 종속성 취약점 예외는 근거·기간·이슈를 명시하고 조용히 감사 실패를 무시하지 않는다.
 
+#332에서 두 감사를 [로컬 검사](../workflow/git-workflow.md#github-actions-사용-중지)에 넣었다(Actions가 꺼진 동안 workflow에는 없다). 감사는 개발 의존성까지 본다. LAN 플레이테스트가 개발 서버를 내부망에 열기 때문이다(vite 8.3.2의 개발 서버 원격 실행 권고). 예외는 권고 ID 단위로 Rust `.cargo/audit.toml`, JS `.yarnrc.yml` `npmAuditIgnoreAdvisories`에 두고 근거·재검토 기한·후속 이슈를 주석으로 적는다. 판단 순서는 ① 실제 빌드나 배포물에 들어가는가 ② 취약한 기능을 쓰는가 ③ 공격자가 그 입력을 만들 수 있는가이다. 첫 예외는 빌드 때 저장소 파일만 읽는 JS 도구 12건이고 [#333](https://github.com/crystal23733/search-mine/issues/333)에서 2027-03-31까지 다시 본다. 기록은 [검증332](../verification/332-dependency-audit.md)에 있다.
+
 정책·지역 동의는 [11](11-ads-consent.md), 개인정보 보존은 [07](07-database.md)에 둔다. 위협 모델은 광고 공급자 추가·프로토콜 변경 때 갱신한다.
 
 ## OAuth 위협과 최소 개인정보

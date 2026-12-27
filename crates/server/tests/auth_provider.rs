@@ -398,7 +398,7 @@ fn signature_audience_extensions_and_jwks_ambiguity_never_establish_identity() {
     let hs = jsonwebtoken::encode(
         &Header::new(Algorithm::HS256),
         &claims,
-        &EncodingKey::from_secret(b"fixture-secret"),
+        &EncodingKey::from_secret(b"fixture-secret").unwrap(),
     )
     .unwrap();
     assert!(verify_id_token(&c, jwks, &hs, &t, None, 1100).is_err());

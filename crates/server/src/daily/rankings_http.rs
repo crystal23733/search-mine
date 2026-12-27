@@ -1,11 +1,12 @@
 use super::{
     boundary::{Failure, observe},
-    http::{failure, no_store, rate},
+    http::{failure, rate},
     rankings::empty_rankings,
     *,
 };
 use crate::{
     auth::{AuthClock, BrowserSecurity},
+    response_headers::no_store,
     results::ResultRate,
 };
 use axum::{

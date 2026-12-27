@@ -1,8 +1,9 @@
 use super::*;
+use uuid::Uuid;
 
 #[test]
 fn five_a_second_per_session_and_per_account_then_the_next_second_starts_afresh() {
-    let mut rate = ReportRate::new(4);
+    let mut rate = report_rate(4);
     let account = Uuid::from_u128(1);
     for _ in 0..5 {
         assert_eq!(rate.session([1; 32], 10), Ok(()));
@@ -18,7 +19,7 @@ fn five_a_second_per_session_and_per_account_then_the_next_second_starts_afresh(
 
 #[test]
 fn a_full_table_or_a_clock_going_back_refuses_instead_of_letting_through() {
-    let mut rate = ReportRate::new(2);
+    let mut rate = report_rate(2);
     assert_eq!(rate.session([1; 32], 10), Ok(()));
     assert_eq!(rate.session([2; 32], 10), Ok(()));
     assert_eq!(rate.session([3; 32], 10), Err(Slowed::Unavailable));

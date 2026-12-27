@@ -726,3 +726,11 @@ TS15/16/18/19/20/21/26/28/31/35/36: 허용context source/locked빌드·secret제
 - 브라우저: 다른 출처 페이지가 `window.open`으로 연 게임 창 → 서로의 `opener`·창 참조가 끊긴다. 게임 문서의 위치·카메라 권한 → `denied`. 운영자 콘솔은 같은 헤더에서 패스키 로그인·등록과 초대 코드 복사가 된다.
 - 예외: 시험 fixture(localhost)는 HSTS를 보내지 않는다. 실제 도메인·Cloudflare·실제 광고 태그는 #24·#147.
 - 테스트 경계: 설정 생성 단위 시험(`deploy/tests/test_security_headers.py`)·Docker nginx smoke·Chromium·운영자 Playwright.
+
+## TS21 요청 제한기 정리 확장 · #337
+
+- 전제: 게임 HTTP API의 세션·계정별 초당 상한(결과·데일리·내 정보·동의·이벤트·신고·로비·로그인 시작).
+- 단계와 결과: 같은 초에 많은 요청 → 오래된 키 정리는 그 초에 한 번만 한다. 매 요청 정리하던 이전 방식과 같은 순서의 요청에 같은 답(허용·`Limited`·`Unavailable`)을 준다. 공개 방 목록이 시각을 먼저 옮겨도 만료된 키는 정리된다.
+- 예외: 표가 가득 차면 새 키는 `Unavailable`이고 기존 키는 밀려나지 않는다. 시계가 거꾸로 가면 `Unavailable`이다.
+- 응답 헤더: 인증·동의·내 정보·이벤트·신고·서비스 상태 응답에 `Cache-Control`·`Referrer-Policy: no-referrer`·`nosniff`가 그대로 붙는다.
+- 테스트 경계: 단위(`request_rate`·`auth_start_rate`·`lobby::http_rate`, 이전 방식 모델과 5000개 요청 비교)·HTTP 통합.

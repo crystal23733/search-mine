@@ -2,7 +2,7 @@ use super::ServiceControl;
 use axum::{
     Json, Router,
     extract::State,
-    http::{HeaderValue, StatusCode, Uri, header},
+    http::{StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::get,
 };
@@ -53,14 +53,5 @@ fn refusal(status: StatusCode, code: &'static str) -> Response {
 }
 
 fn headers(response: &mut Response, cache: &'static str) {
-    let headers = response.headers_mut();
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    headers.insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
-    );
+    crate::response_headers::api_headers(response.headers_mut(), cache);
 }

@@ -3,6 +3,7 @@ use crate::consent::{CONSENT_REQUEST_TIMEOUT, ConsentSession};
 use crate::{
     auth::{AuthClock, AuthError, BrowserCookies, BrowserSecurity},
     online::{AuthorityRegistry, SessionReader},
+    response_headers::no_store,
 };
 use axum::{
     Extension, Json, Router,
@@ -74,18 +75,6 @@ fn rate(value: ResultError) -> Failure {
 }
 fn failure(value: Failure) -> Response {
     (value.0, Json(serde_json::json!({"error":value.1}))).into_response()
-}
-async fn no_store(mut response: Response) -> Response {
-    for (key, value) in [
-        (header::CACHE_CONTROL, "no-store"),
-        (header::REFERRER_POLICY, "no-referrer"),
-        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-    ] {
-        response
-            .headers_mut()
-            .insert(key, value.parse().expect("Constant header"));
-    }
-    response
 }
 async fn unavailable() -> Response {
     failure(error(OptionalEventApiError::Unavailable))

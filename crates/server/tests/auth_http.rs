@@ -382,6 +382,11 @@ async fn bootstrap(router: &Router, cookie: Option<&str>) -> (String, serde_json
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
+    assert_eq!(
+        response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+        "nosniff"
+    );
     let cookie = response
         .headers()
         .get_all(header::SET_COOKIE)

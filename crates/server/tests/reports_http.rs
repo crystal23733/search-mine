@@ -166,6 +166,8 @@ impl Fixture {
     async fn send(&self, request: Request<Body>) -> (StatusCode, Value, Option<String>) {
         let reply = self.app.clone().oneshot(request).await.unwrap();
         let status = reply.status();
+        assert_eq!(reply.headers()[header::REFERRER_POLICY], "no-referrer");
+        assert_eq!(reply.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
         let cache = reply
             .headers()
             .get(header::CACHE_CONTROL)

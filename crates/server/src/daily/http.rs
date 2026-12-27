@@ -3,6 +3,7 @@ use crate::{
     admission::{AdmissionGate, Entry},
     auth::{AuthClock, AuthError, BrowserCookies, BrowserSecurity},
     online::{AuthorityRegistry, SessionReader},
+    response_headers::no_store,
     results::ResultRate,
     sanctions::SanctionGate,
 };
@@ -71,18 +72,6 @@ pub(super) fn failure(error: Failure) -> Response {
         Failure::FeatureDisabled => (StatusCode::SERVICE_UNAVAILABLE, "daily_feature_disabled"),
     };
     (status, Json(serde_json::json!({"code":code}))).into_response()
-}
-pub(super) async fn no_store(mut response: Response) -> Response {
-    for (key, value) in [
-        (header::CACHE_CONTROL, "no-store"),
-        (header::REFERRER_POLICY, "no-referrer"),
-        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-    ] {
-        response
-            .headers_mut()
-            .insert(key, value.parse().expect("Constant header"));
-    }
-    response
 }
 pub fn disabled_daily_router() -> Router {
     let mut router = Router::new();

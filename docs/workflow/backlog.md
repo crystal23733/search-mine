@@ -1,14 +1,20 @@
 # 마일스톤·작업 백로그
 
-## 의존성 점검과 보안 헤더 (2026-12-27)
+## 운영자·게임 웹 점검 보완점 (2026-12-27)
 
-2026-12-27 운영자·게임 웹 점검에서 나온 보완점이다. M5 · NFR02/05/07/08 · TS20/30.
+2026-12-27 운영자·게임 웹 점검에서 나온 보완점이다. M5·M8 · NFR01/02/03/04/05/07/08 · TS20/21/27/30/46~51/54/55.
 
 | 이슈 | 내용 | 상태 |
 |---|---|---|
 | [#332](https://github.com/crystal23733/search-mine/issues/332) | `cargo audit`·`yarn npm audit`를 로컬 검사에 넣고 알려진 취약점 정리 | [검증](../verification/332-dependency-audit.md) |
 | [#333](https://github.com/crystal23733/search-mine/issues/333) | 남긴 예외(JS 빌드 도구)와 chrono 대체를 2027-03-31까지 다시 본다 | 대기 |
 | [#335](https://github.com/crystal23733/search-mine/issues/335) | 두 nginx에 HSTS·COOP·Permissions-Policy, 운영자 nginx 로그 주석 정리 | [ADR0115](../adr/0115-security-response-headers.md)·[검증](../verification/335-security-headers.md) |
+| [#337](https://github.com/crystal23733/search-mine/issues/337) | 게임 서버 응답 헤더 함수 8벌과 결과·신고 요청 제한기를 하나로, 제한기 정리는 초가 바뀔 때만 | [검증](../verification/337-server-http-shared.md) |
+| [#338](https://github.com/crystal23733/search-mine/issues/338) | 게임 웹 방 화면 지연 로드, auth 응답 읽기·숫자 형식 중복 정리 | 대기 |
+| [#339](https://github.com/crystal23733/search-mine/issues/339) | 운영자 콘솔 숨은 탭 새로고침 멈춤, 신규 가입 수 인덱스, 글꼴 CSS 줄이기 | 대기 |
+| [#340](https://github.com/crystal23733/search-mine/issues/340) | 운영 감사 1년·비활성 운영자 패스키 1년 보존 정리(설계 먼저) | 대기 |
+| [#341](https://github.com/crystal23733/search-mine/issues/341) | P6 실제 tailnet·기기 패스키·호스트 망 거부 검수(사용자 실장비, #24 선행) | 사용자 |
+| [#342](https://github.com/crystal23733/search-mine/issues/342) | 제재·신고 정책 법률 검토와 8언어 고지 뒤 `LIAR_OPS_COMMANDS=enabled` | 사용자 |
 
 ## M9 SIGNAL MINES 그래픽 개편 (2026-12-22)
 

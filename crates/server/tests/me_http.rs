@@ -295,6 +295,8 @@ async fn disabled_large_bodies_and_rate_limits_are_explicit_and_never_cached() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(response.headers()["referrer-policy"], "no-referrer");
+    assert_eq!(response.headers()["x-content-type-options"], "nosniff");
     let f = fixture();
     let response = f
         .router

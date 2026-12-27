@@ -14,6 +14,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
 TO liar_admin_auth;
 GRANT SELECT, INSERT, UPDATE ON ops_admin.operator_invitations TO liar_admin_auth;
 GRANT SELECT, INSERT ON ops_admin.operator_audit_events TO liar_admin_auth;
+-- Removes audit rows a year old, and nothing younger (ADR0116).
+REVOKE ALL ON FUNCTION ops_admin.purge_expired_audit(integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ops_admin.purge_expired_audit(integer) TO liar_admin_auth;
 REVOKE ALL ON SCHEMA public, ops_admin FROM liar_admin_read;
 REVOKE ALL ON ALL TABLES IN SCHEMA public, ops_admin, ops_read FROM liar_admin_read;
 GRANT USAGE ON SCHEMA ops_read TO liar_admin_read;

@@ -28,6 +28,6 @@ zeroize = { version = "1.9.2", features = ["derive"] }
 workspace = true
 
 [dev-dependencies]
-tokio = { version = "1.55.0", features = ["process"] }
+tokio = { version = "1.55.0", features = ["process", "test-util"] }
 tower = { version = "0.5.3", features = ["util"] }
 webauthn-authenticator-rs = { version = "0.6.3", features = ["softpasskey"] }

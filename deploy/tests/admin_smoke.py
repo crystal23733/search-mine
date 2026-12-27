@@ -181,6 +181,8 @@ class AdminSmoke(Smoke):
     def roles(self):
         self.stage("Checking that neither database role can cross into the other's data")
         require(self.operator_sql("SELECT count(*) FROM ops_admin.operators;").stdout.strip() == b"0", "The operator role cannot read its own data")
+        # Audit rows leave only through the owner's function, a year after they were written.
+        require(self.operator_sql("SELECT ops_admin.purge_expired_audit(1000);").stdout.strip() == b"0", "The operator role cannot run the audit purge")
         for query in ["SELECT count(*) FROM public.auth_accounts;", "SELECT count(*) FROM public._sqlx_migrations;", "CREATE TABLE ops_admin.x(id int);",
                       "CREATE TABLE public.x(id int);", "DELETE FROM ops_admin.operator_audit_events;", "UPDATE ops_admin.operator_audit_events SET outcome='failed';"]:
             result = self.operator_sql(query, okay=False)
@@ -192,7 +194,8 @@ class AdminSmoke(Smoke):
         # The second role sees the reviewed views and nothing else, and cannot write even there.
         require(self.read_sql("SELECT count(*) >= 0 FROM ops_read.metrics;").stdout.strip() == b"t", "The read role cannot read its views")
         for query in ["SELECT count(*) FROM public.auth_accounts;", "SELECT count(*) FROM public.auth_identities;",
-                      "SELECT count(*) FROM ops_admin.operators;", "CREATE TABLE ops_read.x(id int);", "CREATE TEMP TABLE x(id int);"]:
+                      "SELECT count(*) FROM ops_admin.operators;", "SELECT ops_admin.purge_expired_audit(1);", "CREATE TABLE ops_read.x(id int);",
+                      "CREATE TEMP TABLE x(id int);"]:
             result = self.read_sql(query, okay=False)
             require(result.returncode != 0 and (b"permission denied" in result.stderr or b"read-only transaction" in result.stderr),
                     "The read role exceeded its grants")
@@ -249,6 +252,8 @@ class AdminSmoke(Smoke):
         logs = self.admin_run("logs", "--no-color").stdout.decode(errors="replace")
         leaked = [value for value in [*self.values.values(), *codes, "100.64.0.1"] if value in logs]
         require(not leaked, "A log contains a secret, a one-time code or an address")
+        # The retention pass at start, among others, ran with the grants the console was given.
+        require("operator storage failed: 42501" not in logs, "The console was refused something its grants allow")
         self.results["sign_in_boundary"] = True
 
     def game_ready(self):

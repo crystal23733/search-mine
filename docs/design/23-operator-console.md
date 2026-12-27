@@ -1172,7 +1172,7 @@ STRIDE 요약은 [보안 설계](12-security.md#운영자-서비스-위협-경�
 |---|---|---|
 | `server` | edge 비접속, app, db, outbound, **ops**(P2) | ops listener는 ops 망 주소에만 bind |
 | `tailscale` | mgmt, ts_outbound | `tailscale serve`로 HTTPS 종료 후 admin-web 프록시. **Funnel 비활성**. ACL `group:liar-operators` → `tag:liar-admin:443`, 기기 승인·키 만료 사용 |
-| `admin-web` | mgmt | 정적 SPA, `/api`만 admin-server로 프록시, 엄격 CSP |
+| `admin-web` | mgmt | 정적 SPA, `/api`만 admin-server로 프록시, 엄격 CSP와 HSTS·COOP·Permissions-Policy([ADR0115](../adr/0115-security-response-headers.md)) |
 | `admin-server` | mgmt, **admin_db**, ops(P2) | 게임의 `db` 망에는 넣지 않는다. 인터넷으로 나가는 연결이 없다(#322에서 `admin_outbound` 제거) |
 | `postgres` | db, **admin_db** | 기존과 같이 host 공개 포트 0. 두 망 모두 internal |
 | `db-setup`, `bootstrap-owner` | admin_db | 호스트 관리자가 직접 실행하는 1회성 작업. 기본으로 시작하지 않는다 |

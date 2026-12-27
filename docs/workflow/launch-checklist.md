@@ -4,7 +4,7 @@
 
 ## 실제 서비스 입력
 
-1. #24: 도메인, 미니 PC/OS/회선과 사용 약관, Cloudflare Tunnel을 준비한다. [컨테이너 배포](container-deployment.md)를 따라 공개 포트 없이 운영한다. 서버·DB 주소를 공개하지 않는다.
+1. #24: 도메인, 미니 PC/OS/회선과 사용 약관, Cloudflare Tunnel을 준비한다. [컨테이너 배포](container-deployment.md)를 따라 공개 포트 없이 운영한다. 서버·DB 주소를 공개하지 않는다. HSTS는 웹 이미지가 공개 origin으로 빌드되면 nginx가 보낸다([ADR0115](../adr/0115-security-response-headers.md)). Cloudflare 대시보드의 HSTS는 켜지 않는다. `includeSubDomains`·`preload`는 도메인의 다른 하위 도메인 사용을 정한 뒤 결정한다. preload는 목록에서 빠지는 데 몇 달이 걸린다.
 2. #42: Google·Apple·카카오·네이버 앱 등록과 실제 HTTPS callback을 설정한다. [외부 입력](external-inputs.md)에 있는 최소 권한과 실제 로그인·연결 해제·Apple 철회/알림을 확인한다. 제공자 비밀은 보호된 호스트 파일로만 전달한다.
 3. #147: 실제 운영자·연락처·보관/이전/미성년자 처리와 개인정보/약관의8언어 문구를 확정한다. `deploy/public-site.example.json`을 외부 보호 경로에 복사해 채운다. 빈 예시는 게시할 수 없다. 본문은 HTML이 아닌 일반 텍스트이며 공개 JSON/웹 문서로 게시된다.
 4. #147: AdSense 실제 publisher/사이트 승인과 자동광고를 설정하고 Google 개인정보 보호 및 메시지를 게시한다. 개인정보 URL은 `https://실제도메인/{locale}/privacy`, 관리 URL은 `/{locale}/consent`다. 자체 목적(분석1/8/10·광고측정1/7)을 실제 문구와 일치시킨다. 적용 지역을 확인하지 못한 경우 광고는 차단된다. 실제 태그에서 관측한 frame/connect/image HTTPS origin을 공개 구성의 `google` 목록에 넣고 CSP/쿠키/네트워크를 검수한다. 임의 wildcard나 script unsafe-inline/eval은 추가하지 않는다.

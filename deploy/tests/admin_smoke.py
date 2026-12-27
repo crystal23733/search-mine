@@ -208,6 +208,9 @@ class AdminSmoke(Smoke):
             require(status == 200 and b'<div id="app">' in body, "The console page is missing")
             require(headers["cache-control"] == ["no-store"] and headers["x-frame-options"] == ["DENY"], "Page headers differ")
             require("default-src 'none'" in headers["content-security-policy"][0] and headers["referrer-policy"] == ["no-referrer"], "Page policy differs")
+            require(headers.get("strict-transport-security") == ["max-age=31536000"] and headers.get("cross-origin-opener-policy") == ["same-origin"], "The console is not HTTPS-only and isolated")
+            features = headers.get("permissions-policy", [""])
+            require(len(features) == 1 and "camera=()" in features[0] and "publickey-credentials-get=(self)" in features[0] and "clipboard-write=(self)" in features[0], "The console's feature policy differs")
         asset = re.search(rb'src="(/assets/[^"]+\.js)"', body).group(1).decode()
         status, headers, _ = self.console(asset)
         require(status == 200 and "immutable" in headers["cache-control"][0] and "javascript" in headers["content-type"][0], "The console script is not served")
@@ -217,8 +220,8 @@ class AdminSmoke(Smoke):
         require(self.console("/", "POST", body="x")[0] in [403, 405], "The page accepted a write")
         status, headers, body = self.api("/entry")
         require(status == 200 and json.loads(body) == {"environment": "staging"}, "The console cannot reach its API")
-        for name in ["cache-control", "referrer-policy", "x-content-type-options"]:
-            require(len(headers[name]) == 1, "A header was sent twice")
+        for name in ["cache-control", "referrer-policy", "x-content-type-options", "strict-transport-security", "cross-origin-opener-policy", "permissions-policy"]:
+            require(len(headers.get(name, [])) == 1, "A header was sent twice")
         require(self.console("/api/entry")[0] == 403, "A request without the operator header was accepted")
         require(self.api("/auth/passkey/assert/options", "", Origin="https://sweeper.example.test")[0] == 403, "Another origin was accepted")
         require(self.api("/session")[0] == 401, "The API answered without a session")

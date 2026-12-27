@@ -35,7 +35,19 @@ try {
   await expect(active.locator('meta[name=robots]')).toHaveAttribute('content', /noindex/);
   expect(await active.locator('link[rel=canonical]').count()).toBe(0);
   await context.close();
-  console.log('Docker nginx: 56 mobile JavaScript-off documents, real WASM tutorial and private head PASS');
+  // ADR0115: a window another site opens keeps no handle on ours, and device features are refused.
+  const other = await browser.newContext();
+  await other.route('https://opener.example.test/', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Other site</title>' }));
+  const opener = await other.newPage();
+  await opener.goto('https://opener.example.test/');
+  const [game] = await Promise.all([other.waitForEvent('page'), opener.evaluate(url => { window.game = window.open(url); }, `${base}/ko/learn`)]);
+  await game.waitForLoadState();
+  expect(await game.evaluate(() => window.opener)).toBeNull();
+  await expect.poll(() => opener.evaluate(() => window.game.closed)).toBe(true);
+  for (const name of ['geolocation', 'camera', 'microphone'])
+    expect(await game.evaluate(async name => (await navigator.permissions.query({ name })).state, name)).toBe('denied');
+  await other.close();
+  console.log('Docker nginx: 56 mobile JavaScript-off documents, real WASM tutorial, private head, opener isolation and blocked device features PASS');
 } finally {
   await browser.close();
 }

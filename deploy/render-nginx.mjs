@@ -24,6 +24,8 @@ const publicFiles = LOCALES.flatMap(locale => PUBLIC_DOCUMENTS.map(route => {
 const appPaths = paths.flatMap(prefix => DOCUMENT_ROUTES.map(route => `${prefix}${route}`));
 const errors = paths.map(prefix => `    ${literal(`${prefix}/403`)} 403;`);
 const ws = origin ? ` ${origin.replace(/^https:/, 'wss:')}` : '';
+// Only a build for the public HTTPS origin asks browsers to remember HTTPS; a local build would pin localhost.
+const hsts = origin ? 'max-age=31536000' : '';
 const config = `# Generated from the application's locale/document lists; do not edit.
 map $request_uri $document_file {
     default /index.html;
@@ -56,6 +58,13 @@ map $http_upgrade $connection_upgrade {
 map "$status:$request_uri" $document_referrer {
     default "no-referrer";
 ${googlePaths.map(path => `    "200:${path}" "strict-origin";`).join('\n')}
+}
+map $host $strict_transport_security {
+    default "${hsts}";
+}
+map "$status:$request_uri" $cross_origin_opener_policy {
+    default "same-origin";
+${googlePaths.map(path => `    "200:${path}" "same-origin-allow-popups";`).join('\n')}
 }
 map "$status:$request_uri" $content_security_policy {
 ${googlePaths.map(path => `    "200:${path}" "${googleCsp}";`).join('\n')}

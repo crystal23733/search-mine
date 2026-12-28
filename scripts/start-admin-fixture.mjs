@@ -97,7 +97,9 @@ const build = spawn(
 );
 if ((await once(build, "exit"))[0] !== 0) throw Error("Fixture build failed");
 const target = resolve(root, process.env.CARGO_TARGET_DIR || "target");
-const worker = spawn(join(target, "debug/examples/admin_fixture"), [], {
+const binary =
+  process.platform === "win32" ? "admin_fixture.exe" : "admin_fixture";
+const worker = spawn(join(target, "debug/examples", binary), [], {
   cwd: root,
   stdio: "inherit",
 });

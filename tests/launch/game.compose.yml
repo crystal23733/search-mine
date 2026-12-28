@@ -1,0 +1,19 @@
+name: liar-playtest
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: liar_test
+      POSTGRES_PASSWORD: development-only
+      POSTGRES_DB: liar_playtest
+    ports:
+      - "127.0.0.1:54330:5432"
+    volumes:
+      - playtest:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U liar_test -d liar_playtest"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+volumes:
+  playtest:

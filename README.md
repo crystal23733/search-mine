@@ -16,6 +16,16 @@
 
 ## 실행 환경별 빠른 시작
 
+**운영체제별 시작 파일**은 [테스트망](tests/launch/README.md)과 [배포망](deploy/launch/README.md)에 있습니다. 각 폴더에서 Mac은 `start.command`, Linux는 `start.sh`, Windows는 `start.cmd`를 실행하세요. 인수 없이 열면 서비스를 선택할 수 있습니다. Python 3.10 이상과 Docker Compose가 필요합니다. 테스트망은 [개발 환경](#개발-실행)도 준비하세요.
+
+| 환경 | Mac | Linux | Windows PowerShell |
+|---|---|---|---|
+| 게임 시험 | `./tests/launch/start.command game` | `./tests/launch/start.sh game` | `.\tests\launch\start.cmd game` |
+| 운영자 시험 | `./tests/launch/start.command admin` | `./tests/launch/start.sh admin` | `.\tests\launch\start.cmd admin` |
+| 배포 상태 확인 | `./deploy/launch/start.command game status` | `./deploy/launch/start.sh game status` | `.\deploy\launch\start.cmd game status` |
+
+기본 게임 시험은 `https://localhost:8443/ko/`에서 모의 로그인과 일반 16×16 대전을 제공합니다. 포트가 사용 중이면 `game --port 8445`로 시작하세요. LAN 접속에는 [사설 IP와 HTTPS 인증서](tests/launch/README.md)가 필요합니다. 운영자 시험은 `https://localhost:8444/`에서 독립 시험 데이터로 동작합니다.
+
 이 저장소는 게임 웹/API와 운영자 웹/API를 분리합니다. 모든 명령은 저장소 루트에서 실행합니다. 로컬 개발의 도구 설치는 [개발 실행](#개발-실행)을 먼저 따릅니다. 운영 호스트에서는 실제 URL, secret 파일, 검토한 이미지 및 외부 계정 설정을 준비합니다.
 
 | 환경 | 접속 | 실행 절차 |
@@ -42,15 +52,11 @@ yarn workspace @liar/web vite --host 192.168.0.10 --port 5173 --strictPort
 
 HTTP LAN 접속은 로컬 봇·튜토리얼·데일리 연습을 확인할 때 사용합니다. 인증·온라인 매치/PWA까지 사람과 시험하려면 신뢰되는 HTTPS 진입점에서 웹 정적 파일·`/api/`·WS를 동일 origin으로 연결합니다. DB/API는 호스트 loopback에 두고 테스트 참가자에게 HTTPS 웹 진입점만 허용합니다. [내부망과 OAuth 경계](#내부망-테스트와-도메인-없는-oauth의-구분)에서 인증서/redirect 조건을 확인할 수 있습니다.
 
-**기존 Mac 수동 다인전 LAN 플레이테스트(2026-12-20 로컬 도구):** 기존 테스트 Mac에 Git 제외 `.tmp/lan-playtest/`의 `README.md`, `start.sh`, `stop.sh`, 테스트 자격증명·인증서가 준비된 경우 사용합니다. SSH/라우터 포트포워딩/Cloudflare 없이 실행한 합성 OAuth 환경이며 실제 제공자 로그인을 검증하지 않습니다. 최신 develop의 계약과 호환되는지 재빌드 및 연결 검증이 필요합니다. 새 clone에는 이 로컬 도구가 없으므로 아래 실DB·HTTPS 자동 시험이나 별도 사설 HTTPS 테스트 환경을 사용합니다.
+**다인전 LAN 플레이테스트:** [테스트망 실행 파일](tests/launch/README.md)의 `game --host … --name … --cert … --key …`를 사용하세요. 이 방법은 새 clone에서도 사용할 수 있습니다. 기존 Mac의 Git 제외 `.tmp/lan-playtest/`가 준비돼 있다면 아래 방법도 사용할 수 있습니다. 두 도구는 같은 포트를 사용하므로 하나씩 실행하세요.
 
 ```sh
-# Docker Desktop을 실행하고, 테스트 IP/hostname 및 공개 CA를 확인한 뒤
-# 기존 LAN 세션이 종료된 상태에서 시작합니다.
-tmux new-session -d -s liar-lan-playtest "$PWD/.tmp/lan-playtest/start.sh"
-tmux attach -t liar-lan-playtest
-# Ctrl+B, D로 분리
-# 종료: 웹/API를 멈추고 별도 시험 DB 볼륨은 유지합니다.
+bash .tmp/lan-playtest/start.sh
+# 다른 터미널에서 종료
 bash .tmp/lan-playtest/stop.sh
 ```
 
@@ -117,7 +123,7 @@ Provider override 없이 Tunnel만 사용한다면 위의 `game --profile tunnel
 
 ### 운영망 운영자 콘솔 배포
 
-게임 스택을 먼저 설치합니다. [운영자 콘솔 설치와 운영](docs/workflow/operator-console.md)대로 Tailscale 계정/ACL·기기 승인·MagicDNS/HTTPS 인증서, 게임과 별도 Google OAuth 클라이언트/redirect, 패스키를 준비합니다. [운영자 환경 예시](deploy/admin/.env.example)를 `/secure/liar/admin.env`에 맞춰 `LIAR_GAME_PROJECT=liar-sweeper`, 운영자 secret 디렉터리, 게임 공유 secret 경로 및 Tailscale 상태 디렉터리를 설정합니다. 게임에서 만든 `admin_db`, `ops` 망을 사용하므로 게임 Compose 프로젝트 이름과 일치해야 합니다.
+게임 스택을 먼저 설치합니다. [운영자 콘솔 설치와 운영](docs/workflow/operator-console.md)대로 Tailscale 계정/ACL·기기 승인·MagicDNS/HTTPS 인증서, 패스키를 준비합니다. [운영자 환경 예시](deploy/admin/.env.example)를 `/secure/liar/admin.env`에 맞춰 `LIAR_GAME_PROJECT=liar-sweeper`, 운영자 secret 디렉터리, 게임 공유 secret 경로 및 Tailscale 상태 디렉터리를 설정합니다. 게임에서 만든 `admin_db`, `ops` 망을 사용하므로 게임 Compose 프로젝트 이름과 일치해야 합니다.
 
 ```sh
 # game stack이 실행된 상태에서 운영자만 별도 기동
@@ -133,7 +139,7 @@ admin run --rm bootstrap-owner
 admin --profile tailnet stop
 ```
 
-초대 코드는 실제 사설 `https://liar-admin.<tailnet>.ts.net/`에서 Google 인증과 패스키 등록에 사용합니다. Tailnet 외부 기기의 비접속, 공개 포트0, Funnel 비활성, 게임과 운영자 스택의 독립 종료를 확인합니다. 운영자 콘솔 업데이트는 `admin build --pull` 뒤 검토한 이미지로 `admin --profile tailnet up -d --wait`, DB view 변경이 있으면 게임 스택을 먼저 최신화하고 `admin run --rm db-setup`을 다시 실행합니다. 실제 계정·장비 검수와 백업/권리 복구는 기존 운영 절차의 출구로 남아 있습니다. 제재·관리 명령은 승인된 정책과 설정이 갖춰질 때까지 운영 기본 `LIAR_OPS_COMMANDS=disabled`를 유지합니다. 켜는 조건과 순서는 [제재 명령 켜기](docs/workflow/container-deployment.md#제재-명령-켜기)에 있습니다.
+초대 코드는 실제 사설 `https://liar-admin.<tailnet>.ts.net/`에서 최초 패스키 등록에 사용합니다. Tailnet 외부 기기의 비접속, 공개 포트0, Funnel 비활성, 게임과 운영자 스택의 독립 종료를 확인합니다. 운영자 콘솔 업데이트는 `admin build --pull` 뒤 검토한 이미지로 `admin --profile tailnet up -d --wait`, DB view 변경이 있으면 게임 스택을 먼저 최신화하고 `admin run --rm db-setup`을 다시 실행합니다. 실제 계정·장비 검수와 백업/권리 복구는 기존 운영 절차의 출구로 남아 있습니다. 제재·관리 명령은 승인된 정책과 설정이 갖춰질 때까지 운영 기본 `LIAR_OPS_COMMANDS=disabled`를 유지합니다. 켜는 조건과 순서는 [제재 명령 켜기](docs/workflow/container-deployment.md#제재-명령-켜기)에 있습니다.
 
 ## 웹 이용과 앱 설치
 

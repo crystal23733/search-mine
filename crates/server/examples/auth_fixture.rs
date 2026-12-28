@@ -32,14 +32,21 @@ const ORIGIN: &str = "https://localhost:8443";
 struct Clock {
     auth: AtomicI64,
     game: AtomicU64,
+    live: Option<SystemMatchClock>,
 }
 impl AuthClock for Clock {
     fn now(&self) -> i64 {
+        if self.live.is_some() {
+            return SystemAuthClock.now();
+        }
         self.auth.load(Ordering::SeqCst)
     }
 }
 impl MatchClock for Clock {
     fn now_ms(&self) -> u64 {
+        if let Some(clock) = &self.live {
+            return clock.now_ms();
+        }
         self.game.load(Ordering::SeqCst)
     }
 }
@@ -49,7 +56,10 @@ impl SeedSource for Seed {
         Ok(self.0.to_le_bytes())
     }
 }
-struct Providers;
+struct Providers {
+    origin: String,
+    playtest: bool,
+}
 impl OAuthProvider for Providers {
     fn available(&self, _: Provider) -> bool {
         true
@@ -67,8 +77,12 @@ impl OAuthProvider for Providers {
             .append_pair("nonce", &auth.nonce.expose())
             .append_pair(
                 "redirect_uri",
-                &format!("{ORIGIN}/api/v1/auth/{}/callback", provider.as_str()),
+                &format!("{}/api/v1/auth/{}/callback", self.origin, provider.as_str()),
             );
+        if self.playtest {
+            url.query_pairs_mut()
+                .append_pair("lan_test_code", &format!("fixture-{}", auth.id));
+        }
         Ok(url.into())
     }
     async fn exchange(
@@ -80,9 +94,21 @@ impl OAuthProvider for Providers {
         _: i64,
     ) -> Result<VerifiedIdentity, AuthError> {
         let subject = code.strip_prefix("fixture-").ok_or(AuthError::Invalid)?;
-        uuid::Uuid::parse_str(subject).map_err(|_| AuthError::Invalid)?;
+        let subject = if self.playtest {
+            if subject != transaction.id.to_string() {
+                return Err(AuthError::Invalid);
+            }
+            transaction
+                .browser_hash
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        } else {
+            uuid::Uuid::parse_str(subject).map_err(|_| AuthError::Invalid)?;
+            subject.to_owned()
+        };
         Ok(VerifiedIdentity {
-            subject: Zeroizing::new(subject.to_owned()),
+            subject: Zeroizing::new(subject.clone()),
             apple_refresh: (transaction.provider == Provider::Apple)
                 .then(|| Zeroizing::new(format!("fixture-refresh-{subject}"))),
         })
@@ -189,12 +215,25 @@ async fn service_fixture(
 }
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let playtest = std::env::args().nth(1).as_deref() == Some("--playtest");
+    let origin = if playtest {
+        std::env::var("LIAR_PLAYTEST_ORIGIN")?
+    } else {
+        ORIGIN.to_owned()
+    };
     let pool = PgPoolOptions::new()
         .max_connections(8)
         .connect(&std::env::var("DATABASE_URL")?)
         .await?;
     // Migrations run before this process. The serving fixture uses the production adapters.
-    let vault = Arc::new(AeadVault::new(1, vec![(1, [46; 32])]).expect("test vault"));
+    let keys: [u8; 96] = if playtest {
+        std::fs::read(std::env::var("LIAR_PLAYTEST_KEYS")?)?
+            .try_into()
+            .map_err(|_| "Invalid playtest key file")?
+    } else {
+        [[46; 32], [47; 32], [48; 32]].concat().try_into().unwrap()
+    };
+    let vault = Arc::new(AeadVault::new(1, vec![(1, keys[..32].try_into()?)]).expect("test vault"));
     let sockets = AuthorityRegistry::new(32).map_err(|_| "fixture sockets")?;
     let authorities = AuthorityRegistry::new(32).map_err(|_| "fixture lobby authorities")?;
     let result_authorities =
@@ -211,6 +250,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let clock = Arc::new(Clock {
         auth: AtomicI64::new(initial_utc),
         game: AtomicU64::new(0),
+        live: playtest.then(SystemMatchClock::default),
     });
     let daily_tickets = Arc::new(
         DailyTicketRegistry::new(64, daily_authorities, clock.clone())
@@ -234,9 +274,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let service = AuthService::new(
         store.clone(),
         vault,
-        DigestKeys::new(1, vec![(1, [47; 32])]).expect("test digests"),
+        DigestKeys::new(1, vec![(1, keys[32..64].try_into()?)]).expect("test digests"),
     );
-    let security = Arc::new(BrowserSecurity::new(ORIGIN, [48; 32]).expect("loopback origin"));
+    let security = Arc::new(
+        BrowserSecurity::new(&origin, keys[64..].try_into()?).map_err(|_| "fixture origin")?,
+    );
     let writer = PgJournalRuntime::claim(pool.clone(), clock.clone())
         .await
         .map_err(|_| "fixture storage ownership")?;
@@ -256,22 +298,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .map_err(|_| "fixture registry")?;
     let sessions = Arc::new(PgSessionReader::new(store, clock.clone()));
-    // A small certified board makes browser inputs deterministic; production keeps bundled rules.
-    let mut rules = RulesSnapshot::bundled().rules;
-    rules.width = 3;
-    rules.height = 3;
-    rules.mines = 2;
-    rules.gauge_capacity = 1;
-    let rules = RulesSnapshot::from_rules(rules).map_err(|_| "fixture rules")?;
-    let seed = (0..64)
-        .find(|&seed| {
-            BoardGenerator::generate(rules.rules.board_spec(), seed, GenerationBudget::default())
-                .is_ok_and(|g| {
-                    g.board.cell(CellId(5)) == Some(Cell::Mine)
-                        && g.board.cell(CellId(7)) == Some(Cell::Mine)
-                })
-        })
-        .ok_or("fixture seed")?;
+    let (rules, seeds) = board_source(playtest)?;
     let connection_slots = ConnectionSlots::new(32).map_err(|_| "fixture WebSocket slots")?;
     let admission = liar_server::admission::ServiceControl::load(
         Arc::new(liar_server::admission::PgServiceSource::new(pool.clone())),
@@ -286,10 +313,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             capacity: 32,
             workers: 2,
         },
-        Arc::new(
-            BoardPool::start(rules, 4, 1, Arc::new(Seed(seed)))
-                .map_err(|_| "fixture board pool")?,
-        ),
+        Arc::new(BoardPool::start(rules, 4, 1, seeds).map_err(|_| "fixture board pool")?),
         Arc::new(CoreMatchPreparer),
         Arc::new(OsRoomCodeSource),
         LobbyMatchServices {
@@ -338,11 +362,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         4,
     )
     .map_err(|_| "fixture report HTTP")?;
-    let router = account_auth_router(service, Providers, security.clone(), clock.clone())
+    let providers = Providers {
+        origin: origin.clone(),
+        playtest,
+    };
+    let router = account_auth_router(service, providers, security.clone(), clock.clone())
         .merge(reports)
         .merge(
-            lobby_router(lobby, sessions.clone(), security.clone(), Arc::new(PgSanctionGate::new(pool.clone())), 16)
-                .map_err(|_| "fixture lobby HTTP")?,
+            lobby_router(
+                lobby,
+                sessions.clone(),
+                security.clone(),
+                Arc::new(PgSanctionGate::new(pool.clone())),
+                16,
+            )
+            .map_err(|_| "fixture lobby HTTP")?,
         )
         .merge(
             result_router(
@@ -357,14 +391,76 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             )
             .map_err(|_| "fixture result HTTP")?,
         )
-        .merge(me_router(Arc::new(PgMeReader::with_workers(pool.clone(),clock.clone(),me_workers.clone())),sessions.clone(),security.clone(),MeAuthentication{authorities:me_authorities.clone(),clock:clock.clone(),workers:me_workers},4).map_err(|_| "fixture my info HTTP")?)
-        .merge(consent_router(Arc::new(PgConsentStore::new(pool.clone(),clock.clone())),Arc::new(DisabledConsentVerifier),sessions.clone(),security.clone(),ConsentAuthentication{authorities:me_authorities.clone(),clock:clock.clone()},4).map_err(|_| "fixture consent HTTP")?)
-        .merge(optional_event_router(Arc::new(PgOptionalEventStore::new(pool.clone(),clock.clone())),sessions.clone(),security.clone(),OptionalEventAuthentication{authorities:me_authorities,clock:clock.clone()},4).map_err(|_| "fixture optional event HTTP")?)
-        .merge(daily_router(daily_repository,daily_workers,sessions.clone(),security,DailyAuthentication::new(daily_tickets,clock.clone()),liar_server::daily::DailyGates{sanctions:Arc::new(PgSanctionGate::new(pool.clone())),admission:Arc::new(admission.clone())},4).map_err(|_| "fixture daily HTTP")?)
+        .merge(
+            me_router(
+                Arc::new(PgMeReader::with_workers(
+                    pool.clone(),
+                    clock.clone(),
+                    me_workers.clone(),
+                )),
+                sessions.clone(),
+                security.clone(),
+                MeAuthentication {
+                    authorities: me_authorities.clone(),
+                    clock: clock.clone(),
+                    workers: me_workers,
+                },
+                4,
+            )
+            .map_err(|_| "fixture my info HTTP")?,
+        )
+        .merge(
+            consent_router(
+                Arc::new(PgConsentStore::new(pool.clone(), clock.clone())),
+                Arc::new(DisabledConsentVerifier),
+                sessions.clone(),
+                security.clone(),
+                ConsentAuthentication {
+                    authorities: me_authorities.clone(),
+                    clock: clock.clone(),
+                },
+                4,
+            )
+            .map_err(|_| "fixture consent HTTP")?,
+        )
+        .merge(
+            optional_event_router(
+                Arc::new(PgOptionalEventStore::new(pool.clone(), clock.clone())),
+                sessions.clone(),
+                security.clone(),
+                OptionalEventAuthentication {
+                    authorities: me_authorities,
+                    clock: clock.clone(),
+                },
+                4,
+            )
+            .map_err(|_| "fixture optional event HTTP")?,
+        )
+        .merge(
+            daily_router(
+                daily_repository,
+                daily_workers,
+                sessions.clone(),
+                security,
+                DailyAuthentication::new(daily_tickets, clock.clone()),
+                liar_server::daily::DailyGates {
+                    sanctions: Arc::new(PgSanctionGate::new(pool.clone())),
+                    admission: Arc::new(admission.clone()),
+                },
+                4,
+            )
+            .map_err(|_| "fixture daily HTTP")?,
+        )
         .merge(rankings)
         .merge(liar_server::admission::service_status_router(admission))
-        .merge(websocket_router_with_slots(ORIGIN, sessions, registry, connection_slots).map_err(|_| "fixture WebSocket")?)
         .merge(
+            websocket_router_with_slots(&origin, sessions, registry, connection_slots)
+                .map_err(|_| "fixture WebSocket")?,
+        );
+    let router = if playtest {
+        router
+    } else {
+        router.merge(
             Router::new()
                 .route("/__fixture/ready", get(|| async { "test-only" }))
                 .route("/__fixture/clock",get(move || {let clock=clock_probe.clone();async move {Json(serde_json::json!({"utc":clock.now()}))}}))
@@ -469,7 +565,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }),
                 ),
-        );
+        )
+    };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3001").await?;
     run_with_result_owner(
         Some(owner),
@@ -478,4 +575,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .await
     .map_err(|_| "fixture storage ownership lost")??;
     Ok(())
+}
+
+fn board_source(
+    playtest: bool,
+) -> Result<(RulesSnapshot, Arc<dyn SeedSource>), Box<dyn std::error::Error>> {
+    if playtest {
+        return Ok((RulesSnapshot::bundled(), Arc::new(OsSeedSource)));
+    }
+    // A small certified board makes browser inputs deterministic; production keeps bundled rules.
+    let mut rules = RulesSnapshot::bundled().rules;
+    rules.width = 3;
+    rules.height = 3;
+    rules.mines = 2;
+    rules.gauge_capacity = 1;
+    let rules = RulesSnapshot::from_rules(rules).map_err(|_| "fixture rules")?;
+    let seed = (0..64)
+        .find(|&seed| {
+            BoardGenerator::generate(rules.rules.board_spec(), seed, GenerationBudget::default())
+                .is_ok_and(|g| {
+                    g.board.cell(CellId(5)) == Some(Cell::Mine)
+                        && g.board.cell(CellId(7)) == Some(Cell::Mine)
+                })
+        })
+        .ok_or("fixture seed")?;
+    Ok((rules, Arc::new(Seed(seed))))
 }

@@ -4,5 +4,8 @@
 *.mjs text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+*.cmd text eol=crlf
+*.command text eol=lf
+*.sh text eol=lf
 # Unified patches require a space prefix for empty context lines.
 patches/*.patch whitespace=-blank-at-eol

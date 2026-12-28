@@ -1,5 +1,7 @@
 # 설계 리뷰·승인 체크리스트
 
+> #349 FR17~19·NFR07/08·TS28/30/37~42/46 → [환경별 실행 파일](02-deployment-network.md#운영체제별-실행-파일-349) → [검증](../verification/349-platform-launchers.md). 로컬 테스트와 배포 설정 분리, OS별 호출, 시험용 인증·DB 고립, 운영 종료 순서를 확인한다.
+
 #280 FR03/04/05/08/09/11/17/18·NFR02/03/06/08·TS56/TS57/TS58 → [설계24](24-signal-mines-art.md)·[ADR0113](../adr/0113-signal-mines-art.md) → BoardRenderer 공개 셀/DOM·FX/모션 축소/8언어/정적 캐시·표시 실패/PC 모바일 검수. 설계 기록. #282 제품 구현 → [검증282](../verification/282-signal-mines-art.md), 실기기 검수는 #223·#26·#27과 연계한다.
 
 > 2026-12-27 #347 NFR02·NFR08·TS30 → [ADR0117](../adr/0117-date-library-jiff.md)·[설계12 공급망](12-security.md#공급망과-운영) → 관리 중단된 chrono를 jiff로 바꾸고 Rust 감사는 경고도 실패로 본다. 데일리 seed는 날짜 문자열에서 나와 바뀌지 않는다. 같은 이슈에서 구현·검증 → [검증347](../verification/347-replace-chrono.md).

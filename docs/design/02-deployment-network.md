@@ -20,6 +20,12 @@ flowchart TD
 
 Tunnel은 origin에 공개 IP를 부여하지 않고 outbound 연결을 만든다. 집 IP와 origin DNS를 공개하지 않고 라우터 포트포워딩을 설정하지 않는다. [Cloudflare 공식 문서](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/)
 
+## 운영체제별 실행 파일 (#349)
+
+Mac·Linux·Windows의 시작 파일은 각 환경의 같은 명령을 호출한다. 테스트망은 저장소의 시험 전용 서버, 모의 로그인, 게임용 시험 DB와 운영자용 별도 시험 DB를 사용한다. 기본 주소는 loopback이다. 다른 기기에서 게임을 시험할 때는 사설 IPv4, 인증서의 DNS 이름과 별도 HTTPS 인증서를 지정한다. 웹만 해당 주소에 바인딩하고 제어용 시험 경로는 내보내지 않는다. 운영자 콘솔은 계속 loopback에서 시험한다.
+
+배포망은 기존 운영 Compose와 외부 설정 파일을 사용한다. 실행 파일은 기본 게임, 공개 Tunnel, 사설 운영자 콘솔을 명시적으로 선택한다. 공개 연결과 운영자 연결은 각각 별도 동작이다. 게임을 종료할 때는 먼저 서버의 저장과 종료를 기다리고, 운영자가 기록을 확인한 뒤 나머지 서비스를 정지한다. 테스트와 배포 모두 로그는 해당 터미널 또는 Compose에서 읽는다.
+
 ## 목표 망 분리 (2026-12-21)
 
 [ADR0111](../adr/0111-operator-network-and-service.md)에 따라 Edge(DMZ 역할)·게임 서비스망·데이터망·운영자 전용망을 구분한다. Edge에는 Tunnel connector와 게임 Nginx, 게임 서비스망에는 권위 Rust 서버, 데이터망에는 PostgreSQL/전용 유지보수 작업, 운영망에는 별도 운영자 웹/API를 배치한다. 운영자 접근은 VPN 등 사설 HTTPS 경로와 별도 운영자 인증을 거친다. 게임 서버에는 공개 inbound 포트를 열지 않으며 DB는 지정된 게임/관리 서비스 역할만 접근한다. 목표 통신 허용표·독립 배포·권한과 검증은 [설계22](22-operator-service.md)를 따른다. #260에서 사설 접근은 Tailscale `serve`(Funnel 금지·ACL 운영자 기기 제한·outbound 전용으로 포트포워딩 없음)로 정했다. 서비스별 망 배치와 ops 망은 [설계23 배포 구성](23-operator-console.md#배포-구성)을 따른다.
